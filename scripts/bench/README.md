@@ -105,11 +105,10 @@ BENCH_APP=<SnipDiff.app> BENCH_USERDATA=<user-data-dir> BENCH_RUNS=3 \
 |---|---|---|
 | `results-electron-idle.tsv` / `results-appkit-idle.tsv` / `results-gpui-idle.tsv` / `results-wry-idle.tsv` | `measure.sh ... idle` | run, window_ms, ready_ms, diff_ms, procs, footprint_mib_t10, cpu_sec_t10_t40 |
 | `results-appkit-loaded.tsv` / `results-gpui-loaded.tsv` / `results-wry-loaded.tsv` | `measure.sh ... loaded` | 同上 |
-| `results-electron.tsv` | `measure_idle.sh` | run, window_ms, procs, footprint_mib_t10, rss_mib_t10, cpu_sec_t10_t40 |
 
 - 各行は 1 回の計測です。`run` は 1 から始まり、ウォームアップは含みません。
 - `footprint_mib_t10` は起動 10 秒後の phys_footprint（MiB）、`cpu_sec_t10_t40` は 10〜40 秒の CPU 時間（秒）です。
-- `baseline.md` の表は、Electron 版のアイドル時に `results-electron-idle.tsv` を使っています。`results-electron.tsv` は別の計測（`measure_idle.sh`）で、footprint が約 460 MiB と大きく出ています。本文の表には使っていません。
+- `baseline.md` の表は、これらの TSV の 3 回の中央値です。`measure_idle.sh` は初期の予備計測に使ったスクリプトで、基準の TSV は残していません。
 
 ## 計測した環境
 
