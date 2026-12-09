@@ -13,6 +13,8 @@ mod line_sequence;
 mod myers;
 mod sequence;
 mod slice_sequence;
+#[cfg(test)]
+mod tests;
 mod timeout;
 mod types;
 
