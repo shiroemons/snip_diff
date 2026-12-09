@@ -9,6 +9,8 @@ pub(crate) mod appkit;
 pub(crate) mod apply;
 pub(crate) mod color;
 pub(crate) mod diff_layout;
+#[cfg(feature = "e2e-driver")]
+pub(crate) mod ime;
 pub(crate) mod input_delegate;
 pub(crate) mod line_layout;
 pub(crate) mod notify;

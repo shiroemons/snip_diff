@@ -12,6 +12,7 @@
 //! | `SNIPDIFF_E2E=snapshot` | 読み込みの後にウィンドウの中身をライトとダークで `SNIPDIFF_SNAPSHOT_DIR` に PNG で書き出して終了する |
 //! | `SNIPDIFF_E2E=highlight` | 読み込みの後に言語を JavaScript にし、表示範囲に色が付いて描かれるまでを `HL_VISIBLE_MS`、左右の全行を解析し終えるまでを `HL_FULL_MS`、結果を受け取ったときのメインスレッドの処理の最長を `HL_MAIN_MAX_MS` に出して終了する。`SNIPDIFF_HIGHLIGHT_AT=end` なら、先に入力と差分ペインを末尾までスクロールする |
 //! | `SNIPDIFF_E2E=crlf` | 読み込みの後に、左の入力の末尾へ CRLF の文字列を ⌘V と同じ道で貼り付け、1 文字打ってから ⌘Z を 2 回する。貼り付けが LF に直ったか（`CRLF_PASTED`）、1 回目の取り消しで打った文字だけが戻るか（`CRLF_UNDO_TYPING`）、2 回目で貼り付けの前に戻るか（`CRLF_UNDO_PASTE`）を 1 か 0 で出し、全部が 1 なら `CRLF_SCENARIO=1` を出して終了する |
+//! | `SNIPDIFF_E2E=ime` | 読み込みの後に、左の入力の末尾でインプットメソッドと同じ道（`setMarkedText:…`）で変換中の文字を 3 回伸ばしてから確定する（`insertText:…`）。変換中は差分に送らないか（`IME_MARKED_HELD`）、確定の操作の中で送るか（`IME_COMMIT_AT_ONCE`）、次の実行ループで送り直さないか（`IME_COMMIT_ONCE`）を 1 か 0 で出し、全部が 1 なら `IME_SCENARIO=1` を出して終了する |
 //! | `SNIPDIFF_LANGUAGE=javascript` | `highlight` 以外の台本で、読み込みの後に言語を JavaScript にしてから進める |
 //! | `SNIPDIFF_HIGHLIGHT_NEXT` | `highlight` で、全行を解析し終えるたびに右の入力をこのパスの並び（`:` 区切り）の次のファイルに差し替え、差し替えてから左右の全行を解析し終えるまで（差分の計算を含む）を `HL_NEXT_FULL_MS` に出す。同じプロセスで操作を続けた後のメモリを測るために使う |
 //! | `SNIPDIFF_E2E_HIDDEN=1` | ウィンドウを透明にしてクリックを素通りさせ、前面にも出さない。正しさとメモリを確かめる台本を、利用者の画面と操作の邪魔をせずに走らせる。前面にないアプリは遅くなるので、時間の計測には使わない |
@@ -33,7 +34,9 @@ use std::time::{Duration, Instant};
 use dispatch2::{DispatchQueue, DispatchTime};
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
-use objc2_app_kit::{NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSWindow};
+use objc2_app_kit::{
+    NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSTextInputClient as _, NSWindow,
+};
 use objc2_foundation::{
     MainThreadMarker, NSActivityOptions, NSObjectProtocol, NSPoint, NSProcessInfo, NSRange,
     NSString, ns_string,
@@ -75,6 +78,7 @@ enum Scenario {
     Snapshot,
     Highlight,
     Crlf,
+    Ime,
     Scroll,
 }
 
@@ -194,6 +198,7 @@ pub(crate) fn start(mtm: MainThreadMarker) {
         Ok("snapshot") => Scenario::Snapshot,
         Ok("highlight") => Scenario::Highlight,
         Ok("crlf") => Scenario::Crlf,
+        Ok("ime") => Scenario::Ime,
         Ok("scroll") => Scenario::Scroll,
         _ => Scenario::Load,
     };
@@ -402,8 +407,77 @@ fn finish_measurement(drawing: Drawing) {
         Some(Scenario::Crlf) if waiting.kind == WaitingKind::Load => {
             after(SETTLE, paste_crlf);
         }
+        Some(Scenario::Ime) if waiting.kind == WaitingKind::Load => {
+            after(SETTLE, start_ime);
+        }
         _ => {}
     }
+}
+
+/// `ime` の台本で、変換中に置く文字（1 回ごとに伸ばす）と、確定する文字。
+const IME_MARKED: [&str; 3] = ["に", "にほ", "にほん"];
+const IME_COMMITTED: &str = "日本";
+
+/// 変換中の文字を差分に送らず、確定した文字をその場で 1 回だけ送るかの台本（6 章の 1）。
+/// 左の入力の末尾で、インプットメソッドと同じ道で変換中の文字を 3 回伸ばしてから確定する。
+fn start_ime() {
+    let mut start = None;
+    with_current(|controller| {
+        let view = &controller.input_pane(Side::Original).pane.view;
+        let length = view.string().length();
+        controller.window().makeFirstResponder(Some(view));
+        view.setSelectedRange(NSRange::new(length, 0));
+        start = Some((length, controller.submitted()));
+    });
+    if let Some((length, submitted)) = start {
+        mark_ime(0, length, submitted);
+    }
+}
+
+/// 変換中の文字を `IME_MARKED[step]` にし、実行ループを挟んで次へ進む。置き終えたら確定する。
+fn mark_ime(step: usize, length: usize, submitted: Generation) {
+    let Some(text) = IME_MARKED.get(step) else {
+        commit_ime(length, submitted);
+        return;
+    };
+    with_current(|controller| {
+        ffi::ime::set_marked_text(&controller.input_pane(Side::Original).pane.view, text);
+    });
+    after(SETTLE, move || mark_ime(step + 1, length, submitted));
+}
+
+/// 変換中は何も送っていないことを確かめてから確定し、確定の直後と次の実行ループの後に送った数を確かめる。
+fn commit_ime(length: usize, submitted: Generation) {
+    let expected = length + IME_COMMITTED.encode_utf16().count();
+    let next = Generation(submitted.0 + 1);
+    let mut checks = None;
+    with_current(|controller| {
+        let view = &controller.input_pane(Side::Original).pane.view;
+        let held = view.hasMarkedText()
+            && controller.submitted() == submitted
+            && controller.input_lengths().0 == length;
+        ffi::ime::commit_text(view, IME_COMMITTED);
+        // 次の実行ループを待たず、確定の操作の中で送っているか。
+        let at_once = !view.hasMarkedText()
+            && controller.submitted() == next
+            && controller.input_lengths().0 == expected;
+        checks = Some((held, at_once));
+    });
+    let Some((held, at_once)) = checks else {
+        return;
+    };
+    report_check("IME_MARKED_HELD", held);
+    report_check("IME_COMMIT_AT_ONCE", at_once);
+    after(SETTLE, move || {
+        // 次の実行ループの flushEdits: で同じ入力を送り直していないか。
+        let mut once = false;
+        with_current(|controller| once = controller.submitted() == next);
+        report_check("IME_COMMIT_ONCE", once);
+        metric("IME_SCENARIO", f64::from(u8::from(held && at_once && once)));
+        if let Some(mtm) = MainThreadMarker::new() {
+            terminate(mtm);
+        }
+    });
 }
 
 /// `crlf` の台本で貼り付ける文字列。入力ペインでは LF に直る。

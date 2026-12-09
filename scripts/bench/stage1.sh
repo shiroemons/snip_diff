@@ -205,6 +205,8 @@ run_round() {
     "SNIPDIFF_BENCH_LEFT=$data/real20k.js" "SNIPDIFF_BENCH_RIGHT=$data/real20k-edited.js"
   step crlf run_rust "$d/rust-crlf.log" SNIPDIFF_E2E=crlf \
     "SNIPDIFF_BENCH_LEFT=$data/left20k.txt" "SNIPDIFF_BENCH_RIGHT=$data/right20k.txt"
+  step ime run_rust "$d/rust-ime.log" SNIPDIFF_E2E=ime \
+    "SNIPDIFF_BENCH_LEFT=$data/left20k.txt" "SNIPDIFF_BENCH_RIGHT=$data/right20k.txt"
   for f in "$data"/long-*.js; do
     r=$(basename "$f" .js)
     step "$r" run_rust "$d/rust-$r.log" SNIPDIFF_E2E=highlight "SNIPDIFF_BENCH_LEFT=$f" "SNIPDIFF_BENCH_RIGHT=$f"

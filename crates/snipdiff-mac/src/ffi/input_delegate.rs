@@ -9,12 +9,12 @@ use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{DefinedClass as _, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSTextDelegate, NSTextStorage, NSTextStorageDelegate, NSTextStorageEditActions, NSTextView,
-    NSTextViewDelegate,
+    NSTextDelegate, NSTextInputClient as _, NSTextStorage, NSTextStorageDelegate,
+    NSTextStorageEditActions, NSTextView, NSTextViewDelegate,
 };
 use objc2_foundation::{
-    MainThreadMarker, NSArray, NSAttributedStringKey, NSDictionary, NSInteger, NSObject,
-    NSObjectProtocol, NSRange, NSString, NSValue,
+    MainThreadMarker, NSArray, NSAttributedStringKey, NSDictionary, NSInteger, NSNotification,
+    NSObject, NSObjectProtocol, NSRange, NSString, NSValue,
 };
 
 use snipdiff_core::view::Side;
@@ -33,7 +33,8 @@ pub(crate) struct InputIvars {
     pub(crate) typing_attributes: Retained<NSDictionary<NSAttributedStringKey, AnyObject>>,
     /// 編集を知らせる先。ウィンドウがデリゲートを持つので、循環しないよう弱参照にする。
     pub(crate) controller: Weak<WindowController>,
-    /// 同じランループの中の編集をまとめて、次のランループで 1 回だけ扱うための印。
+    /// まだ送っていない編集があるか。同じ操作の中の編集をまとめ、操作の終わり（textDidChange:）か
+    /// 次のランループのどちらか先の方で 1 回だけ送るための印。
     flush_scheduled: Cell<bool>,
 }
 
@@ -69,8 +70,24 @@ define_class!(
     // SAFETY: NSObjectProtocol に追加の要件はない。
     unsafe impl NSObjectProtocol for InputDelegate {}
 
-    // SAFETY: 必須のメソッドはない。
-    unsafe impl NSTextDelegate for InputDelegate {}
+    // SAFETY: 実装したメソッドのシグネチャは AppKit の宣言と一致している。
+    unsafe impl NSTextDelegate for InputDelegate {
+        /// 利用者の 1 回の操作（打鍵・貼り付け・取り消し）による編集を終えたときに呼ばれる。
+        ///
+        /// 変換中でなければ、次のランループを待たずにその場で送る。次のランループまで待つと、その前に
+        /// 入力ペインの描画が入り、差分の計算の始まりが描画の分（前面で 4〜7ms）遅れていた。
+        /// 変換中と報告されたときは、今までどおり次のランループの `flushEdits:` に任せる。
+        #[unsafe(method(textDidChange:))]
+        fn text_did_change(&self, _notification: &NSNotification) {
+            guarded("textDidChange:", || {
+                let ivars = self.ivars();
+                if ivars.flush_scheduled.get() && !ivars.view.hasMarkedText() {
+                    ivars.flush_scheduled.set(false);
+                    input::edits_settled(ivars);
+                }
+            });
+        }
+    }
 
     // SAFETY: 実装したメソッドのシグネチャは AppKit の宣言と一致している。
     unsafe impl NSTextViewDelegate for InputDelegate {
@@ -127,8 +144,11 @@ define_class!(
         fn flush_edits(&self, _sender: Option<&AnyObject>) {
             guarded("flushEdits:", || {
                 let ivars = self.ivars();
-                ivars.flush_scheduled.set(false);
-                input::edits_settled(ivars);
+                // textDidChange: で送り済みなら何もしない。同じ入力を 2 回送ると、新しい世代が
+                // 計算中の差分を取り消してしまう。
+                if ivars.flush_scheduled.replace(false) {
+                    input::edits_settled(ivars);
+                }
             });
         }
     }

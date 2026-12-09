@@ -145,7 +145,10 @@ tests/fixtures/    diff-oracle で作った差分・Compact・Unicode のフィ�
 - 起動時の白い一瞬を避けるため、ウィンドウの背景色を外観に合わせて先に設定する。
 
 ## 6. 入力とスレッド
-1. 入力の NSTextStorage のデリゲートで変更を受ける。文字の変更（editedMask に characters を含む）のときだけ扱い、属性だけの変更は無視する（再計算の繰り返しを防ぐ）。変更の通知はまとめて、次のランループで hasMarkedText を見る。変換中なら送らずステータスバーに「変換中…」を出し、変換中でなければ（確定の直後を含む）テキストを `Vec<u16>` に写してワーカーへ送る。この受け取りにはサブクラスは要らない。
+1. 入力の NSTextStorage のデリゲートで変更を受ける。文字の変更（editedMask に characters を含む）のときだけ扱い、属性だけの変更は無視する（再計算の繰り返しを防ぐ）。変更の通知はまとめて、利用者の 1 回の操作を終えたとき（NSTextDelegate の textDidChange:）に hasMarkedText を見る。変換中なら送らずステータスバーに「変換中…」を出し、変換中でなければ（確定の直後を含む）テキストを `Vec<u16>` に写してワーカーへ送る。この受け取りにはサブクラスは要らない。
+   - textDidChange: が届かない編集や、そこで変換中と報告された編集は、次のランループで同じように扱う。どちらかで送ったら、もう一方では送らない（同じ入力を 2 回送ると、新しい世代が計算中の差分を取り消す）。
+   - 次のランループだけで送っていたときは、その前に入力ペインの描画が入り、差分の計算の始まりが描画の分（前面で p50 4〜5ms、p95 7ms）遅れていた。
+   - 変換中の文字を送らないこと、確定をその操作の中で 1 回だけ送ることは、計測の台本 `SNIPDIFF_E2E=ime` で確かめる（インプットメソッドと同じ setMarkedText: と insertText: をテキストビューに送る）。
    - 入力の NSTextView は書式なしにする（isRichText = false、importsGraphics = false）。typingAttributes は入力のたびに、等幅フォント・段落スタイル（固定の行の高さ）・動的なテキストの色に戻す。ほかのアプリから書式付きの文字列を貼ると、固定した行の高さと動的な色が壊れるため（ペーストボードに文字列だけを書くのはコピー側の話なので、貼り付け側はここで決める）。
    - objc2 の NSString は Send でないので、ワーカーは Objective-C のオブジェクトに一切触らない。写すのは ffi/ の 1 つの関数（getCharacters:range:）だけ。結果は dispatch2 のメインキュー（exec_async）でメインスレッドに戻し、メインスレッド専用の値は MainThreadBound で持つ。
    - 再入の決まり: AppKit はその場でコールバックを返す（ensureLayoutForBoundingRect は余白のデリゲートを、replaceCharactersInRange は didProcessEditing を同期で呼ぶ）。そのため、AppKit を呼んでいる間は RefCell の借用を持たない。表示モデルは世代ごとに `Rc<Projection>` を丸ごと差し替え、読む側は Rc を複製して使う。踏み台の catch_unwind で panic を捕まえたら、core から射影を作り直す（RefCell には汚染の仕組みがないため）。dist プロファイルに `panic = "abort"` を入れない（入れると catch_unwind が効かない）。
