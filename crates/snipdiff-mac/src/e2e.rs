@@ -16,7 +16,8 @@
 //! | `SNIPDIFF_LANGUAGE=javascript` | `highlight` 以外の台本で、読み込みの後に言語を JavaScript にしてから進める |
 //! | `SNIPDIFF_HIGHLIGHT_NEXT` | `highlight` で、全行を解析し終えるたびに右の入力をこのパスの並び（`:` 区切り）の次のファイルに差し替え、差し替えてから左右の全行を解析し終えるまで（差分の計算を含む）を `HL_NEXT_FULL_MS` に出す。同じプロセスで操作を続けた後のメモリを測るために使う |
 //! | `SNIPDIFF_HIGHLIGHT_NEXT_BY=paste` | `SNIPDIFF_HIGHLIGHT_NEXT` の差し替えを、`setString:` でなく ⌘A → ⌘V と同じ道（選択してから `readSelectionFromPasteboard:`）で行う。取り消しのために残る元の全文の分もメモリに入る |
-//! | `SNIPDIFF_E2E_HIDDEN=1` | ウィンドウを透明にしてクリックを素通りさせ、前面にも出さない。正しさとメモリを確かめる台本を、利用者の画面と操作の邪魔をせずに走らせる。前面にないアプリは遅くなるので、時間の計測には使わない |
+//! | `SNIPDIFF_E2E_HIDDEN=1` | ウィンドウを透明にしてクリックを素通りさせ、前面にも出さない。正しさを確かめる台本を、利用者の画面と操作の邪魔をせずに走らせる。前面にないアプリは遅くなり、メモリも前面より小さく出るので、時間とメモリの判定には使わない |
+//! | `SNIPDIFF_NO_OVERDRAW=1` | テキストビューの先描き（レスポンシブスクロールの overdraw）を止め、表示範囲だけを用意する。前面でだけメモリが増える原因を切り分けるための切り替え |
 //! | `SNIPDIFF_HOLD_MS` | どの台本でも、最後の結果を出してから終了するまで待つ時間（ms）。待つ間に外から footprint とピークを測る（待つときは `HOLDING=1` を出す） |
 //!
 //! 終点は「その入力を含む世代を差し替え、変わった差分ペインを描き終えた時点」（16 章）。描画は製品と
@@ -30,6 +31,7 @@
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 use dispatch2::{DispatchQueue, DispatchTime};
@@ -175,9 +177,10 @@ thread_local! {
 /// `SNIPDIFF_E2E_HIDDEN` があれば、ウィンドウを透明にしてクリックを素通りさせ、真を返す（呼ぶ側は前面に
 /// 出さない）。ウィンドウを表示する前に呼ばれる。
 ///
-/// 正しさとメモリを確かめる台本を、利用者の画面と操作の邪魔をせずに走らせるため。ウィンドウは画面に
+/// 正しさを確かめる台本を、利用者の画面と操作の邪魔をせずに走らせるため。ウィンドウは画面に
 /// 置いたままなので描画は続き、描画を終点にする台本もそのまま動く。前面にないアプリは計算も描画も
-/// 遅くなるので、時間の計測には使わない。
+/// 遅くなるので、時間の計測には使わない。メモリも、前面より小さく出た（2 万行の読み込みのピークで
+/// 110 MiB と 255 MiB）ので、予算の判定には使わない。
 pub(crate) fn hide_window_if_requested(window: &NSWindow) -> bool {
     if std::env::var_os("SNIPDIFF_E2E_HIDDEN").is_none() {
         return false;
@@ -185,6 +188,13 @@ pub(crate) fn hide_window_if_requested(window: &NSWindow) -> bool {
     window.setAlphaValue(0.0);
     window.setIgnoresMouseEvents(true);
     true
+}
+
+/// `SNIPDIFF_NO_OVERDRAW=1` なら、テキストビューの先描き（レスポンシブスクロールの overdraw）を止める。
+pub(crate) fn overdraw_disabled() -> bool {
+    static DISABLED: LazyLock<bool> =
+        LazyLock::new(|| std::env::var_os("SNIPDIFF_NO_OVERDRAW").is_some());
+    *DISABLED
 }
 
 /// 最初のフレームの後に呼ばれる。読み込むデータがなければ何もしない。

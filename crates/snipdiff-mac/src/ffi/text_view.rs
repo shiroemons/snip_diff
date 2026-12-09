@@ -58,6 +58,20 @@ define_class!(
             let drawing = started.elapsed();
             guarded("drawRect:", || crate::e2e::view_drawn(self, drawing));
         }
+
+        // 計測用。`SNIPDIFF_NO_OVERDRAW=1` なら、レスポンシブスクロールの先描き（表示範囲の外を先に描いて
+        // 溜めておくこと）を止め、表示範囲だけを用意する。前面でだけメモリが増える原因を切り分けるため。
+        #[cfg(feature = "e2e-driver")]
+        #[unsafe(method(prepareContentInRect:))]
+        fn prepare_content_in_rect(&self, rect: NSRect) {
+            let rect = if crate::e2e::overdraw_disabled() {
+                self.visibleRect()
+            } else {
+                rect
+            };
+            // SAFETY: 親クラスの同じメソッドを、同じ型の引数で呼ぶ。
+            unsafe { msg_send![super(self), prepareContentInRect: rect] }
+        }
     }
 );
 
