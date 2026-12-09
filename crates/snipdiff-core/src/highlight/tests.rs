@@ -1069,6 +1069,14 @@ fn check_random_edits(session: &mut Session, seed: u64, kind: &str, harness: &mu
     }
 }
 
+/// 乱択テストのセッション。入力は数十行なので、1 回に進める行数と並行の下限を小さくし、左右を
+/// 交互に少しずつ進めて途中まで進んだ相手から借りる道と、並行の道を通す。
+fn small_session(parallel: impl Parallel + 'static) -> Session {
+    Session::new(parallel)
+        .with_advance_lines(8)
+        .with_split_min_backlog(8)
+}
+
 #[test]
 fn 左右の編集_取り消し_交互と並行をどう組み合わせても_最後は最初から解析した結果と同じ色になる() {
     // 種の数は SNIPDIFF_HIGHLIGHT_SEEDS で増やせる（ときどき多めに回すため）。
@@ -1081,31 +1089,19 @@ fn 左右の編集_取り消し_交互と並行をどう組み合わせても_�
     let mut shortcuts = Shortcuts::default();
     // seed 26 は、状態が一致しなかった収束の材料が保存点に入る不具合を見つけた並び。
     for seed in 1..=seeds {
-        // 同じスレッドで順に動かす口では、落ちた種がそのまま再現する。スレッドで動かす口では、
-        // 並行の回の取り消しの位置がスレッドの順で変わるので、同じ種でも通る道がぶれる。
-        let sessions = [
-            (
-                "順に",
-                Session::new(Sequential {
-                    calls: Arc::clone(&splits),
-                }),
-            ),
-            (
-                "スレッド",
-                Session::new(Counted {
-                    calls: Arc::clone(&splits),
-                }),
-            ),
-        ];
-        for (kind, session) in sessions {
-            // 入力は数十行なので、1 回に進める行数と並行の下限を小さくし、左右を交互に少しずつ進めて
-            // 途中まで進んだ相手から借りる道と、並行の道を通す。
-            let mut session = session.with_advance_lines(8).with_split_min_backlog(8);
-            check_random_edits(&mut session, seed, kind, &mut harness);
-            shortcuts = shortcuts + session.shortcuts();
-        }
+        // 同じスレッドで順に動かす口では、通る道が種だけで決まり、落ちた種がそのまま再現する。
+        let mut in_order = small_session(Sequential {
+            calls: Arc::clone(&splits),
+        });
+        check_random_edits(&mut in_order, seed, "順に", &mut harness);
+        shortcuts = shortcuts + in_order.shortcuts();
+        // スレッドで動かす口では、並行の回の取り消しの位置がスレッドの順で変わり、同じ種でも通る道が
+        // ぶれる。アプリに近い動きとして、色が合うことだけを確かめる。
+        let mut threaded = small_session(ScopedThreads);
+        check_random_edits(&mut threaded, seed, "スレッド", &mut harness);
     }
-    // 入力の作り方や進め方を変えて、どれかの道を通らなくなったら気づけるように。
+    // 通る道が種だけで決まる「順に」の口で数える。入力の作り方や進め方を変えて、どれかの道を
+    // 通らなくなったら気づけるように。
     assert!(splits.load(Ordering::Relaxed) > 0, "並行の道を通った");
     assert!(shortcuts.converged > 0, "収束の道を通った: {shortcuts:?}");
     assert!(
