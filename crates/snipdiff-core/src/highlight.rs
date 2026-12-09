@@ -1,0 +1,46 @@
+//! シンタックスハイライト（設計書 7 章）。
+//!
+//! - 構文は syntect + two-face（純 Rust の fancy-regex）。言語を初めて選んだときに読む。
+//! - 解析の結果は行ごとの（長さ, 文字色の組の ID）の列。ID はスコープの並びをライト・ダーク両方の
+//!   テーマで解決した文字色の組に振る（`StyleTable`）。色は VS Code の `light_vs`・`dark_vs`（Monaco の
+//!   `vs`・`vs-dark` に当たる TextMate のテーマ）の規則から取る。太字・斜体は使わない。
+//! - 左右の入力ごとに 1 回だけ解析し、差分ビューは入力の結果を行の対応で写す（解析し直さない）。
+//! - ワーカーは `Session::run` をジョブとして動かす。入力が変わると変わった行から解析し直し、
+//!   表示範囲を先に仮に塗ってから、先頭から正確な結果で置き換えていく。
+
+mod document;
+mod session;
+mod styles;
+mod theme;
+mod theme_vs;
+
+#[cfg(test)]
+mod tests;
+
+pub use document::{Document, LineTokens, MAX_LINE_LEN, Token};
+pub use session::{HighlightRequest, HighlightResult, Session};
+pub use styles::{StyleId, StylePair, StyleTable};
+pub use theme::Rgb;
+
+/// ハイライトできる言語。Plain Text は `Option<Language>` の `None` で表す。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Language {
+    JavaScript,
+}
+
+impl Language {
+    /// 画面に出す名前。
+    #[must_use]
+    pub const fn display_name(self) -> &'static str {
+        match self {
+            Self::JavaScript => "JavaScript",
+        }
+    }
+
+    /// two-face の構文の名前。
+    const fn syntax_name(self) -> &'static str {
+        match self {
+            Self::JavaScript => "JavaScript",
+        }
+    }
+}

@@ -98,6 +98,17 @@ cargo_common_metadata = "allow"
 # objc2 系の crate が依存の中で別の版の同じ crate を引くことがあり、こちらでは直せない。
 multiple_crate_versions = "allow"
 
+# ハイライトの正規表現は最適化なしだと 10 倍ほど遅く、開発用のビルドで 2 万行の解析が数十秒かかる。
+# 自分のコードのデバッグのしやすさは保ったまま、解析の部分だけを最適化する（設計書 7 章）。
+[profile.dev.package.fancy-regex]
+opt-level = 3
+
+[profile.dev.package.regex-automata]
+opt-level = 3
+
+[profile.dev.package.syntect]
+opt-level = 3
+
 # 配布用。fat LTO はビルドが遅いので dist だけに付ける。
 # panic = "abort" は入れない。入れると AppKit の踏み台とワーカーの catch_unwind が効かなくなる。
 [profile.dist]

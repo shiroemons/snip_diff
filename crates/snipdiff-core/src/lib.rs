@@ -15,6 +15,7 @@ const _: () = assert!(
 
 pub mod diff;
 pub mod engine;
+pub mod highlight;
 #[cfg(feature = "provisional-similar")]
 pub mod provisional_diff;
 pub mod text;

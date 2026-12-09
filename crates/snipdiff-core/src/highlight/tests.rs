@@ -1,0 +1,448 @@
+use std::cell::Cell;
+use std::fmt::Write as _;
+use std::sync::{Arc, LazyLock};
+
+use syntect::parsing::{SyntaxReference, SyntaxSet};
+
+use super::document::{Document, LineTokens, MAX_LINE_LEN, Tokenizer};
+use super::styles::{Highlighters, StyleResolver, Themes};
+use super::theme::Rgb;
+use super::{HighlightRequest, HighlightResult, Language, Session, StyleTable, theme_vs};
+use crate::diff::{InfiniteTimeout, Timeout};
+use crate::engine::Cancelled;
+use crate::view::Side;
+
+struct Fixture {
+    syntaxes: SyntaxSet,
+    themes: Themes,
+}
+
+static FIXTURE: LazyLock<Fixture> = LazyLock::new(|| Fixture {
+    syntaxes: two_face::syntax::extra_newlines(),
+    themes: Themes::new(&theme_vs::LIGHT, &theme_vs::DARK),
+});
+
+fn javascript() -> &'static SyntaxReference {
+    FIXTURE
+        .syntaxes
+        .find_syntax_by_name("JavaScript")
+        .expect("two-face の構文に JavaScript がある")
+}
+
+/// 1 つのテストの中で ID を使い回すための、色の解決器の持ち主。
+struct Harness {
+    highlighters: Highlighters<'static>,
+    resolver: StyleResolver,
+    tokenized: usize,
+}
+
+impl Harness {
+    fn new() -> Self {
+        Self {
+            highlighters: FIXTURE.themes.highlighters(),
+            resolver: StyleResolver::new(FIXTURE.themes.defaults()),
+            tokenized: 0,
+        }
+    }
+
+    /// `work` に解析器を貸し、解析した行の数を `tokenized` に足す。
+    fn with<R>(&mut self, work: impl FnOnce(&mut Tokenizer<'_>) -> R) -> R {
+        let mut tokenizer = Tokenizer {
+            syntaxes: &FIXTURE.syntaxes,
+            highlighters: &self.highlighters,
+            resolver: &mut self.resolver,
+            tokenized: 0,
+        };
+        let result = work(&mut tokenizer);
+        self.tokenized += tokenizer.tokenized;
+        result
+    }
+
+    fn advance_all(&mut self, document: &mut Document) {
+        self.with(|tokenizer| {
+            document
+                .advance(tokenizer, u32::MAX, &InfiniteTimeout)
+                .expect("取り消さない");
+        });
+    }
+
+    /// `text` を最初から全部解析した結果。
+    fn fresh(&mut self, text: &str) -> Vec<LineTokens> {
+        let mut document = Document::new(utf16(text), javascript());
+        self.advance_all(&mut document);
+        document.lines().to_vec()
+    }
+
+    fn table(&self) -> Arc<StyleTable> {
+        self.resolver.table()
+    }
+}
+
+fn utf16(text: &str) -> Arc<[u16]> {
+    text.encode_utf16().collect()
+}
+
+/// 行を（文字列, 色の組）の並びにする。既定の文字色の範囲は `None`。
+fn spans(text: &str, tokens: &LineTokens, table: &StyleTable) -> Vec<(String, Option<(u32, u32)>)> {
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let mut at = 0;
+    let mut spans = Vec::new();
+    for token in tokens.iter() {
+        let end = at + token.len as usize;
+        let pair = (!token.style.is_default()).then(|| {
+            let pair = table.pair(token.style).expect("振った ID は表にある");
+            (hex(pair.light), hex(pair.dark))
+        });
+        spans.push((String::from_utf16_lossy(&units[at..end]), pair));
+        at = end;
+    }
+    spans
+}
+
+fn hex(color: Rgb) -> u32 {
+    u32::from_be_bytes([0, color.red, color.green, color.blue])
+}
+
+/// 字下げのある関数が続く JS（`blocks` 個、1 個 9 行）。
+fn sample(blocks: usize) -> String {
+    (0..blocks).fold(String::new(), |mut text, i| {
+        write!(
+            text,
+            "// ブロック {i}\nfunction f{i}(a, b) {{\n    const s = \"文字列 {i}\";\n    if (a > {i}) {{\n        return a + b * 2;\n    }}\n    return s.length;\n}}\n\n"
+        )
+        .expect("String への書き込みは失敗しない");
+        text
+    })
+}
+
+fn replace_line(text: &str, line: usize, with: &str) -> String {
+    let mut lines: Vec<&str> = text.split('\n').collect();
+    lines[line] = with;
+    lines.join("\n")
+}
+
+#[test]
+fn テーマの規則はすべて読める() {
+    assert_eq!(
+        FIXTURE.themes.light_rules(),
+        theme_vs::LIGHT.rules.len(),
+        "ライト"
+    );
+    assert_eq!(
+        FIXTURE.themes.dark_rules(),
+        theme_vs::DARK.rules.len(),
+        "ダーク"
+    );
+}
+
+#[test]
+fn コメント_キーワード_文字列_数値をテーマの色の組で塗る() {
+    let mut harness = Harness::new();
+    let text = "// メモ\nconst n = 42;\nlet s = \"文字\";";
+    let lines = harness.fresh(text);
+    let table = harness.table();
+    let rows: Vec<&str> = text.split('\n').collect();
+    assert_eq!(
+        spans(rows[0], &lines[0], &table),
+        [("// メモ".to_owned(), Some((0x00_8000, 0x6a_9955)))],
+        "コメント"
+    );
+    let constant = spans(rows[1], &lines[1], &table);
+    assert_eq!(
+        constant[0],
+        ("const".to_owned(), Some((0x00_00ff, 0x56_9cd6))),
+        "const"
+    );
+    assert!(
+        constant.contains(&("42".to_owned(), Some((0x09_8658, 0xb5_cea8)))),
+        "数値: {constant:?}"
+    );
+    let string = spans(rows[2], &lines[2], &table);
+    assert!(
+        string.contains(&("\"文字\"".to_owned(), Some((0xa3_1515, 0xce_9178)))),
+        "文字列: {string:?}"
+    );
+}
+
+#[test]
+fn 長さは_utf16_のコードユニットで数える() {
+    let mut harness = Harness::new();
+    let text = "x = \"😀日本\"; // 末尾";
+    let lines = harness.fresh(text);
+    let table = harness.table();
+    let spans = spans(text, &lines[0], &table);
+    assert!(
+        spans.contains(&("\"😀日本\"".to_owned(), Some((0xa3_1515, 0xce_9178)))),
+        "絵文字（サロゲートペア）を含む文字列: {spans:?}"
+    );
+    let total: u32 = lines[0].iter().map(|token| token.len).sum();
+    assert_eq!(
+        total as usize,
+        text.encode_utf16().count(),
+        "行末のコメントまで覆う"
+    );
+}
+
+#[test]
+fn 上限より長い行は塗らない() {
+    let mut harness = Harness::new();
+    let long = format!("const s = \"{}\";", "a".repeat(MAX_LINE_LEN));
+    let lines = harness.fresh(&format!("{long}\nconst n = 1;"));
+    assert!(lines[0].is_empty(), "長い行は既定の色");
+    assert!(!lines[1].is_empty(), "次の行は塗る");
+}
+
+#[test]
+fn 行の中身だけを変えたら_収束した後の行は解析し直さない() {
+    let mut harness = Harness::new();
+    let before = sample(40);
+    let after = replace_line(&before, 200, "    const s = \"変えた\";");
+    let mut document = Document::new(utf16(&before), javascript());
+    harness.advance_all(&mut document);
+    harness.tokenized = 0;
+
+    document.set_text(utf16(&after));
+    harness.advance_all(&mut document);
+
+    let expected = harness.fresh(&after);
+    assert_eq!(*document.lines(), expected, "最初から解析した結果と同じ");
+    assert!(document.is_complete(), "最後まで解析済みに戻る");
+    // 手前の保存点（最大 32 行前）から、編集の後の次の保存点まで。全 361 行は解析し直さない。
+    assert!(
+        harness.tokenized - expected.len() <= 70,
+        "解析し直した行: {}",
+        harness.tokenized - expected.len()
+    );
+}
+
+#[test]
+fn 行を足しても_ずれた保存点で収束して後ろの行は解析し直さない() {
+    let mut harness = Harness::new();
+    let before = sample(40);
+    let after = before.replacen('\n', "\nconst added = 1;\n", 1);
+    let mut document = Document::new(utf16(&before), javascript());
+    harness.advance_all(&mut document);
+    harness.tokenized = 0;
+
+    document.set_text(utf16(&after));
+    harness.advance_all(&mut document);
+
+    let reparsed = harness.tokenized;
+    assert_eq!(
+        *document.lines(),
+        harness.fresh(&after),
+        "最初から解析した結果と同じ"
+    );
+    // 先頭の保存点から、1 行ずれた次の保存点（33 行目）まで。
+    assert!(reparsed <= 40, "解析し直した行: {reparsed}");
+}
+
+#[test]
+fn 閉じないコメントを足すと_後ろの行がすべてコメントになる() {
+    let mut harness = Harness::new();
+    let before = sample(10);
+    let after = replace_line(&before, 3, "    /* 閉じない");
+    let mut document = Document::new(utf16(&before), javascript());
+    harness.advance_all(&mut document);
+
+    document.set_text(utf16(&after));
+    harness.advance_all(&mut document);
+
+    assert_eq!(
+        *document.lines(),
+        harness.fresh(&after),
+        "最初から解析した結果と同じ"
+    );
+    let table = harness.table();
+    let last = after.split('\n').nth(80).expect("81 行目がある");
+    let spans = spans(last, &document.lines()[80], &table);
+    assert!(
+        spans
+            .iter()
+            .all(|(_, pair)| *pair == Some((0x00_8000, 0x6a_9955))),
+        "コメントの色: {spans:?}"
+    );
+}
+
+#[test]
+fn 行を足したり消したりしても_最初から解析した結果と同じになる() {
+    let mut harness = Harness::new();
+    let base = sample(20);
+    let inserted = base.replacen(
+        "    return s.length;\n",
+        "    return s.length;\n    // 足した\n    let t = `テンプレート ${a}`;\n",
+        3,
+    );
+    let removed = inserted.replacen("        return a + b * 2;\n", "", 5);
+    let mut document = Document::new(utf16(&base), javascript());
+    harness.advance_all(&mut document);
+    for text in [&inserted, &removed, &base] {
+        document.set_text(utf16(text));
+        harness.advance_all(&mut document);
+        assert_eq!(*document.lines(), harness.fresh(text), "版ごとに一致");
+    }
+}
+
+#[test]
+fn 収束する前に次の編集が来ても_最初から解析した結果と同じになる() {
+    let mut harness = Harness::new();
+    let before = sample(30);
+    let first = replace_line(&before, 50, "    const s = \"一回目\";");
+    let second = replace_line(&first, 200, "    let x = 1;");
+    let mut document = Document::new(utf16(&before), javascript());
+    harness.advance_all(&mut document);
+
+    document.set_text(utf16(&first));
+    harness.with(|tokenizer| {
+        document
+            .advance(tokenizer, 5, &InfiniteTimeout)
+            .expect("取り消さない");
+    });
+    document.set_text(utf16(&second));
+    harness.advance_all(&mut document);
+
+    assert_eq!(*document.lines(), harness.fresh(&second));
+}
+
+/// `remaining` 回だけ有効を返し、その後は取り消す。
+struct CancelAfter {
+    remaining: Cell<u32>,
+}
+
+impl Timeout for CancelAfter {
+    fn is_valid(&self) -> bool {
+        let remaining = self.remaining.get();
+        self.remaining.set(remaining.saturating_sub(1));
+        remaining > 0
+    }
+}
+
+#[test]
+fn 取り消されたら行の切れ目で止まり_次は続きから解析する() {
+    let mut harness = Harness::new();
+    let text = sample(20);
+    let mut document = Document::new(utf16(&text), javascript());
+    let cancel = CancelAfter {
+        remaining: Cell::new(50),
+    };
+    let stopped = harness.with(|tokenizer| document.advance(tokenizer, u32::MAX, &cancel));
+    assert_eq!(stopped, Err(Cancelled), "取り消しで止まる");
+    assert!(!document.is_complete(), "途中で止まっている");
+    assert_eq!(harness.tokenized, 50, "取り消されるまでの行だけを解析した");
+
+    harness.advance_all(&mut document);
+    let lines = document.lines().len();
+    assert_eq!(
+        harness.tokenized, lines,
+        "続きは止まった行から（全行を 1 回ずつ解析した）"
+    );
+    assert_eq!(
+        *document.lines(),
+        harness.fresh(&text),
+        "続きから解析して一致"
+    );
+}
+
+#[test]
+fn 表示範囲は字下げから推定した状態で先に塗り_後から正確な結果で置き換える() {
+    let mut harness = Harness::new();
+    let text = sample(40);
+    let mut document = Document::new(utf16(&text), javascript());
+    let visible = 300..320;
+    harness.with(|tokenizer| {
+        document
+            .paint_provisional(tokenizer, visible.clone(), &InfiniteTimeout)
+            .expect("取り消さない");
+    });
+    // 表示範囲より上の関係する行（字下げが浅くなる行）だけを解析し、先頭から全部は解析しない。
+    let provisional_work = harness.tokenized;
+    assert!(provisional_work < 40, "解析した行: {provisional_work}");
+    let expected = harness.fresh(&text);
+    let provisional = document.lines();
+    for line in visible {
+        assert_eq!(
+            provisional[line as usize], expected[line as usize],
+            "字下げのそろったコードなら推定で正しく塗れる（{line} 行目）"
+        );
+    }
+    assert!(provisional[0].is_empty(), "表示範囲の外は塗らない");
+
+    harness.advance_all(&mut document);
+    assert_eq!(
+        *document.lines(),
+        expected,
+        "先頭からの解析で正確な結果になる"
+    );
+}
+
+#[test]
+fn 範囲の結果は変わらなければ同じ_arc_を指す() {
+    let mut harness = Harness::new();
+    let before = sample(5);
+    let after = replace_line(&before, 2, "    const s = \"変更\";");
+    let mut document = Document::new(utf16(&before), javascript());
+    harness.advance_all(&mut document);
+    let old = document.lines();
+    document.set_text(utf16(&after));
+    harness.advance_all(&mut document);
+    let new = document.lines();
+    assert!(Arc::ptr_eq(&old[1], &new[1]), "変わっていない行は同じ Arc");
+    assert!(
+        Arc::ptr_eq(&old[30], &new[30]),
+        "編集より後ろの行も同じ Arc"
+    );
+}
+
+#[test]
+fn セッションは結果が変わるたびに左右の結果を渡し_最後は全行の正確な結果になる() {
+    let mut harness = Harness::new();
+    let original = sample(30);
+    let modified = replace_line(&original, 100, "    let changed = true;");
+    let mut session = Session::new();
+    let mut results: Vec<HighlightResult> = Vec::new();
+    let request = HighlightRequest {
+        language: Some(Language::JavaScript),
+        original: utf16(&original),
+        modified: utf16(&modified),
+        visible: [1..30, 200..230],
+    };
+    session
+        .run(request.clone(), &InfiniteTimeout, &mut |result| {
+            results.push(result);
+        })
+        .expect("取り消さない");
+
+    for (side, text) in [(Side::Original, &original), (Side::Modified, &modified)] {
+        let last = results
+            .iter()
+            .rfind(|result| result.side == side)
+            .expect("左右とも結果を渡す");
+        assert!(last.complete, "{side:?} は解析し終えている");
+        assert_eq!(*last.lines, harness.fresh(text), "{side:?} の結果");
+        assert_eq!(*last.text, *utf16(text), "{side:?} の元のテキスト");
+    }
+
+    results.clear();
+    session
+        .run(request, &InfiniteTimeout, &mut |result| {
+            results.push(result);
+        })
+        .expect("取り消さない");
+    assert!(results.is_empty(), "同じ入力では何も渡さない");
+}
+
+#[test]
+fn plain_text_を選ぶと解析状態を捨てる() {
+    let mut session = Session::new();
+    let request = HighlightRequest {
+        language: None,
+        original: utf16("const a = 1;"),
+        modified: utf16("const a = 2;"),
+        visible: [1..2, 1..2],
+    };
+    let mut emitted = 0;
+    session
+        .run(request, &InfiniteTimeout, &mut |_| emitted += 1)
+        .expect("取り消さない");
+    assert_eq!(emitted, 0, "Plain Text では結果を渡さない");
+}

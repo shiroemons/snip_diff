@@ -1,0 +1,443 @@
+//! 入力 1 つ分の解析状態と、行ごとの結果（設計書 7 章）。
+//!
+//! - 先頭から順に解析した行（`frontier` より前）の結果は正確。解析状態は 32 行ごとに保存する。
+//! - 編集されたら、前後で一致する行を除いた範囲だけ結果を捨て、その手前の保存点から解析し直す。
+//!   編集より後ろの保存点で状態が元と一致したら、そこから先の結果はずらすだけで使える（収束）。
+//! - 先頭からの解析がまだ届いていない表示範囲は、Monaco と同じ推定で開始状態を作って仮に塗る
+//!   （textModelTokens.js の guessStartState）。仮の結果は、先頭からの解析が届いたときに上書きする。
+
+use std::cmp::Ordering;
+use std::collections::BTreeMap;
+use std::iter;
+use std::ops::Range;
+use std::sync::{Arc, LazyLock};
+
+use syntect::parsing::{ParseState, ScopeStack, SyntaxReference, SyntaxSet};
+
+use super::styles::{Highlighters, StyleId, StyleResolver};
+use crate::diff::Timeout;
+use crate::engine::Cancelled;
+use crate::text::LineIndex;
+
+/// 解析状態を保存する間隔（行）。保存点の数を抑えてメモリを節約し、編集の後は保存点 1 つ分の
+/// 範囲を余分に解析するだけで済む。
+const CHECKPOINT_INTERVAL: u32 = 32;
+
+/// これより長い行（UTF-16 のコードユニット数）は解析しない。1 回の正規表現の照合は途中で
+/// 止められず、病的な長い行で解析のスレッドが長く止まるのを防ぐため（Sublime Text と同じ守り）。
+pub const MAX_LINE_LEN: usize = 10_000;
+
+/// 同じ文字色が続く範囲。`len` は UTF-16 のコードユニット数。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Token {
+    pub len: u32,
+    pub style: StyleId,
+}
+
+/// 1 行分の結果。行頭から順に並び、末尾の既定の文字色の範囲は持たない（空なら行全体が既定の色）。
+pub type LineTokens = Arc<[Token]>;
+
+/// 色のない行の結果。行ごとに確保しないよう、すべての行で共有する。
+fn plain() -> LineTokens {
+    static PLAIN: LazyLock<LineTokens> = LazyLock::new(|| Arc::from([]));
+    Arc::clone(&PLAIN)
+}
+
+/// 行頭での解析状態。syntect の解析状態と、そこまでのスコープの並びの組。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct State {
+    parse: ParseState,
+    scopes: ScopeStack,
+}
+
+/// 1 行を解析して色の範囲にする。解析の 1 回分の間だけ作る。
+#[derive(Debug)]
+pub(super) struct Tokenizer<'a> {
+    pub(super) syntaxes: &'a SyntaxSet,
+    pub(super) highlighters: &'a Highlighters<'a>,
+    pub(super) resolver: &'a mut StyleResolver,
+    #[cfg(test)]
+    pub(super) tokenized: usize,
+}
+
+impl Tokenizer<'_> {
+    /// `line`（LF を含まない）を `state` から解析し、`state` を行末の状態に進める。
+    fn tokenize(&mut self, state: &mut State, line: &[u16]) -> LineTokens {
+        #[cfg(test)]
+        {
+            self.tokenized += 1;
+        }
+        if line.len() > MAX_LINE_LEN {
+            return plain();
+        }
+        // syntect は UTF-8 の文字列を取る。対にならないサロゲートは U+FFFD（どちらも 1 ユニット）に
+        // なるので、UTF-16 の長さは変わらない。構文は改行つきの版を読むので、LF を足して渡す。
+        let mut source = String::from_utf16_lossy(line);
+        let body = source.len();
+        source.push('\n');
+        let Ok(ops) = state.parse.parse_line(&source, self.syntaxes) else {
+            return plain();
+        };
+        let mut tokens = TokenBuilder::default();
+        let mut done = 0;
+        for (at, op) in &ops {
+            let at = (*at).min(body);
+            if at > done {
+                let style = self
+                    .resolver
+                    .resolve(self.highlighters, state.scopes.as_slice());
+                tokens.push(&source[done..at], style);
+                done = at;
+            }
+            // 文法の誤りで空の並びから pop するなどの失敗は、並びをそのまま使って続ける。
+            state.scopes.apply(op).unwrap_or_default();
+        }
+        if body > done {
+            let style = self
+                .resolver
+                .resolve(self.highlighters, state.scopes.as_slice());
+            tokens.push(&source[done..body], style);
+        }
+        tokens.finish()
+    }
+}
+
+/// 色の範囲を集め、同じ色の隣り合う範囲をまとめる。
+#[derive(Debug, Default)]
+struct TokenBuilder {
+    tokens: Vec<Token>,
+}
+
+impl TokenBuilder {
+    fn push(&mut self, text: &str, style: StyleId) {
+        let len = u32::try_from(text.encode_utf16().count()).unwrap_or(u32::MAX);
+        match self.tokens.last_mut() {
+            Some(last) if last.style == style => last.len = last.len.saturating_add(len),
+            _ => self.tokens.push(Token { len, style }),
+        }
+    }
+
+    fn finish(mut self) -> LineTokens {
+        while self
+            .tokens
+            .last()
+            .is_some_and(|token| token.style.is_default())
+        {
+            self.tokens.pop();
+        }
+        if self.tokens.is_empty() {
+            plain()
+        } else {
+            Arc::from(self.tokens)
+        }
+    }
+}
+
+/// 編集の後、元の結果と突き合わせて収束を見るための材料。
+#[derive(Debug)]
+struct Resync {
+    /// 編集より後ろの保存点（新しい行番号）。ここで状態が一致すれば収束する。
+    candidates: BTreeMap<u32, State>,
+    /// 編集の前に解析が届いていた行（新しい行番号）とその状態。収束したら、ここまで飛ぶ。
+    resume: (u32, State),
+}
+
+/// 入力 1 つ分の解析状態と結果。
+#[derive(Debug)]
+pub struct Document {
+    text: Arc<[u16]>,
+    index: LineIndex,
+    /// 行ごとの結果（添字は 0 始まりの行）。結果を渡すときは `Arc` ごと複製し、次に書き換えるときに
+    /// 中身を複製する（渡した結果は変わらない）。
+    lines: Arc<Vec<LineTokens>>,
+    /// 結果を持っている行か（正確か、仮か、編集の前の結果をずらしたものかは問わない）。
+    painted: Vec<bool>,
+    initial: State,
+    /// 0 始まりで、この行より前は先頭から解析した正確な結果。
+    frontier: u32,
+    /// `frontier` の行頭の状態。
+    frontier_state: State,
+    /// 保存点（0 始まりの行 → その行頭の状態）。`frontier` 以下の行だけを持つ。
+    checkpoints: BTreeMap<u32, State>,
+    resync: Option<Resync>,
+    /// 結果が変わるたびに増える。結果を渡したかどうかの判定に使う。
+    revision: u64,
+}
+
+impl Document {
+    pub(super) fn new(text: Arc<[u16]>, syntax: &SyntaxReference) -> Self {
+        let index = LineIndex::new(&text);
+        let count = index.line_count() as usize;
+        let initial = State {
+            parse: ParseState::new(syntax),
+            scopes: ScopeStack::new(),
+        };
+        Self {
+            text,
+            index,
+            lines: Arc::new(vec![plain(); count]),
+            painted: vec![false; count],
+            frontier_state: initial.clone(),
+            checkpoints: BTreeMap::new(),
+            initial,
+            frontier: 0,
+            resync: None,
+            revision: 0,
+        }
+    }
+
+    /// 結果の元にしたテキスト。
+    #[must_use]
+    pub const fn text(&self) -> &Arc<[u16]> {
+        &self.text
+    }
+
+    /// 行ごとの結果（添字は 0 始まりの行）。
+    #[must_use]
+    pub fn lines(&self) -> Arc<Vec<LineTokens>> {
+        Arc::clone(&self.lines)
+    }
+
+    /// 全行を先頭から正確に解析し終えたか。
+    #[must_use]
+    pub fn is_complete(&self) -> bool {
+        self.frontier >= self.index.line_count()
+    }
+
+    pub(super) const fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// テキストを新しい版にする。前後で一致する行の結果は残し、間の行の結果を捨てる。
+    pub(super) fn set_text(&mut self, text: Arc<[u16]>) {
+        if Arc::ptr_eq(&self.text, &text) {
+            return;
+        }
+        // 中身が同じでも版（Arc）は替わるので、結果を渡し直す。
+        self.revision += 1;
+        if *self.text == *text {
+            self.text = text;
+            return;
+        }
+        let index = LineIndex::new(&text);
+        let (prefix, suffix) = common_lines(&self.text, &self.index, &text, &index);
+        let old_count = self.index.line_count();
+        let new_count = index.line_count();
+        let old_end = old_count - suffix;
+        let new_end = new_count - suffix;
+        let shift = |line: u32| line - old_end + new_end;
+
+        let replaced = (prefix as usize)..(old_end as usize);
+        let inserted = (new_end - prefix) as usize;
+        Arc::make_mut(&mut self.lines).splice(replaced.clone(), iter::repeat_n(plain(), inserted));
+        self.painted
+            .splice(replaced, iter::repeat_n(false, inserted));
+
+        // 編集より後ろの保存点は、状態が元と一致するかを見る材料に回す（まだ正しいとは限らない）。
+        // 保存点の行頭の状態は、その行より前の行だけで決まるので、prefix 以下の保存点はそのまま使える。
+        let later = self.checkpoints.split_off(&(prefix + 1));
+        let mut candidates: BTreeMap<u32, State> = later
+            .into_iter()
+            .filter(|&(line, _)| line >= old_end)
+            .map(|(line, state)| (shift(line), state))
+            .collect();
+        let mut resume =
+            (self.frontier >= old_end).then(|| (shift(self.frontier), self.frontier_state.clone()));
+        // 前の編集の収束を待っている間に次の編集が来たら、その材料も同じようにずらして引き継ぐ。
+        if let Some(previous) = self.resync.take() {
+            candidates.extend(
+                previous
+                    .candidates
+                    .into_iter()
+                    .filter(|&(line, _)| line >= old_end)
+                    .map(|(line, state)| (shift(line), state)),
+            );
+            if resume.is_none() && previous.resume.0 >= old_end {
+                resume = Some((shift(previous.resume.0), previous.resume.1));
+            }
+        }
+        if self.frontier > prefix {
+            let (line, state) = self.checkpoints.range(..=prefix).next_back().map_or_else(
+                || (0, self.initial.clone()),
+                |(&line, state)| (line, state.clone()),
+            );
+            self.frontier = line;
+            self.frontier_state = state;
+        }
+        self.resync = resume.map(|resume| Resync { candidates, resume });
+        self.text = text;
+        self.index = index;
+    }
+
+    /// 0 始まりの行の範囲 `lines` のうち、先頭からの解析がまだ届いていない行を、推定した開始状態から
+    /// 仮に塗る。すでに結果を持つ行は上書きしない。
+    pub(super) fn paint_provisional(
+        &mut self,
+        tokenizer: &mut Tokenizer<'_>,
+        lines: Range<u32>,
+        cancel: &dyn Timeout,
+    ) -> Result<(), Cancelled> {
+        let start = lines.start.max(self.frontier);
+        let end = lines.end.min(self.index.line_count());
+        if start >= end || (start..end).all(|line| self.painted[line as usize]) {
+            return Ok(());
+        }
+        let mut state = self.guess_start_state(tokenizer, start);
+        for line in start..end {
+            if !cancel.is_valid() {
+                return Err(Cancelled);
+            }
+            let tokens = tokenizer.tokenize(&mut state, self.line_text(line));
+            if !self.painted[line as usize] {
+                self.store(line, tokens);
+            }
+        }
+        Ok(())
+    }
+
+    /// 先頭からの解析を、最大 `max_lines` 行進める。行ごとに取り消しを確かめる。
+    pub(super) fn advance(
+        &mut self,
+        tokenizer: &mut Tokenizer<'_>,
+        max_lines: u32,
+        cancel: &dyn Timeout,
+    ) -> Result<(), Cancelled> {
+        let end = self
+            .frontier
+            .saturating_add(max_lines)
+            .min(self.index.line_count());
+        while self.frontier < end {
+            if !cancel.is_valid() {
+                return Err(Cancelled);
+            }
+            let line = self.frontier;
+            // 収束の材料の保存点は、行数が変わる編集でずれて 32 の倍数の行に来ないので、
+            // 保存点を置く行とは別に、材料の行ごとに確かめる。
+            if self.try_converge(line) {
+                continue;
+            }
+            if line.is_multiple_of(CHECKPOINT_INTERVAL) {
+                self.checkpoints.insert(line, self.frontier_state.clone());
+            }
+            // 解析状態だけを書き換えるので、行の中身はフィールドから直接借りる。
+            let text = self.index.line_text(&self.text, line + 1);
+            let tokens = tokenizer.tokenize(&mut self.frontier_state, text);
+            self.store(line, tokens);
+            self.frontier += 1;
+        }
+        // 通り過ぎた保存点はもう収束の材料にならない。
+        if let Some(resync) = &mut self.resync {
+            resync.candidates = resync.candidates.split_off(&self.frontier);
+            if resync.candidates.is_empty() {
+                self.resync = None;
+            }
+        }
+        Ok(())
+    }
+
+    /// 行 `line` の行頭の状態が編集の前と同じなら、そこから先は前の結果をずらしたものが正しいので、
+    /// 編集の前に解析が届いていた行まで飛ぶ。
+    fn try_converge(&mut self, line: u32) -> bool {
+        let Some(resync) = &self.resync else {
+            return false;
+        };
+        if resync.candidates.get(&line) != Some(&self.frontier_state) {
+            return false;
+        }
+        let Some(Resync {
+            candidates,
+            resume: (resume_line, resume_state),
+        }) = self.resync.take()
+        else {
+            return false;
+        };
+        self.checkpoints
+            .extend(candidates.into_iter().filter(|&(at, _)| at <= resume_line));
+        self.frontier = resume_line;
+        self.frontier_state = resume_state;
+        true
+    }
+
+    /// Monaco の guessStartState: `line` から上へ、字下げが浅くなる行だけを集め、正確な状態が分かる行に
+    /// 当たればそこから、なければ初期状態から、集めた行を順に解析した状態を仮の開始状態にする。
+    fn guess_start_state(&self, tokenizer: &mut Tokenizer<'_>, line: u32) -> State {
+        let mut indent = self.indent(line).unwrap_or(0);
+        let mut relevant = Vec::new();
+        let mut start = None;
+        let mut above = line;
+        while indent > 0 && above > 0 {
+            above -= 1;
+            let Some(column) = self.indent(above) else {
+                continue;
+            };
+            if column < indent {
+                relevant.push(above);
+                indent = column;
+                if let Some(state) = self.exact_state(above) {
+                    start = Some(state.clone());
+                    break;
+                }
+            }
+        }
+        let mut state = start.unwrap_or_else(|| self.initial.clone());
+        for &line in relevant.iter().rev() {
+            tokenizer.tokenize(&mut state, self.line_text(line));
+        }
+        state
+    }
+
+    /// 行頭の正確な状態が分かっている行なら、その状態。
+    fn exact_state(&self, line: u32) -> Option<&State> {
+        match line.cmp(&self.frontier) {
+            Ordering::Equal => Some(&self.frontier_state),
+            Ordering::Less => self.checkpoints.get(&line),
+            Ordering::Greater => None,
+        }
+    }
+
+    /// 行頭の空白（スペースとタブ）の数。空白だけの行は `None`（Monaco の getLineFirstNonWhitespaceColumn が
+    /// 0 を返す行）。
+    fn indent(&self, line: u32) -> Option<u32> {
+        let text = self.line_text(line);
+        let blank = text
+            .iter()
+            .position(|&unit| unit != u16::from(b' ') && unit != u16::from(b'\t'))?;
+        u32::try_from(blank).ok()
+    }
+
+    fn line_text(&self, line: u32) -> &[u16] {
+        self.index.line_text(&self.text, line + 1)
+    }
+
+    /// 行の結果を入れる。中身が同じなら元の `Arc` を残す（受け取る側がポインタの比較で変化を見るため）。
+    fn store(&mut self, line: u32, tokens: LineTokens) {
+        let slot = line as usize;
+        self.painted[slot] = true;
+        if *self.lines[slot] == *tokens {
+            return;
+        }
+        Arc::make_mut(&mut self.lines)[slot] = tokens;
+        self.revision += 1;
+    }
+}
+
+/// 新旧のテキストで、先頭から一致する行の数と、末尾から一致する行の数（両者は重ならない）。
+fn common_lines(
+    old: &[u16],
+    old_index: &LineIndex,
+    new: &[u16],
+    new_index: &LineIndex,
+) -> (u32, u32) {
+    let old_count = old_index.line_count();
+    let new_count = new_index.line_count();
+    let limit = old_count.min(new_count);
+    let same = |old_line: u32, new_line: u32| {
+        old_index.line_text(old, old_line) == new_index.line_text(new, new_line)
+    };
+    let prefix = (1..=limit).take_while(|&line| same(line, line)).count();
+    let prefix = u32::try_from(prefix).unwrap_or(limit);
+    let suffix = (0..limit - prefix)
+        .take_while(|&back| same(old_count - back, new_count - back))
+        .count();
+    (prefix, u32::try_from(suffix).unwrap_or(0))
+}
