@@ -44,13 +44,16 @@ swiftc -O scripts/bench/winwatch.swift -o scripts/bench/winwatch
 scripts/bench/gen-data.sh
 ```
 
-`scripts/bench/data/` に次の 5 つを作ります。
+`scripts/bench/data/` に次のファイルを作ります。各ファイルの詳しい作り方は、`gen-data.sh` の冒頭のコメントにあります。
 
 - `left20k.txt`: `Line N: Original content for testing large file handling` を N=1〜20000 で並べたもの（最後の行に改行はない）。
 - `right20k.txt`: 同じだが、N が 1, 101, 201, ... の 200 行だけ `Modified` になっている。
 - `real20k.js`: react-dom の `react-dom-client.development.js` の先頭 20000 行。ReactDOM のバージョンで中身が変わるので、別のバージョンでは `REACT_DOM_CLIENT=<ファイルのパス>` で元にするファイルを指定する。
+- `real20k-edited.js`: `real20k.js` の 100 行ごとの行末に ` // edited` を足したもの。ハイライトで左の結果を借りられる量を測る。
+- `other20k.js`: TypeScript の `typescript.js` の先頭 20000 行。`real20k.js` と共通の行がほとんどないので、全面置換の計測に使う。
 - `gaps-left.txt`: `left20k.txt` と同じだが、N を 5 で割った余りが 2 の行は日本語、4 の行は韓国語になっている。
 - `gaps-right.txt`: `gaps-left.txt` の日本語の行の前に 2 行、韓国語の行の前に 1 行を足したもの（32000 行）。左の差分ペインで 5 行ごとに 3 段のすき間ができ、その直後に等幅フォントにない文字の行が来る。末尾へ飛んだときの左右の行揃えを確かめる見本で、すき間がまばらだと行揃えの不具合が出ない。
+- `long-*.js`（13 種類）: 1 行が 1 万文字（UTF-16）以下の病的な行を 10 行（入れ子の 3 種類は 100 行）並べたもの。ハイライトと描画の最悪の場合を測る。`long-minified.js` は bluebird の `bluebird.min.js` を切ったもので、`BLUEBIRD_MIN=<ファイルのパス>` で元にするファイルを指定できる。計測の結果は `docs/rust-migration/research/long-lines.md` にある。
 
 `loaded` の計測と、mac の計測の台本（`e2e-driver`）がこのデータを使います。Playwright のテストはデータを自分で作ります。
 
