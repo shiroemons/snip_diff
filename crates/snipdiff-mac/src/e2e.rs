@@ -9,6 +9,7 @@
 //! | `SNIPDIFF_E2E=align` | 読み込みの後に差分ビューの末尾へ飛び、左右の同じ段の y の差を `ALIGN_DY` に出して終了する |
 //! | `SNIPDIFF_E2E=snapshot` | 読み込みの後にウィンドウの中身をライトとダークで `SNIPDIFF_SNAPSHOT_DIR` に PNG で書き出して終了する |
 //! | `SNIPDIFF_E2E=highlight` | 読み込みの後に言語を JavaScript にし、表示範囲に色が付いて描かれるまでを `HL_VISIBLE_MS`、左右の全行を解析し終えるまでを `HL_FULL_MS`、結果を受け取ったときのメインスレッドの処理の最長を `HL_MAIN_MAX_MS` に出して終了する。`SNIPDIFF_HIGHLIGHT_AT=end` なら、先に入力と差分ペインを末尾までスクロールする |
+//! | `SNIPDIFF_E2E=crlf` | 読み込みの後に、左の入力の末尾へ CRLF の文字列を ⌘V と同じ道で貼り付け、1 文字打ってから ⌘Z を 2 回する。貼り付けが LF に直ったか（`CRLF_PASTED`）、1 回目の取り消しで打った文字だけが戻るか（`CRLF_UNDO_TYPING`）、2 回目で貼り付けの前に戻るか（`CRLF_UNDO_PASTE`）を 1 か 0 で出し、全部が 1 なら `CRLF_SCENARIO=1` を出して終了する |
 //! | `SNIPDIFF_LANGUAGE=javascript` | `snapshot` で、読み込みの後に言語を JavaScript にしてから書き出す |
 //! | `SNIPDIFF_HIGHLIGHT_NEXT` | `highlight` で、全行を解析し終えるたびに右の入力をこのパスの並び（`:` 区切り）の次のファイルに差し替え、差し替えてから左右の全行を解析し終えるまで（差分の計算を含む）を `HL_NEXT_FULL_MS` に出す。同じプロセスで操作を続けた後のメモリを測るために使う |
 //! | `SNIPDIFF_HOLD_MS` | `highlight` で、最後の結果を出してから終了するまで待つ時間（ms）。待つ間に外から footprint を測る（待つときは `HL_HOLDING=1` を出す） |
@@ -65,6 +66,7 @@ enum Scenario {
     Align,
     Snapshot,
     Highlight,
+    Crlf,
 }
 
 /// 打鍵の台本の 1 つ分。左の入力の `line` 行目の先頭で `text` を打つ。
@@ -137,6 +139,7 @@ pub(crate) fn start(mtm: MainThreadMarker) {
         Ok("align") => Scenario::Align,
         Ok("snapshot") => Scenario::Snapshot,
         Ok("highlight") => Scenario::Highlight,
+        Ok("crlf") => Scenario::Crlf,
         _ => Scenario::Load,
     };
     let (left, right) = match (
@@ -326,8 +329,121 @@ fn finish_measurement(drawing: Drawing) {
         Some(Scenario::Highlight) if waiting.kind == WaitingKind::Load => {
             after(SETTLE, start_highlight);
         }
+        Some(Scenario::Crlf) if waiting.kind == WaitingKind::Load => {
+            after(SETTLE, paste_crlf);
+        }
         _ => {}
     }
+}
+
+/// `crlf` の台本で貼り付ける文字列。入力ペインでは LF に直る。
+const CRLF_PASTE: &str = "貼り付け 1\r\n貼り付け 2\r\n";
+
+/// CRLF の貼り付けの取り消しの台本（17 章の段階 1 の完了条件、6 章の 7）。左の入力の末尾に貼り付け、
+/// 1 文字打ってから ⌘Z を 2 回する。1 回目は打った文字だけが、2 回目は貼り付けた全体が戻れば合格。
+fn paste_crlf() {
+    let mut texts = None;
+    with_current(|controller| {
+        let view = &controller.input_pane(Side::Original).pane.view;
+        let before = ffi::appkit::copy_utf16(&view.string());
+        controller.window().makeFirstResponder(Some(view));
+        view.setSelectedRange(NSRange::new(before.len(), 0));
+        let pasted = ffi::pasteboard::paste_string(view, &NSString::from_str(CRLF_PASTE));
+        post_event_boundary();
+        let after_paste = ffi::appkit::copy_utf16(&view.string());
+        let expected: Vec<u16> = before
+            .iter()
+            .copied()
+            .chain(CRLF_PASTE.replace("\r\n", "\n").encode_utf16())
+            .collect();
+        report_check("CRLF_PASTED", pasted && after_paste == expected);
+        texts = Some((before, expected));
+    });
+    let Some((before, pasted)) = texts else {
+        return;
+    };
+    after(SETTLE, move || {
+        with_current(|controller| send_key(controller.window(), 'a'));
+        post_event_boundary();
+        after(SETTLE, move || undo_twice(before, pasted));
+    });
+}
+
+/// 打った文字が入ったかを確かめてから、⌘Z を 1 回ずつ、実行ループを挟んで 2 回する。
+fn undo_twice(before: Vec<u16>, pasted: Vec<u16>) {
+    // 打った文字が入っていないと、1 回目の取り消しで貼り付けが戻り、2 回目の確かめが偶然通る。
+    let typed_text: Vec<u16> = pasted.iter().copied().chain("a".encode_utf16()).collect();
+    let mut current = None;
+    with_current(|controller| {
+        let view = &controller.input_pane(Side::Original).pane.view;
+        current = Some(ffi::appkit::copy_utf16(&view.string()));
+    });
+    let typed = current == Some(typed_text);
+    report_check("CRLF_TYPED", typed);
+    let typing = undo_original_input() == Some(pasted);
+    report_check("CRLF_UNDO_TYPING", typing);
+    after(SETTLE, move || {
+        let paste = undo_original_input() == Some(before);
+        report_check("CRLF_UNDO_PASTE", paste);
+        metric(
+            "CRLF_SCENARIO",
+            f64::from(u8::from(typed && typing && paste)),
+        );
+        if let Some(mtm) = MainThreadMarker::new() {
+            terminate(mtm);
+        }
+    });
+}
+
+/// 左の入力で ⌘Z と同じ取り消しを 1 回して、その後の文字列を返す。
+///
+/// ⌘Z はメニューから undo: をファーストレスポンダーへ送り、ウィンドウの取り消しの管理に届く。
+/// 計測のアプリは前面にないことがあり、キーウィンドウがないとメニューの送り先が決まらないので、
+/// 入力のテキストビューの取り消しの管理（ウィンドウのものと同じ）を直接呼ぶ。
+fn undo_original_input() -> Option<Vec<u16>> {
+    let mut text = None;
+    with_current(|controller| {
+        let view = &controller.input_pane(Side::Original).pane.view;
+        if let Some(undo) = view.undoManager() {
+            undo.undo();
+        }
+        text = Some(ffi::appkit::copy_utf16(&view.string()));
+    });
+    text
+}
+
+/// アプリのイベントの列に空のイベントを入れ、AppKit がイベントを 1 つ処理し終える区切りを作る。
+///
+/// 取り消しの管理（groupsByEvent）は最初の登録で最上位のグループを開き、AppKit がイベントを処理し
+/// 終えたときに閉じる。台本の手順はイベントでなく GCD のブロックで進み、キーもウィンドウに直接
+/// 渡すので、そのままでは閉じる時点が来ない（貼り付けの 1 秒後もグループの深さが 1 のままで、
+/// 貼り付けと打鍵が 1 回の取り消しで戻った）。台本の側でグループを閉じると、取り消しの管理の中の
+/// 状態と食い違って次の登録で例外になったので、AppKit 自身にイベントを処理させて閉じさせる。
+/// ⌘V と打鍵が別のイベントで届くときと同じ区切りになる。
+fn post_event_boundary() {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let event = NSEvent::otherEventWithType_location_modifierFlags_timestamp_windowNumber_context_subtype_data1_data2(
+        NSEventType::ApplicationDefined,
+        NSPoint::ZERO,
+        NSEventModifierFlags::empty(),
+        0.0,
+        0,
+        None,
+        0,
+        0,
+        0,
+    );
+    match event {
+        Some(event) => NSApplication::sharedApplication(mtm).postEvent_atStart(&event, false),
+        None => crate::diag::log!("区切りのイベントを作れなかった"),
+    }
+}
+
+/// 確かめた結果を 1 か 0 で出す。
+fn report_check(name: &str, passed: bool) {
+    metric(name, f64::from(u8::from(passed)));
 }
 
 /// 入力のテキストビューが描かれた直後に呼ばれる。打鍵の文字が入っていれば、描画までの時間を記録する。
