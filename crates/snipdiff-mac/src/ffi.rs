@@ -10,6 +10,8 @@ pub(crate) mod color;
 pub(crate) mod diff_layout;
 pub(crate) mod input_delegate;
 pub(crate) mod notify;
+#[cfg(feature = "e2e-driver")]
+pub(crate) mod snapshot;
 pub(crate) mod sparkle;
 pub(crate) mod text_view;
 

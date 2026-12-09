@@ -17,6 +17,8 @@ path = "src/main.rs"
 e2e-driver = [
     "objc2-app-kit/NSEvent",
     "objc2-foundation/NSProcessInfo",
+    "objc2-app-kit/NSBitmapImageRep",
+    "objc2-app-kit/NSImageRep",
 ]
 # Monaco の移植が揃うまでの仮の差分（段階 1 の GUI の判定用）。製品には入れない。
 provisional-similar = ["snipdiff-core/provisional-similar"]

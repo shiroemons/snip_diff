@@ -7,6 +7,7 @@
 //! | `SNIPDIFF_BENCH_LEFT`・`SNIPDIFF_BENCH_RIGHT` | 最初のフレームの後に左右の入力に読み込み、差分が描かれるまでを `DIFF_MS` に出す |
 //! | `SNIPDIFF_E2E=typing` | 読み込みの後に 50 打鍵し、打鍵ごとの `KEY_MS`・`ECHO_MS` と p50・p95 を出して終了する |
 //! | `SNIPDIFF_E2E=align` | 読み込みの後に差分ビューの末尾へ飛び、左右の同じ段の y の差を `ALIGN_DY` に出して終了する |
+//! | `SNIPDIFF_E2E=snapshot` | 読み込みの後にウィンドウの中身をライトとダークで `SNIPDIFF_SNAPSHOT_DIR` に PNG で書き出して終了する |
 //!
 //! 終点は「その入力を含む世代を差し替え、変わった差分ペインを描き終えた時点」（16 章）。描画は製品と
 //! 同じく AppKit に任せ（強制しない）、差分ペインの `drawGlyphsForGlyphRange:atPoint:` で終点を取る。
@@ -48,12 +49,15 @@ const BURST_INTERVAL: Duration = Duration::from_millis(20);
 const SINGLE_KEYS: u32 = 40;
 const BURSTS: u32 = 2;
 const BURST_TEXT: &str = "abcde";
+/// 外観を切り替えてから画像を書き出すまでの待ち（描き直しが済むまで）。
+const SNAPSHOT_SETTLE: Duration = Duration::from_millis(300);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Scenario {
     Load,
     Typing,
     Align,
+    Snapshot,
 }
 
 /// 打鍵の台本の 1 つ分。左の入力の `line` 行目の先頭で `text` を打つ。
@@ -120,6 +124,7 @@ pub(crate) fn start(mtm: MainThreadMarker) {
     let scenario = match std::env::var("SNIPDIFF_E2E").as_deref() {
         Ok("typing") => Scenario::Typing,
         Ok("align") => Scenario::Align,
+        Ok("snapshot") => Scenario::Snapshot,
         _ => Scenario::Load,
     };
     let (left, right) = match (
@@ -286,6 +291,9 @@ fn finish_measurement(drawing: Drawing) {
         Some(Scenario::Align) if waiting.kind == WaitingKind::Load => {
             after(SETTLE, check_alignment);
         }
+        Some(Scenario::Snapshot) if waiting.kind == WaitingKind::Load => {
+            after(SETTLE, || take_snapshot(false));
+        }
         _ => {}
     }
 }
@@ -417,6 +425,46 @@ fn check_alignment() {
         });
         if let Some(mtm) = MainThreadMarker::new() {
             terminate(mtm);
+        }
+    });
+}
+
+/// 外観を切り替え、描き直しを待ってからウィンドウの中身を PNG に書き出す。ライトの次にダークを撮って終了する。
+fn take_snapshot(dark: bool) {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    ffi::snapshot::set_app_appearance(mtm, dark);
+    after(SNAPSHOT_SETTLE, move || {
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        write_snapshot(if dark { "dark" } else { "light" });
+        if dark {
+            terminate(mtm);
+        } else {
+            take_snapshot(true);
+        }
+    });
+}
+
+fn write_snapshot(name: &str) {
+    let Some(dir) = std::env::var_os("SNIPDIFF_SNAPSHOT_DIR") else {
+        crate::diag::log!("SNIPDIFF_SNAPSHOT_DIR がないので書き出さない");
+        return;
+    };
+    let path = std::path::Path::new(&dir).join(format!("snapshot-{name}.png"));
+    with_current(|controller| {
+        let Some(view) = controller.window().contentView() else {
+            return;
+        };
+        let written = ffi::snapshot::png_of_view(&view).is_some_and(|png| {
+            png.writeToFile_atomically(&NSString::from_str(&path.to_string_lossy()), true)
+        });
+        if written {
+            crate::diag::log!("書き出した: {}", path.display());
+        } else {
+            crate::diag::log!("書き出せなかった: {}", path.display());
         }
     });
 }
