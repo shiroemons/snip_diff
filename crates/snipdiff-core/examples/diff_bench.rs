@@ -1,0 +1,336 @@
+//! 差分エンジン（`compute_lines_diff`）の時間とピークのメモリを測る。
+//!
+//! ```text
+//! cargo run --release -p snipdiff-core --example diff_bench
+//! ```
+//!
+//! 入力（左右とも 2 万行。差分の入口には改行を除いた行の列を渡す）:
+//! - `change-1pct`: scripts/bench/gen-data.sh の left20k.txt と right20k.txt を行に分けたものと同じ。
+//!   "Line N: Original content for testing large file handling"（N = 1〜20000）の、N % 100 == 1 の行だけ
+//!   "Original" を "Modified" にする。
+//! - `replace-all`: 左は同じで、右はすべての行が違う文（"Row N: Replaced text for the full replacement benchmark case"）。
+//!
+//! 全面置換は時間の上限に当たって粗い結果になる（Monaco も同じ）ので、時間はほぼ上限の 5 秒になる。
+//! 見るのは、上限で止まること、その間のピークのメモリ、取り消してから戻るまでの遅れ（設計書 6 章の 2）。
+//!
+//! 設定は現行の差分エディタと同じ（時間の上限 5,000ms、移動の検出なし、部分語への拡張なし）。
+//! 空白の無視は、現行の既定（無視しない）と無視するの両方を測る。
+//!
+//! ピークのメモリは、ケースごとに自分を子プロセスとして `/usr/bin/time` の下で起動して、最大常駐セットサイズ
+//! （macOS では peak memory footprint も）を読む。入力を作るだけの子プロセスとの差を、差分の計算が使った分の
+//! 見込みとする（アロケーターを数えるには unsafe が要り、core では使わないため）。
+
+use std::process::Command;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use snipdiff_core::diff::{DiffOptions, InfiniteTimeout, LinesDiff, Timeout, compute_lines_diff};
+
+const LINES: usize = 20_000;
+/// 現行の差分エディタの `maxComputationTime`。
+const MAX_COMPUTATION_TIME_MS: u64 = 5000;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Case {
+    ChangeOnePercent,
+    ReplaceAll,
+}
+
+impl Case {
+    const ALL: [Self; 2] = [Self::ChangeOnePercent, Self::ReplaceAll];
+
+    const fn name(self) -> &'static str {
+        match self {
+            Self::ChangeOnePercent => "change-1pct",
+            Self::ReplaceAll => "replace-all",
+        }
+    }
+
+    fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|case| case.name() == name)
+    }
+
+    /// 時間を測る回数。全面置換は 1 回が長いので少なくする。
+    const fn runs(self) -> usize {
+        match self {
+            Self::ChangeOnePercent => 50,
+            Self::ReplaceAll => 3,
+        }
+    }
+
+    fn input(self) -> (Vec<Vec<u16>>, Vec<Vec<u16>>) {
+        let original_line =
+            |n: usize| format!("Line {n}: Original content for testing large file handling");
+        let original = (1..=LINES).map(|n| utf16(&original_line(n))).collect();
+        let modified = (1..=LINES)
+            .map(|n| match self {
+                Self::ChangeOnePercent if n % 100 == 1 => utf16(&format!(
+                    "Line {n}: Modified content for testing large file handling"
+                )),
+                Self::ChangeOnePercent => utf16(&original_line(n)),
+                Self::ReplaceAll => utf16(&format!(
+                    "Row {n}: Replaced text for the full replacement benchmark case"
+                )),
+            })
+            .collect();
+        (original, modified)
+    }
+}
+
+fn utf16(text: &str) -> Vec<u16> {
+    text.encode_utf16().collect()
+}
+
+const fn options(ignore_trim_whitespace: bool) -> DiffOptions {
+    DiffOptions {
+        ignore_trim_whitespace,
+        max_computation_time_ms: MAX_COMPUTATION_TIME_MS,
+        extend_to_subwords: false,
+    }
+}
+
+fn run(
+    original: &[Vec<u16>],
+    modified: &[Vec<u16>],
+    options: &DiffOptions,
+    cancel: &dyn Timeout,
+) -> Option<LinesDiff> {
+    let original: Vec<&[u16]> = original.iter().map(Vec::as_slice).collect();
+    let modified: Vec<&[u16]> = modified.iter().map(Vec::as_slice).collect();
+    compute_lines_diff(&original, &modified, options, cancel)
+}
+
+/// 別のスレッドが立てた印で取り消す（engine が新しい世代で古い計算を止めるのと同じ形）。
+struct CancelFlag(Arc<AtomicBool>);
+
+impl Timeout for CancelFlag {
+    fn is_valid(&self) -> bool {
+        !self.0.load(Ordering::Relaxed)
+    }
+}
+
+fn milliseconds(duration: Duration) -> f64 {
+    duration.as_secs_f64() * 1000.0
+}
+
+#[expect(clippy::print_stdout, reason = "計測の結果を表示する道具")]
+fn bench_time(case: Case, ignore_trim_whitespace: bool) {
+    let (original, modified) = case.input();
+    let options = options(ignore_trim_whitespace);
+    // 1 回目は捨てる（ページフォールトとキャッシュを温める）。
+    let warmup = run(&original, &modified, &options, &InfiniteTimeout)
+        .expect("取り消していないのに結果がない");
+    let mut times: Vec<Duration> = (0..case.runs())
+        .map(|_| {
+            let start = Instant::now();
+            let result = run(&original, &modified, &options, &InfiniteTimeout);
+            let elapsed = start.elapsed();
+            assert_eq!(result.as_ref(), Some(&warmup), "同じ入力で結果が変わった");
+            elapsed
+        })
+        .collect();
+    times.sort();
+    let inner: usize = warmup
+        .changes
+        .iter()
+        .map(|c| c.inner_changes.as_ref().map_or(0, Vec::len))
+        .sum();
+    println!(
+        "{:<12} 空白を無視={:<5} 最小 {:>9.3}ms  中央値 {:>9.3}ms  最大 {:>9.3}ms（{} 回）  行の変更 {} 件・文字の変更 {} 件  時間切れ={}",
+        case.name(),
+        ignore_trim_whitespace,
+        milliseconds(times[0]),
+        milliseconds(times[times.len() / 2]),
+        milliseconds(times[times.len() - 1]),
+        times.len(),
+        warmup.changes.len(),
+        inner,
+        warmup.hit_timeout,
+    );
+}
+
+/// 計算の途中で取り消してから戻るまでの遅れ（engine の世代の取り消しの効き目）。
+#[expect(clippy::print_stdout, reason = "計測の結果を表示する道具")]
+fn bench_cancel(case: Case, after: Duration) {
+    let (original, modified) = case.input();
+    let options = options(false);
+    let flag = Arc::new(AtomicBool::new(false));
+    let setter = {
+        let flag = Arc::clone(&flag);
+        // 待って印を立てるだけなので、小さいスタックで足りる。
+        std::thread::Builder::new()
+            .name("cancel".to_owned())
+            .stack_size(64 * 1024)
+            .spawn(move || {
+                std::thread::sleep(after);
+                flag.store(true, Ordering::Relaxed);
+                Instant::now()
+            })
+            .expect("取り消しのスレッドを作れない")
+    };
+    let result = run(
+        &original,
+        &modified,
+        &options,
+        &CancelFlag(Arc::clone(&flag)),
+    );
+    let returned = Instant::now();
+    let cancelled_at = setter.join().expect("取り消しのスレッドが異常終了した");
+    let latency = returned.saturating_duration_since(cancelled_at);
+    println!(
+        "{:<12} {}ms 後に取り消し: 結果={}  取り消してから戻るまで {:.3}ms",
+        case.name(),
+        after.as_millis(),
+        if result.is_none() {
+            "None（捨てた）"
+        } else {
+            "あり（取り消す前に終わった）"
+        },
+        milliseconds(latency),
+    );
+}
+
+/// 子プロセスとして 1 回だけ計算する（`/usr/bin/time` でピークのメモリを測るため）。
+fn child(case: Case, compute: bool, ignore_trim_whitespace: bool) {
+    let (original, modified) = case.input();
+    if compute {
+        let result = run(
+            &original,
+            &modified,
+            &options(ignore_trim_whitespace),
+            &InfiniteTimeout,
+        );
+        assert!(result.is_some(), "取り消していないのに結果がない");
+    }
+    // 入力を最後まで生かしておき、入力だけの子プロセスと条件をそろえる。
+    drop((original, modified));
+}
+
+/// `/usr/bin/time` の出力から、最大常駐セットサイズと（macOS なら）peak memory footprint をバイトで読む。
+fn measure_memory(
+    case: Case,
+    compute: bool,
+    ignore_trim_whitespace: bool,
+) -> Result<(u64, Option<u64>), String> {
+    let exe = std::env::current_exe()
+        .map_err(|error| format!("自分の実行ファイルが分からない: {error}"))?;
+    let flag = if cfg!(target_os = "macos") {
+        "-l"
+    } else {
+        "-v"
+    };
+    let output = Command::new("/usr/bin/time")
+        .arg(flag)
+        .arg(exe)
+        .arg("--child")
+        .arg(case.name())
+        .arg(if compute { "diff" } else { "input" })
+        .arg(ignore_trim_whitespace.to_string())
+        .output()
+        .map_err(|error| format!("/usr/bin/time を起動できない: {error}"))?;
+    let report = String::from_utf8_lossy(&output.stderr);
+    if !output.status.success() {
+        return Err(format!(
+            "子プロセスが失敗した（{}）: {report}",
+            output.status
+        ));
+    }
+    let not_found = |label: &str| format!("/usr/bin/time の出力に {label} がない");
+    // 行の中の最初の数（macOS の time -l は「数 ラベル」の並び）。
+    let number_before = |label: &str| {
+        report
+            .lines()
+            .find(|line| line.contains(label))
+            .and_then(|line| {
+                line.split(' ')
+                    .find(|word| !word.is_empty())?
+                    .parse::<u64>()
+                    .ok()
+            })
+    };
+    if cfg!(target_os = "macos") {
+        let rss = number_before("maximum resident set size")
+            .ok_or_else(|| not_found("maximum resident set size"))?;
+        Ok((rss, number_before("peak memory footprint")))
+    } else {
+        // GNU time は "Maximum resident set size (kbytes): N"。
+        let label = "Maximum resident set size";
+        let kib = report
+            .lines()
+            .find(|line| line.contains(label))
+            .and_then(|line| {
+                line.rsplit(':')
+                    .next()?
+                    .trim_matches(' ')
+                    .parse::<u64>()
+                    .ok()
+            })
+            .ok_or_else(|| not_found(label))?;
+        Ok((kib * 1024, None))
+    }
+}
+
+/// バイトを MiB の概数にする（表示用）。KiB にしてから倍精度にするので、4 TiB までは値が欠けない。
+fn mib(bytes: u64) -> f64 {
+    f64::from(u32::try_from(bytes / 1024).unwrap_or(u32::MAX)) / 1024.0
+}
+
+#[expect(clippy::print_stdout, reason = "計測の結果を表示する道具")]
+fn bench_memory(case: Case, ignore_trim_whitespace: bool) {
+    let measured = measure_memory(case, false, ignore_trim_whitespace)
+        .and_then(|input| Ok((input, measure_memory(case, true, ignore_trim_whitespace)?)));
+    let (input, diff) = match measured {
+        Ok(measured) => measured,
+        Err(error) => {
+            println!("{:<12} メモリを測れなかった: {error}", case.name());
+            return;
+        }
+    };
+    let footprint = match (input.1, diff.1) {
+        (Some(before), Some(after)) => format!(
+            "  peak memory footprint {:.1}MiB（入力だけ {:.1}MiB、差 {:.1}MiB）",
+            mib(after),
+            mib(before),
+            mib(after.saturating_sub(before))
+        ),
+        _ => String::new(),
+    };
+    println!(
+        "{:<12} 空白を無視={:<5} 最大常駐 {:.1}MiB（入力だけ {:.1}MiB、差 {:.1}MiB）{footprint}",
+        case.name(),
+        ignore_trim_whitespace,
+        mib(diff.0),
+        mib(input.0),
+        mib(diff.0.saturating_sub(input.0)),
+    );
+}
+
+#[expect(clippy::print_stdout, reason = "計測の結果を表示する道具")]
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if let [flag, case, mode, ignore] = args.as_slice()
+        && flag == "--child"
+    {
+        let case = Case::from_name(case).expect("知らないケース");
+        child(case, mode == "diff", ignore == "true");
+        return;
+    }
+
+    println!("時間（max_computation_time_ms = {MAX_COMPUTATION_TIME_MS}）");
+    for case in Case::ALL {
+        for ignore_trim_whitespace in [false, true] {
+            bench_time(case, ignore_trim_whitespace);
+        }
+    }
+    println!();
+    println!("ピークのメモリ（子プロセスを /usr/bin/time で測る）");
+    for case in Case::ALL {
+        for ignore_trim_whitespace in [false, true] {
+            bench_memory(case, ignore_trim_whitespace);
+        }
+    }
+    println!();
+    println!("取り消し");
+    bench_cancel(Case::ReplaceAll, Duration::from_millis(200));
+}
