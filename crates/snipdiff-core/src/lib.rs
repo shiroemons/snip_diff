@@ -8,5 +8,7 @@
 
 pub mod diff;
 pub mod engine;
+#[cfg(feature = "provisional-similar")]
+pub mod provisional_diff;
 pub mod text;
 pub mod view;
