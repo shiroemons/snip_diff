@@ -1,0 +1,118 @@
+//! アプリの起動と、ウィンドウ・メニューの組み立て。
+
+use std::cell::OnceCell;
+use std::time::Instant;
+
+use objc2::rc::Retained;
+use objc2::runtime::{ProtocolObject, Sel};
+use objc2::{MainThreadOnly, sel};
+use objc2_app_kit::{
+    NSApplication, NSApplicationActivationPolicy, NSColor, NSMenu, NSMenuItem, NSWindow,
+};
+use objc2_foundation::{MainThreadMarker, NSSize, NSString};
+
+use crate::ffi;
+use crate::updater;
+
+/// AppDelegate が持つ状態。踏み台（ffi/app_delegate.rs）から渡される。
+pub struct AppState {
+    pub started: Instant,
+    window: OnceCell<Retained<NSWindow>>,
+}
+
+impl AppState {
+    pub fn new(started: Instant) -> Self {
+        Self {
+            started,
+            window: OnceCell::new(),
+        }
+    }
+}
+
+pub fn run(mtm: MainThreadMarker, started: Instant) {
+    let app = NSApplication::sharedApplication(mtm);
+    // バンドルなしで実行ファイルを直接起動した場合も、Dock とメニューバーを持つ通常のアプリにする。
+    app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
+    app.setMainMenu(Some(&build_menu(mtm)));
+
+    let delegate = ffi::app_delegate::AppDelegate::new(mtm, AppState::new(started));
+    // NSApplication の delegate は弱参照なので、run() が戻るまで delegate を生かしておく。
+    app.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+    app.run();
+    drop(delegate);
+}
+
+/// applicationDidFinishLaunching: から呼ばれる。
+pub fn did_finish_launching(state: &AppState, delegate: &ffi::app_delegate::AppDelegate) {
+    let mtm = MainThreadMarker::from(delegate);
+    let window = ffi::appkit::new_window(mtm, NSSize::new(1400.0, 900.0));
+    window.setTitle(&NSString::from_str("SnipDiff"));
+    window.setContentMinSize(NSSize::new(800.0, 600.0));
+    // 起動時の白い一瞬を避けるため、外観に合わせた背景色を先に設定する（設計書 5 章）。
+    window.setBackgroundColor(Some(&NSColor::windowBackgroundColor()));
+    window.center();
+    window.makeKeyAndOrderFront(None);
+    activate(mtm);
+    window.displayIfNeeded();
+    if state.window.set(window).is_err() {
+        // applicationDidFinishLaunching: は 1 回しか呼ばれないので、ここには来ない。
+        eprintln!("ウィンドウを 2 回作ろうとした");
+    }
+    // 遅延 0 の予約はランループのタイマーなので、最初のフレームのコミットの後に動く（設計書 12 章）。
+    ffi::appkit::perform_after_delay(mtm, delegate, sel!(firstFrameCommitted:), 0.0);
+}
+
+/// 最初のフレームを描いた後に呼ばれる。起動の経路から外したい処理はここから始める。
+pub fn first_frame_committed(state: &AppState, mtm: MainThreadMarker) {
+    if std::env::var_os("SNIPDIFF_PRINT_READY").is_some() {
+        println!(
+            "READY_MS={:.1}",
+            state.started.elapsed().as_secs_f64() * 1000.0
+        );
+    }
+    updater::start_after_first_frame(mtm);
+}
+
+fn activate(mtm: MainThreadMarker) {
+    let app = NSApplication::sharedApplication(mtm);
+    if objc2::available!(macos = 14.0) {
+        app.activate();
+    } else {
+        // macOS 13 には activate がないため、非推奨の旧 API を使う。
+        #[allow(deprecated)]
+        app.activateIgnoringOtherApps(true);
+    }
+}
+
+fn build_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
+    let main_menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str(""));
+
+    let app_menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str("SnipDiff"));
+    app_menu.addItem(&menu_item(mtm, "SnipDiff を終了", sel!(terminate:), "q"));
+    add_submenu(mtm, &main_menu, &app_menu);
+
+    // 標準のセレクタを nil ターゲット（ファーストレスポンダ）へ送る。
+    // NSTextView がそのまま受け取るので、コピー・ペースト・取り消しが動く。
+    let edit_menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str("編集"));
+    edit_menu.addItem(&menu_item(mtm, "取り消す", sel!(undo:), "z"));
+    // 大文字の Z は Shift 付きの ⌘Z として扱われる。
+    edit_menu.addItem(&menu_item(mtm, "やり直す", sel!(redo:), "Z"));
+    edit_menu.addItem(&NSMenuItem::separatorItem(mtm));
+    edit_menu.addItem(&menu_item(mtm, "カット", sel!(cut:), "x"));
+    edit_menu.addItem(&menu_item(mtm, "コピー", sel!(copy:), "c"));
+    edit_menu.addItem(&menu_item(mtm, "ペースト", sel!(paste:), "v"));
+    edit_menu.addItem(&menu_item(mtm, "すべてを選択", sel!(selectAll:), "a"));
+    add_submenu(mtm, &main_menu, &edit_menu);
+
+    main_menu
+}
+
+fn menu_item(mtm: MainThreadMarker, title: &str, action: Sel, key: &str) -> Retained<NSMenuItem> {
+    ffi::appkit::new_menu_item(mtm, title, action, key)
+}
+
+fn add_submenu(mtm: MainThreadMarker, parent: &NSMenu, submenu: &NSMenu) {
+    let item = NSMenuItem::new(mtm);
+    item.setSubmenu(Some(submenu));
+    parent.addItem(&item);
+}

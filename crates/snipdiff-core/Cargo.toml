@@ -1,0 +1,17 @@
+[package]
+name = "snipdiff-core"
+description = "SnipDiff の GUI に依存しないロジック（差分・表示モデル・ワーカーの取り決めなど）"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+version.workspace = true
+
+[features]
+# Monaco の移植が揃うまで、GUI の判定だけのために使う仮の差分。製品には入れない。
+provisional-similar = ["dep:similar"]
+
+[dependencies]
+similar = { version = "3.2.1", optional = true }
+
+[lints]
+workspace = true
