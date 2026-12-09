@@ -10,10 +10,10 @@ use std::rc::Rc;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{DefinedClass as _, MainThreadOnly, define_class, msg_send};
-use objc2_app_kit::{NSLayoutManager, NSLayoutManagerDelegate, NSTextContainer};
+use objc2_app_kit::{NSLayoutManager, NSLayoutManagerDelegate, NSTextContainer, NSView};
 use objc2_foundation::{
-    MainThreadMarker, NSAttributedStringKey, NSDictionary, NSObject, NSObjectProtocol, NSPoint,
-    NSRange, NSRect, NSUInteger,
+    MainThreadMarker, NSAttributedStringKey, NSDictionary, NSInteger, NSObject, NSObjectProtocol,
+    NSPoint, NSRange, NSRect, NSSize, NSUInteger,
 };
 use snipdiff_core::view::DrawOptions;
 
@@ -222,6 +222,7 @@ impl DiffLayoutManager {
             return;
         };
         let view_width = view.bounds().size.width;
+        let drawing = bounds_being_drawn(&view);
         let ivars = self.ivars();
         self.with_geometry(origin, |geometry| {
             draw(&DrawContext {
@@ -229,6 +230,7 @@ impl DiffLayoutManager {
                 palette: &ivars.palette,
                 options: ivars.options,
                 view_width,
+                drawing,
             });
         });
     }
@@ -250,6 +252,38 @@ pub(crate) fn glyph_range_for_chars(layout: &NSLayoutManager, chars: NSRange) ->
 pub(crate) fn line_used_rect(layout: &NSLayoutManager, glyph: NSUInteger) -> NSRect {
     // SAFETY: 行のグリフの範囲は受け取らない（null を渡してよい引数）。
     unsafe { layout.lineFragmentUsedRectForGlyphAtIndex_effectiveRange(glyph, ptr::null_mut()) }
+}
+
+/// グリフを含む行の line fragment の矩形。`locationForGlyphAtIndex:` の位置は、この原点から測る。
+pub(crate) fn line_fragment_rect(layout: &NSLayoutManager, glyph: NSUInteger) -> NSRect {
+    // SAFETY: 行のグリフの範囲は受け取らない（null を渡してよい引数）。
+    unsafe { layout.lineFragmentRectForGlyphAtIndex_effectiveRange(glyph, ptr::null_mut()) }
+}
+
+/// ビューがいま描いている矩形をまとめた矩形（ビューの座標）。描いている矩形がなければ `None`。
+///
+/// ビューの `drawRect:` の中（レイアウトマネージャーの描画はここから呼ばれる）でだけ使う。
+pub(crate) fn bounds_being_drawn(view: &NSView) -> Option<NSRect> {
+    let mut rects: *const NSRect = ptr::null();
+    let mut count: NSInteger = 0;
+    // SAFETY: 2 つの出力先は、どちらもこの関数の有効な変数を指す。
+    unsafe { view.getRectsBeingDrawn_count(&raw mut rects, &raw mut count) };
+    let count = usize::try_from(count).ok().filter(|&count| count > 0)?;
+    if rects.is_null() {
+        return None;
+    }
+    // SAFETY: AppKit は count 個の矩形の配列を返し、配列は drawRect: の間は有効。ここで読み終える。
+    let rects = unsafe { std::slice::from_raw_parts(rects, count) };
+    rects.iter().copied().reduce(|union, rect| {
+        let left = union.min().x.min(rect.min().x);
+        let top = union.min().y.min(rect.min().y);
+        let right = union.max().x.max(rect.max().x);
+        let bottom = union.max().y.max(rect.max().y);
+        NSRect::new(
+            NSPoint::new(left, top),
+            NSSize::new(right - left, bottom - top),
+        )
+    })
 }
 
 /// 文字の範囲のレイアウトを無効にする（すき間の高さが変わった行に使う）。

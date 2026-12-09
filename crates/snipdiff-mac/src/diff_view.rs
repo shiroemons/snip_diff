@@ -7,7 +7,8 @@
 //! 非連続レイアウトでは、まだレイアウトしていない上の部分の高さが推定になり、推定には
 //! すき間（段落の前後の間隔）が入らないため、段から計算すると文字と背景がずれる。
 
-use std::ops::Range;
+use std::cell::OnceCell;
+use std::ops::{Range, RangeInclusive};
 use std::sync::Arc;
 
 use objc2_app_kit::{NSBezierPath, NSColor, NSGraphicsContext, NSLayoutManager, NSTextContainer};
@@ -164,6 +165,39 @@ impl Geometry<'_> {
         }
     }
 
+    /// 行 `line` の中の文字の x を求める道具。行ごとに 1 回作り、その行の命令に使い回す。
+    fn line_spans(&self, line: u32) -> LineSpans<'_> {
+        let index = &self.render.index;
+        let start = index.line_start(line);
+        let end = index.line_end(line);
+        let text_len = self.render.text.len();
+        // 終わりの x も引くので、終わりの位置にもグリフ（改行のグリフ）が要る。末尾の改行のない行は、
+        // 最後の文字の後ろにグリフがないので 1 文字手前までにする。
+        let last = if end < text_len {
+            Some(end)
+        } else {
+            end.checked_sub(1)
+        };
+        let lookup = last
+            .filter(|&last| last >= start && !has_right_to_left(&self.render.text[start..end]))
+            .map(|last| {
+                let glyph = self.layout.glyphIndexForCharacterAtIndex(start);
+                let fragment = layout_ffi::line_fragment_rect(self.layout, glyph);
+                let used = layout_ffi::line_used_rect(self.layout, glyph);
+                Lookup {
+                    chars: start..=last,
+                    fragment_x: self.origin.x + fragment.origin.x,
+                    middle_y: used.origin.y + used.size.height / 2.0,
+                }
+            });
+        LineSpans {
+            geometry: self,
+            line,
+            lookup,
+            drawn: OnceCell::new(),
+        }
+    }
+
     /// 文字の範囲のグリフの矩形。
     fn chars_rect(&self, chars: Range<usize>) -> NSRect {
         let glyphs = layout_ffi::glyph_range_for_chars(
@@ -213,6 +247,107 @@ impl Geometry<'_> {
     }
 }
 
+/// 1 行の中の文字の x と幅を求める。
+///
+/// `boundingRectForGlyphRange` は 1 回ごとに行の全体を処理し、1 万文字の行では 1 回 50〜100µs かかる
+/// （空白の多い 1 万文字の行が 10 行あると、空白の印を描くだけでメインスレッドが 2〜3 秒止まった）。
+/// グリフの行の中の位置（`locationForGlyphAtIndex`）は 1 回 1µs 以下で引けるので、これから求める。
+/// グリフの位置が文字の順に左から並ぶのは右から左の文字を含まない行だけなので、含む行と、行の外に
+/// かかる範囲は bounding rect で求める。
+struct LineSpans<'g> {
+    geometry: &'g Geometry<'g>,
+    line: u32,
+    /// グリフの位置から求められないときは `None`。
+    lookup: Option<Lookup>,
+    /// 描いている矩形に横に掛かる文字の位置（`None` は行の全体）。空白の印で初めて要るときに求める。
+    drawn: OnceCell<Option<RangeInclusive<usize>>>,
+}
+
+#[derive(Debug)]
+struct Lookup {
+    /// x を引ける文字の位置（行頭から、改行の位置か末尾の文字まで）。
+    chars: RangeInclusive<usize>,
+    /// 行の line fragment の左端の x（テキストビューの座標）。グリフの位置はここから測る。
+    fragment_x: f64,
+    /// 行の文字が載る部分の縦の中央（テキストコンテナの座標）。
+    middle_y: f64,
+}
+
+impl LineSpans<'_> {
+    /// 文字の範囲の左端の x と幅（テキストビューの座標）。
+    fn span(&self, chars: Range<usize>) -> (f64, f64) {
+        if let Some(lookup) = &self.lookup
+            && lookup.chars.contains(&chars.start)
+            && lookup.chars.contains(&chars.end)
+        {
+            // 端が絵文字のサロゲートペアや結合文字の途中にあっても、bounding rect と同じくグリフの
+            // 区切りまで広げる（グリフの範囲の終わりは、次の区切りの最初のグリフ）。
+            let glyphs = layout_ffi::glyph_range_for_chars(
+                self.geometry.layout,
+                NSRange::new(chars.start, chars.end - chars.start),
+            );
+            let x = self.x_of(lookup, glyphs.location);
+            let right = if glyphs.length == 0 {
+                x
+            } else {
+                self.x_of(lookup, glyphs.end())
+            };
+            return (x, right - x);
+        }
+        let rect = self.geometry.chars_rect(chars);
+        (rect.origin.x, rect.size.width)
+    }
+
+    fn x_of(&self, lookup: &Lookup, glyph: usize) -> f64 {
+        lookup.fragment_x + self.geometry.layout.locationForGlyphAtIndex(glyph).x
+    }
+
+    /// 文字 `offset` が、描いている矩形 `drawing` に横に掛かるか。分からなければ掛かるとみなす。
+    fn is_drawn(&self, offset: usize, drawing: Option<NSRect>) -> bool {
+        self.drawn
+            .get_or_init(|| drawing.and_then(|drawing| self.chars_between(drawing)))
+            .as_ref()
+            .is_none_or(|chars| chars.contains(&offset))
+    }
+
+    /// 描いている矩形の左端から右端までに掛かる文字の位置。両端の文字は一部だけ掛かることがある。
+    fn chars_between(&self, drawing: NSRect) -> Option<RangeInclusive<usize>> {
+        let lookup = self.lookup.as_ref()?;
+        let geometry = self.geometry;
+        let char_at = |x: f64| {
+            let point = NSPoint::new(x - geometry.origin.x, lookup.middle_y);
+            let glyph = geometry
+                .layout
+                .glyphIndexForPoint_inTextContainer(point, geometry.container);
+            geometry.layout.characterIndexForGlyphAtIndex(glyph)
+        };
+        Some(char_at(drawing.min().x)..=char_at(drawing.max().x))
+    }
+}
+
+/// 右から左に書く文字か、右から左を指示する制御文字を含むか。含む行では、グリフの位置が文字の順に
+/// 左から並ばない。判定は広めにとる（含むとみなした行は遅い求め方になるだけで、位置は正しい）。
+fn has_right_to_left(text: &[u16]) -> bool {
+    text.iter().any(|&unit| {
+        matches!(
+            unit,
+            // ヘブライ文字からアラビア文字拡張 A まで（シリア文字、ターナ文字、ンコ文字などを含む）
+            0x0590..=0x08FF
+                // ヘブライ文字とアラビア文字の表示形
+                | 0xFB1D..=0xFDFF
+                | 0xFE70..=0xFEFF
+                // RLM、RLE、RLO、RLI
+                | 0x200F
+                | 0x202B
+                | 0x202E
+                | 0x2067
+                // 補助面の右から左の文字（U+10800〜U+10FFF と U+1E800〜U+1EFFF）の上位サロゲート
+                | 0xD802..=0xD803
+                | 0xD83A..=0xD83B
+        )
+    })
+}
+
 #[expect(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
@@ -230,6 +365,8 @@ pub(crate) struct DrawContext<'a> {
     pub(crate) options: DrawOptions,
     /// テキストビューの幅。行の背景とすき間は、この幅いっぱいに塗る。
     pub(crate) view_width: f64,
+    /// いま描いている矩形（テキストビューの座標）。分からなければ `None`。
+    pub(crate) drawing: Option<NSRect>,
 }
 
 impl DrawContext<'_> {
@@ -249,6 +386,7 @@ pub(crate) fn draw_background(context: &DrawContext<'_>, glyphs: NSRange) {
     let chars = layout_ffi::char_range_for_glyphs(geometry.layout, glyphs);
     let list = geometry.render.draw_list(chars, context.options);
     let height = geometry.line_height;
+    let mut spans: Option<LineSpans<'_>> = None;
     for command in &list.backgrounds {
         match command {
             BackgroundCommand::LineBackground { line, role, .. } => {
@@ -261,14 +399,14 @@ pub(crate) fn draw_background(context: &DrawContext<'_>, glyphs: NSRange) {
                 role,
                 ..
             } => {
-                let glyph_rect = geometry.chars_rect(range.clone());
+                let (x, glyph_width) = spans_of(&mut spans, geometry, *line).span(range.clone());
                 let width = if *to_line_end {
-                    context.view_width - glyph_rect.origin.x
+                    context.view_width - x
                 } else {
-                    glyph_rect.size.width
+                    glyph_width
                 };
                 let rect = NSRect::new(
-                    NSPoint::new(glyph_rect.origin.x, geometry.line_top(*line)),
+                    NSPoint::new(x, geometry.line_top(*line)),
                     NSSize::new(width, height),
                 );
                 context.fill(rect, *role);
@@ -276,7 +414,7 @@ pub(crate) fn draw_background(context: &DrawContext<'_>, glyphs: NSRange) {
             BackgroundCommand::EmptyRangeMarker {
                 line, offset, role, ..
             } => {
-                let x = geometry.chars_rect(*offset..*offset).origin.x;
+                let (x, _) = spans_of(&mut spans, geometry, *line).span(*offset..*offset);
                 let rect = NSRect::new(
                     NSPoint::new(x, geometry.line_top(*line)),
                     NSSize::new(EMPTY_RANGE_WIDTH, height),
@@ -318,9 +456,23 @@ fn fill_diagonal(rect: NSRect, color: &NSColor) {
     NSGraphicsContext::restoreGraphicsState_class();
 }
 
+/// 行 `line` の文字の x を求める道具。前の命令と同じ行なら作り直さずに使う（命令は行の順に並ぶ）。
+fn spans_of<'s, 'g>(
+    spans: &'s mut Option<LineSpans<'g>>,
+    geometry: &'g Geometry<'g>,
+    line: u32,
+) -> &'s LineSpans<'g> {
+    if spans.as_ref().is_some_and(|spans| spans.line != line) {
+        *spans = None;
+    }
+    spans.get_or_insert_with(|| geometry.line_spans(line))
+}
+
 /// 空白の印（スペースは ·、タブは次のタブ位置まで伸ばした →）を描く。
 ///
-/// 印は 1 回の描画でまとめて 1 本のパスにし、塗りと線を 1 回ずつで済ませる。
+/// 印は 1 回の描画でまとめて 1 本のパスにし、塗りと線を 1 回ずつで済ませる。差分ペインは折り返さない
+/// ので、描くグリフの範囲には横にはみ出した行の全体が入る。描いている矩形の外の印は、位置を求めずに
+/// 飛ばす（1 万文字の行でも、求めるのは見えている分だけになる）。
 pub(crate) fn draw_whitespace(context: &DrawContext<'_>, glyphs: NSRange) {
     let geometry = &context.geometry;
     let chars = layout_ffi::char_range_for_glyphs(geometry.layout, glyphs);
@@ -330,20 +482,25 @@ pub(crate) fn draw_whitespace(context: &DrawContext<'_>, glyphs: NSRange) {
     }
     let dots = NSBezierPath::bezierPath();
     let arrows = NSBezierPath::bezierPath();
+    let mut spans: Option<LineSpans<'_>> = None;
     for mark in &list.whitespace {
-        let cell = geometry.chars_rect(mark.offset..mark.offset + 1);
+        let line_spans = spans_of(&mut spans, geometry, mark.line);
+        if !line_spans.is_drawn(mark.offset, context.drawing) {
+            continue;
+        }
+        let (x, width) = line_spans.span(mark.offset..mark.offset + 1);
         let center_y = geometry.line_top(mark.line) + geometry.line_height / 2.0;
         match mark.kind {
             WhitespaceKind::Space => {
-                let center_x = cell.origin.x + cell.size.width / 2.0;
+                let center_x = x + width / 2.0;
                 dots.appendBezierPathWithOvalInRect(NSRect::new(
                     NSPoint::new(center_x - DOT_RADIUS, center_y - DOT_RADIUS),
                     NSSize::new(DOT_RADIUS * 2.0, DOT_RADIUS * 2.0),
                 ));
             }
             WhitespaceKind::Tab => {
-                let start = cell.origin.x + 2.0;
-                let end = cell.origin.x + cell.size.width - 2.0;
+                let start = x + 2.0;
+                let end = x + width - 2.0;
                 arrows.moveToPoint(NSPoint::new(start, center_y));
                 arrows.lineToPoint(NSPoint::new(end, center_y));
                 arrows.moveToPoint(NSPoint::new(end - 3.0, center_y - 3.0));
@@ -390,6 +547,31 @@ mod tests {
         assert_eq!(render.chars_of_lines(&(3..5)), NSRange::new(5, 3));
         assert_eq!(render.gap_rows_after(6), 2);
         assert_eq!(render.gap_rows_after(1), 0);
+    }
+
+    #[test]
+    fn 右から左の文字か制御文字を含む行だけを右から左とみなす() {
+        let units = |text: &str| text.encode_utf16().collect::<Vec<_>>();
+        for text in [
+            "const a = 1;",
+            "日本語 と 한국어",
+            "😀 絵文字 👨‍👩‍👧",
+            "cafe\u{301}",
+            "",
+        ] {
+            assert!(!has_right_to_left(&units(text)), "{text}");
+        }
+        for text in [
+            "const h = \"שלום\";",
+            "مرحبا",
+            "a\u{202E}b",
+            "a\u{200F}",
+            "a\u{2067}b",
+            // 補助面のアドラム文字
+            "\u{1E900}",
+        ] {
+            assert!(has_right_to_left(&units(text)), "{text}");
+        }
     }
 
     #[test]
