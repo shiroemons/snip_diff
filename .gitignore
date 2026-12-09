@@ -39,3 +39,12 @@ Thumbs.db
 
 # Rust
 /target/
+
+# 配布物。scripts/ の出力先は target/package（上の /target/ で無視される）で、
+# Sparkle のキャッシュはリポジトリの外（~/.cache/snipdiff-build）。
+# SNIPDIFF_OUT_DIR をリポジトリ内に向けたときの取りこぼしを防ぐ。
+/package/
+*.app/
+*.dmg
+/latest-mac.yml
+/appcast.xml

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  意図して空にしている。disable-library-validation などを付けると、Sparkle の読み込みが
+  「同じ Team ID の署名」に限られるという守りが外れる（設計書 12 章）。
+  現行の Electron 版の entitlements（JIT など）は引き継がない。
+  署名の手順（scripts/sign-notarize.sh）は entitlements を指定せず、この空の plist は
+  署名後の検査（verify-migration.sh）の比較用に置いている。
+-->
+<plist version="1.0">
+<dict/>
+</plist>
