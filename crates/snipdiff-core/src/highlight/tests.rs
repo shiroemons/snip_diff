@@ -397,6 +397,34 @@ fn 収束する前に次の編集が来ても_最初から解析した結果と�
     assert_eq!(*document.lines(), harness.fresh(&second));
 }
 
+#[test]
+fn 状態が一致しなかった収束の材料は保存点にせず_次の編集も正しい状態から解析し直す() {
+    let mut harness = Harness::new();
+    // 行は 0 始まりで数える。40 行目の `// */` は、コメントの外では行コメント、コメントの中では
+    // ブロックコメントの終わり。保存点は 16 行ごと。
+    let base = (0..80)
+        .map(|i| match i {
+            40 => "// */".to_owned(),
+            _ => format!("let v{i} = {i};"),
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let opened = replace_line(&base, 5, "/* 開く");
+    let edited = replace_line(&opened, 35, "let w = 35;");
+    let mut document = Document::new(utf16(&base), javascript());
+    harness.advance_all(&mut document);
+
+    // 6〜40 行目がコメントになる。16・32 行目の材料は状態が一致せず、48 行目で一致して収束する。
+    document.set_text(utf16(&opened));
+    harness.advance_all(&mut document);
+    assert_eq!(*document.lines(), harness.fresh(&opened));
+
+    // 32 行目の保存点から解析し直す。保存点がコメントの外の状態だと、32〜34 行目をコードとして塗る。
+    document.set_text(utf16(&edited));
+    harness.advance_all(&mut document);
+    assert_eq!(*document.lines(), harness.fresh(&edited));
+}
+
 /// `remaining` 回だけ有効を返し、その後は取り消す。
 struct CancelAfter {
     remaining: Cell<u32>,

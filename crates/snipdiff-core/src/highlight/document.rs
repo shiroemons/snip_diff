@@ -301,12 +301,14 @@ impl Document {
         let mut resume =
             (self.frontier >= old_end).then(|| (shift(self.frontier), self.frontier_state.clone()));
         // 前の編集の収束を待っている間に次の編集が来たら、その材料も同じようにずらして引き継ぐ。
+        // 解析が通り過ぎた材料は一致しなかったものなので引き継がない。
         if let Some(previous) = self.resync.take() {
+            let frontier = self.frontier;
             candidates.extend(
                 previous
                     .candidates
                     .into_iter()
-                    .filter(|&(line, _)| line >= old_end)
+                    .filter(|&(line, _)| line >= old_end && line >= frontier)
                     .map(|(line, state)| (shift(line), state)),
             );
             if resume.is_none() && previous.resume.0 >= old_end {
@@ -396,9 +398,18 @@ impl Document {
     /// 行 `line` の行頭の状態が編集の前と同じなら、そこから先は前の結果をずらしたものが正しいので、
     /// 編集の前に解析が届いていた行まで飛ぶ。
     fn try_converge(&mut self, line: u32) -> bool {
-        let Some(resync) = &self.resync else {
+        let Some(resync) = &mut self.resync else {
             return false;
         };
+        // 通り過ぎた材料は、状態が一致しなかったか、借りて飛ばした行のもの。一致を確かめていないので、
+        // 後で保存点に入れないよう、行ごとに捨てる（取り消しで `advance` の最後の片付けが飛んでも残らない）。
+        while resync
+            .candidates
+            .first_key_value()
+            .is_some_and(|(&at, _)| at < line)
+        {
+            resync.candidates.pop_first();
+        }
         if resync.candidates.get(&line) != Some(&self.frontier_state) {
             return false;
         }
@@ -409,8 +420,16 @@ impl Document {
         else {
             return false;
         };
-        self.checkpoints
-            .extend(candidates.into_iter().filter(|&(at, _)| at <= resume_line));
+        // 編集の前の解析がこの行より先に届いていなければ、飛べる行はない。
+        if resume_line <= line {
+            return false;
+        }
+        // 一致した行から先の材料は、元の状態をずらしたものが正しいので保存点にする。
+        self.checkpoints.extend(
+            candidates
+                .into_iter()
+                .take_while(|&(at, _)| at <= resume_line),
+        );
         self.frontier = resume_line;
         self.frontier_state = resume_state;
         true
