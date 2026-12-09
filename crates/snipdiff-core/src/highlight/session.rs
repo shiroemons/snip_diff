@@ -28,7 +28,13 @@ use crate::view::Side;
 const ADVANCE_LINES: u32 = 256;
 
 /// 左右を並行して解析する、短い側の解析の残りの行数の下限。
-const SPLIT_MIN_BACKLOG: u32 = 256;
+///
+/// 並行にすると右側の構文の正規表現をもう 1 組コンパイルするので、footprint が 10〜14 MiB 増え、
+/// malloc が OS に返さないためアプリを閉じるまで残る。左右とも全行が異なる JS で、300 行は速くならず
+/// +10 MiB、5,000 行は全行の解析が 1.17 秒から 0.74 秒で +12 MiB、1 万行は 3.59 秒から 2.59 秒で
+/// +13 MiB、2 万行は 7.6 秒から 5.2 秒で +14 MiB だった。1 万行以下は並行しなくても 3.6 秒ほどで
+/// 解析し終えるので、メモリを増やさない方を選ぶ。
+const SPLIT_MIN_BACKLOG: u32 = 10_000;
 
 const SIDES: [Side; 2] = [Side::Original, Side::Modified];
 
@@ -102,8 +108,11 @@ struct Grammar {
     /// しても 7.4 秒かかり、CPU の時間が 15 秒から 19.5 秒に増えた）。複製の正規表現は未コンパイルから
     /// 始まり、右側のスレッドがコンパイルして持ち主になる。
     ///
-    /// 解析し終えても捨てない。捨てても malloc が解放した領域を OS に返さず、アプリの footprint は
-    /// 変わらなかった（残す 140〜144 MiB、捨てる 140〜142 MiB）。残せば次の全面置換でコンパイルし直さない。
+    /// 並行の解析を終えたら捨てる。malloc が解放した領域を OS に返さないので footprint はほとんど
+    /// 減らないが、増えることはない（2 万行の全面置換の後に、別の全面置換を続けて 153 MiB から 150 MiB、
+    /// 1% 変更を続けて 158 MiB のまま）。次に並行にするときはコンパイルし直すが、右側のスレッドで
+    /// 進むので、全行の解析の時間にはほとんど出ない（初めて並行にした 300 行で 127ms から 131ms）。
+    /// 取り消されたときは、続きの解析でまた並行にするので残す。
     split_syntaxes: Option<SyntaxSet>,
     themes: Themes,
 }
@@ -362,7 +371,11 @@ impl Session {
                 syntaxes: split_syntaxes.get_or_insert_with(|| syntaxes.clone()),
                 ..job
             };
-            split(lanes, &[job, modified], self.parallel.as_ref(), emit)
+            let outcome = split(lanes, &[job, modified], self.parallel.as_ref(), emit);
+            if outcome.is_ok() {
+                *split_syntaxes = None;
+            }
+            outcome
         } else {
             alternate(lanes, runs, &job, emit)
         }

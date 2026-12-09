@@ -839,6 +839,31 @@ fn 左右がほとんど同じなら並行にせず借りる() {
 }
 
 #[test]
+fn 既定では短い側の解析の残りが_1_万行を超えたときだけ並行にする() {
+    let text = |name: &str, lines: usize| {
+        (0..lines)
+            .map(|i| format!("let {name}{i} = {i};"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    for (lines, expected) in [(10_000, 0), (10_001, 1)] {
+        let counted = Counted::default();
+        let calls = Arc::clone(&counted.calls);
+        let mut session = Session::new(counted);
+        // 並行にするかを決めたら、すぐに取り消す（全行は解析しない）。
+        let cancel = CancelAfterShared {
+            remaining: AtomicU32::new(16),
+        };
+        let _outcome = session.run(
+            full_request(&text("a", lines), &text("b", lines)),
+            &cancel,
+            &mut |_| {},
+        );
+        assert_eq!(calls.load(Ordering::Relaxed), expected, "{lines} 行");
+    }
+}
+
+#[test]
 fn 並行して解析している途中で取り消されても_次は続きから最後まで解析する() {
     let mut harness = Harness::new();
     let (original, modified) = (sample(40), other_sample(400));
