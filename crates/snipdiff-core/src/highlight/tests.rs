@@ -5,6 +5,7 @@ use std::sync::{Arc, LazyLock};
 use syntect::parsing::{SyntaxReference, SyntaxSet};
 
 use super::document::{Document, LineTokens, MAX_LINE_LEN, Tokenizer};
+use super::session::load_syntaxes;
 use super::styles::{Highlighters, StyleResolver, Themes};
 use super::theme::Rgb;
 use super::{HighlightRequest, HighlightResult, Language, Session, StyleTable, theme_vs};
@@ -14,24 +15,32 @@ use crate::text::LineIndex;
 use crate::view::Side;
 
 struct Fixture {
+    /// アプリと同じ、build.rs が文字種を置き換えた構文。
     syntaxes: SyntaxSet,
+    /// 置き換える前の two-face の構文。
+    original: SyntaxSet,
     themes: Themes,
 }
 
 static FIXTURE: LazyLock<Fixture> = LazyLock::new(|| Fixture {
-    syntaxes: two_face::syntax::extra_newlines(),
+    syntaxes: load_syntaxes(),
+    original: two_face::syntax::extra_newlines(),
     themes: Themes::new(&theme_vs::LIGHT, &theme_vs::DARK),
 });
 
 fn javascript() -> &'static SyntaxReference {
-    FIXTURE
-        .syntaxes
+    javascript_in(&FIXTURE.syntaxes)
+}
+
+fn javascript_in(syntaxes: &SyntaxSet) -> &SyntaxReference {
+    syntaxes
         .find_syntax_by_name("JavaScript")
         .expect("two-face の構文に JavaScript がある")
 }
 
 /// 1 つのテストの中で ID を使い回すための、色の解決器の持ち主。
 struct Harness {
+    syntaxes: &'static SyntaxSet,
     highlighters: Highlighters<'static>,
     resolver: StyleResolver,
     tokenized: usize,
@@ -39,7 +48,12 @@ struct Harness {
 
 impl Harness {
     fn new() -> Self {
+        Self::using(&FIXTURE.syntaxes)
+    }
+
+    fn using(syntaxes: &'static SyntaxSet) -> Self {
         Self {
+            syntaxes,
             highlighters: FIXTURE.themes.highlighters(),
             resolver: StyleResolver::new(FIXTURE.themes.defaults()),
             tokenized: 0,
@@ -49,7 +63,7 @@ impl Harness {
     /// `work` に解析器を貸し、解析した行の数を `tokenized` に足す。
     fn with<R>(&mut self, work: impl FnOnce(&mut Tokenizer<'_>) -> R) -> R {
         let mut tokenizer = Tokenizer {
-            syntaxes: &FIXTURE.syntaxes,
+            syntaxes: self.syntaxes,
             highlighters: &self.highlighters,
             resolver: &mut self.resolver,
             tokenized: 0,
@@ -69,7 +83,7 @@ impl Harness {
 
     /// `text` を最初から全部解析した結果。
     fn fresh(&mut self, text: &str) -> Vec<LineTokens> {
-        let mut document = Document::new(utf16(text), javascript());
+        let mut document = Document::new(utf16(text), javascript_in(self.syntaxes));
         self.advance_all(&mut document);
         document.lines().to_vec()
     }
@@ -168,6 +182,35 @@ fn コメント_キーワード_文字列_数値をテーマの色の組で塗�
         string.contains(&("\"文字\"".to_owned(), Some((0xa3_1515, 0xce_9178)))),
         "文字列: {string:?}"
     );
+}
+
+#[test]
+fn 文字種を置き換えた構文は_日本語の識別子を含む_js_を元の構文と同じ色で塗る() {
+    let text = format!(
+        "{}{}",
+        sample(3),
+        "const 名前 = \"値\"; // 日本語のコメント\n\
+         class 部品 extends Base {\n\
+         \x20 #件数 = 0;\n\
+         \x20 get 長さ() { return this.#件数 + 名前.length; }\n\
+         }\n\
+         const 定数A = new 部品();\n\
+         let $変数2 = /[\\p{L}_]+/u.test(`あ${名前}`);\n\
+         export { 部品 as Ünicode, 定数A };\n"
+    );
+    let mut approximated = Harness::new();
+    let mut original = Harness::using(&FIXTURE.original);
+    let (after, before) = (approximated.fresh(&text), original.fresh(&text));
+    let (after_table, before_table) = (approximated.table(), original.table());
+    for (number, (line, (after, before))) in
+        text.split('\n').zip(after.iter().zip(&before)).enumerate()
+    {
+        assert_eq!(
+            spans(line, after, &after_table),
+            spans(line, before, &before_table),
+            "{number} 行目: {line}"
+        );
+    }
 }
 
 #[test]

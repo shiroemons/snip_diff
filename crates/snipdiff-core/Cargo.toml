@@ -14,11 +14,17 @@ provisional-similar = ["dep:similar"]
 [dependencies]
 similar = { version = "3.2.1", optional = true }
 syntect = { version = "5.3.0", default-features = false, features = ["parsing", "regex-fancy"] }
+
+[build-dependencies]
+# build.rs が two-face の構文の正規表現を置き換えたダンプを作る。two-face はアプリに入らない。
+syntect = { version = "5.3.0", default-features = false, features = ["parsing", "regex-fancy"] }
 two-face = { version = "0.5.3", default-features = false, features = ["syntect-fancy"] }
 
 [dev-dependencies]
 # 差分のフィクスチャ（tests/fixtures/diff、Monaco の出力）を読むため。テストだけで使う。
 serde_json = "1.0.157"
+# 置き換える前の構文と、ハイライトの結果を比べるため。
+two-face = { version = "0.5.3", default-features = false, features = ["syntect-fancy"] }
 
 [lints]
 workspace = true

@@ -50,6 +50,19 @@ pub struct HighlightResult {
     pub complete: bool,
 }
 
+/// build.rs が作った構文のダンプ（two-face の構文の、Unicode の文字種を小さな文字クラスに置き換えたもの）。
+static SYNTAX_DUMP: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/syntaxes.bin"));
+
+/// 構文を読む。各構文の中身（文脈）は、初めて使うときに展開される。
+#[expect(
+    clippy::expect_used,
+    reason = "build.rs が同じ版の syntect で作ったダンプなので、読めなければビルドの誤り。読めることはテストで確かめる"
+)]
+pub(super) fn load_syntaxes() -> SyntaxSet {
+    syntect::dumps::from_uncompressed_data(SYNTAX_DUMP)
+        .expect("build.rs が作った構文のダンプを読める")
+}
+
 /// 構文と色の規則。言語を初めて選んだときに、ワーカーのスレッドで読む。
 #[derive(Debug)]
 struct Grammar {
@@ -60,7 +73,7 @@ struct Grammar {
 impl Grammar {
     fn load() -> Self {
         Self {
-            syntaxes: two_face::syntax::extra_newlines(),
+            syntaxes: load_syntaxes(),
             themes: Themes::new(&theme_vs::LIGHT, &theme_vs::DARK),
         }
     }

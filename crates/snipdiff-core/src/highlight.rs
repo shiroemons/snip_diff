@@ -1,6 +1,7 @@
 //! シンタックスハイライト（設計書 7 章）。
 //!
-//! - 構文は syntect + two-face（純 Rust の fancy-regex）。言語を初めて選んだときに読む。
+//! - 構文は syntect + two-face（純 Rust の fancy-regex）。build.rs が正規表現の Unicode の文字種を小さな
+//!   文字クラスに置き換えたダンプを埋め込み、言語を初めて選んだときに読む。
 //! - 解析の結果は行ごとの（長さ, 文字色の組の ID）の列。ID はスコープの並びをライト・ダーク両方の
 //!   テーマで解決した文字色の組に振る（`StyleTable`）。色は VS Code の `light_vs`・`dark_vs`（Monaco の
 //!   `vs`・`vs-dark` に当たる TextMate のテーマ）の規則から取る。太字・斜体は使わない。
@@ -17,6 +18,11 @@ mod theme_vs;
 
 #[cfg(test)]
 mod tests;
+
+// build.rs が使う文字種の置き換え。中身を試すために、テストでだけ取り込む。
+#[cfg(test)]
+#[path = "../build/unicode_classes.rs"]
+mod unicode_classes;
 
 pub use document::{Document, LineTokens, MAX_LINE_LEN, Token};
 pub use paint::{EditWindow, PaneStyles};
