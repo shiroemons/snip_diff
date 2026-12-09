@@ -19,9 +19,9 @@ pub(crate) fn guarded<R: Default>(what: &str, f: impl FnOnce() -> R) -> R {
         Err(payload) => {
             let message = payload
                 .downcast_ref::<&str>()
-                .map(|s| (*s).to_owned())
-                .or_else(|| payload.downcast_ref::<String>().cloned())
-                .unwrap_or_else(|| "（文字列でない panic）".to_owned());
+                .copied()
+                .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+                .unwrap_or("（文字列でない panic）");
             crate::diag::log!("{what} で panic を捕まえた: {message}");
             R::default()
         }

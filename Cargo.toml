@@ -22,11 +22,15 @@ unsafe_op_in_unsafe_fn = "deny"
 rust_2018_idioms = { level = "deny", priority = -1 }
 let_underscore_drop = "warn"
 missing_debug_implementations = "warn"
+# `&x as *const T` のように参照を経てから生ポインタにする書き方を指摘し、`&raw const x` を促す（1.99）。
+raw_borrows_via_references = "warn"
+redundant_lifetimes = "warn"
 trivial_casts = "warn"
 trivial_numeric_casts = "warn"
 unit_bindings = "warn"
 unreachable_pub = "warn"
 unused_lifetimes = "warn"
+unused_macro_rules = "warn"
 unused_qualifications = "warn"
 
 [workspace.lints.clippy]
@@ -47,12 +51,35 @@ multiple_unsafe_ops_per_block = "warn"
 print_stderr = "warn"
 print_stdout = "warn"
 redundant_type_annotations = "warn"
-self_named_module_files = "warn"
 str_to_string = "warn"
 todo = "warn"
 undocumented_unsafe_blocks = "warn"
 unimplemented = "warn"
+unnecessary_safety_comment = "warn"
+unnecessary_safety_doc = "warn"
 unwrap_used = "warn"
+# 古い書き方を指摘し、Rust 2018 以降の書き方にそろえる（docs/rust-style.md）。
+# モジュールは `foo.rs` と `foo/` で置く（2018 からの書き方。`foo/mod.rs` は使わない）。
+mod_module_files = "warn"
+# トレイトをメソッドのためだけに読み込むときは `use Trait as _;` と書く。
+unused_trait_names = "warn"
+# `ref` のパターンではなく、参照に対する match（match ergonomics）で束縛する。
+ref_patterns = "warn"
+# `if c { Some(x) } else { None }` ではなく `c.then(|| x)` と書く。
+if_then_some_else_none = "warn"
+empty_enum_variants_with_brackets = "warn"
+empty_structs_with_brackets = "warn"
+get_unwrap = "warn"
+needless_raw_strings = "warn"
+pub_without_shorthand = "warn"
+renamed_function_params = "warn"
+rest_pat_in_fully_bound_structs = "warn"
+string_lit_chars_any = "warn"
+try_err = "warn"
+unused_result_ok = "warn"
+# テストは `#[cfg(test)] mod tests` の中に置き、結果の確認は中身まで比べる。
+assertions_on_result_states = "warn"
+tests_outside_test_module = "warn"
 # 外すもの。
 # rustc の unreachable_pub と逆のことを求めるので、unreachable_pub の方に従う。
 redundant_pub_crate = "allow"

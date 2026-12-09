@@ -1,11 +1,11 @@
 //! objc2 で unsafe になっている AppKit の呼び出しを、安全な関数に包む。
 
-use objc2::MainThreadOnly;
+use objc2::MainThreadOnly as _;
 use objc2::rc::Retained;
 use objc2::runtime::Sel;
 use objc2_app_kit::{NSBackingStoreType, NSMenuItem, NSWindow, NSWindowStyleMask};
 use objc2_foundation::{
-    MainThreadMarker, NSObject, NSObjectNSDelayedPerforming, NSPoint, NSRect, NSSize, NSString,
+    MainThreadMarker, NSObject, NSObjectNSDelayedPerforming as _, NSPoint, NSRect, NSSize, NSString,
 };
 
 /// 標準のスタイル（タイトル・閉じる・しまう・拡大縮小）のウィンドウを作る。

@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use objc2::rc::Retained;
 use objc2::runtime::{ProtocolObject, Sel};
-use objc2::{MainThreadOnly, sel};
+use objc2::{MainThreadOnly as _, sel};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSColor, NSMenu, NSMenuItem, NSWindow,
 };
