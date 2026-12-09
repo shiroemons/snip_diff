@@ -1,0 +1,264 @@
+#!/bin/bash
+# 段階 1 の判定の計測（計画書の段階 1、設計書 16 章）。Rust 版と Electron 版を、同じ Mac・同じデータで、
+# 組ごとに交互に測る。
+#
+# 計測の間、アプリのウィンドウが何度も前面に出る。計測中は Mac を操作しない（操作するとアプリが前面から
+# 外れ、その回のログは APP_ACTIVE=0 になる）。3 組で 45 分ほどかかる。
+#
+# 使い方: ELECTRON_APP=<SnipDiff.app> scripts/bench/stage1.sh <出力ディレクトリ>
+# 環境変数:
+#   ELECTRON_APP    Electron 版の .app（README の「計測の実行」と同じ未署名の arm64 ビルド）
+#   BENCH_USERDATA  Electron 版の --user-data-dir。省略時は scripts/bench/ud-electron
+#   ROUNDS          組の数。省略時は 3
+#   QUIET           ほかのプロセスの CPU 使用率（ps の %cpu）の合計の上限。省略時は 100（1 コア分）。
+#                   各ケースの前に、これ以下になるまで待つ（最大 20 分）。ケースの後に超えていたら、その組を
+#                   丸ごと測り直す（1 組につき最大 3 回。1 回だけを除くことはしない）
+# 前提: scripts/bench/gen-data.sh でデータを作り、winwatch をビルドしてあること（README）。
+#
+# 出力（<出力ディレクトリ> の下）:
+#   round<N>-try<M>/<ケース>.log  各ケースの標準出力。Rust 版は NAME=値 の行、Electron 版は RESULT の行
+#   results.tsv    採用した組の値（組・ケース・指標・値）。同じ指標が 1 つのログに何回も出るもの
+#                  （打鍵ごとの KEY_MS など）は、出た回数だけ行がある
+#   discarded.tsv  負荷で捨てた組の値（同じ列）
+#   summary.tsv    ケース・指標ごとの数・p50・p95・最小・最大（採用した組だけ。百分位数は最近接順位法）
+#   size.tsv       .app の大きさ（KiB）
+#
+# Rust 版の .app は、計測の台本（feature e2e-driver）入りの release ビルドを、Sparkle を入れずに .app に
+# 包んだもの。Electron 版も自動更新を切って測っているのでそろう。Sparkle の分のメモリは段階 0 の試験で測る。
+# 大きさだけは、配布と同じ組み立て（scripts/build-app.sh。universal と Sparkle 入り）で測る。
+set -u
+
+here=$(cd "$(dirname "$0")" && pwd)
+repo=$(git -C "$here" rev-parse --show-toplevel)
+out=${1:?出力ディレクトリを指定する}
+: "${ELECTRON_APP:?ELECTRON_APP に Electron 版の .app のパスを指定する}"
+userdata=${BENCH_USERDATA:-$here/ud-electron}
+rounds=${ROUNDS:-3}
+quiet=${QUIET:-100}
+data=$here/data
+
+for file in left20k.txt right20k.txt replaced20k.txt real20k.js real20k-edited.js other20k.js long-paren.js; do
+  [ -f "$data/$file" ] || { echo "$data/$file がない。scripts/bench/gen-data.sh を実行する" >&2; exit 1; }
+done
+[ -x "$here/winwatch" ] || { echo "winwatch がない。README の手順でビルドする" >&2; exit 1; }
+[ -d "$ELECTRON_APP" ] || { echo "ELECTRON_APP が見つからない: $ELECTRON_APP" >&2; exit 1; }
+
+mkdir -p "$out"
+out=$(cd "$out" && pwd)
+
+# --- Rust 版の .app を作る ---
+(cd "$repo" && cargo build --locked --release --features e2e-driver -p snipdiff-mac) || exit 1
+rust_app=$out/SnipDiffE2E.app
+rust_exe=$rust_app/Contents/MacOS/SnipDiff
+rm -rf "$rust_app"
+mkdir -p "$rust_app/Contents/MacOS"
+cp "$repo/target/release/SnipDiff" "$rust_exe"
+cat > "$rust_app/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleExecutable</key><string>SnipDiff</string>
+  <key>CFBundleIdentifier</key><string>dev.local.snipdiff-e2e-bench</string>
+  <key>CFBundleName</key><string>SnipDiffE2E</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>NSHighResolutionCapable</key><true/>
+</dict>
+</plist>
+PLIST
+
+# --- .app の大きさ ---
+printf 'app\tkib\n' > "$out/size.tsv"
+if (cd "$repo" && SNIPDIFF_OUT_DIR="$out/package" scripts/build-app.sh > "$out/package.log" 2>&1); then
+  printf 'rust\t%s\n' "$(du -sk "$out/package/SnipDiff.app" | cut -f1)" >> "$out/size.tsv"
+else
+  echo "配布と同じ組み立てに失敗した（$out/package.log）。Rust 版の大きさは測らない" >&2
+fi
+printf 'electron\t%s\n' "$(du -sk "$ELECTRON_APP" | cut -f1)" >> "$out/size.tsv"
+
+# --- 負荷の確かめ ---
+others_cpu() {
+  ps -A -o %cpu=,comm= | awk 'index($0, "SnipDiff") == 0 { s += $1 } END { printf "%.0f", s }'
+}
+wait_quiet() {
+  for _ in $(seq 1 80); do
+    [ "$(others_cpu)" -le "$quiet" ] && return 0
+    sleep 15
+  done
+  return 1
+}
+
+# --- 1 ケースを走らせる ---
+# Rust 版を open で起動する（LaunchServices が前面に出す。利用者が使うときと同じ）。
+# $1: ログ、残り: アプリに渡す環境変数（NAME=値）
+run_rust() {
+  local log=$1; shift
+  local envs=() kv pid
+  for kv in "$@"; do envs+=(--env "$kv"); done
+  : > "$log"
+  open -W -n "${envs[@]}" --env SNIPDIFF_HOLD_MS=3000 --stdout "$log" --stderr "$log" "$rust_app" &
+  local opener=$!
+  # 台本を終えたら（HOLDING=1）、終了を待つ間に footprint とピークを測る。10 分で打ち切る
+  for _ in $(seq 1 3000); do
+    grep -q '^HOLDING=' "$log" && break
+    kill -0 "$opener" 2>/dev/null || break
+    sleep 0.2
+  done
+  if grep -q '^HOLDING=' "$log"; then
+    # 前のケースのアプリが終わりきっていないと、そちらを測ってしまう。1 つに決まらなければ測らない
+    pid=$(pgrep -f -- "$rust_exe")
+    if [ "$(printf '%s\n' "$pid" | grep -c .)" -ne 1 ]; then
+      printf 'PIDS_MATCHED=%s\n' "$(printf '%s\n' "$pid" | grep -c .)" >> "$log"
+      pid=
+    fi
+    [ -n "$pid" ] && footprint -f bytes -p "$pid" 2>/dev/null | awk '
+      match($0, /Footprint: [0-9]+ B/) { split(substr($0, RSTART, RLENGTH), a, " "); s += a[2] }
+      /phys_footprint_peak:/ { p += $2 }
+      END { printf "FOOTPRINT_MIB=%.1f\nPEAK_MIB=%.1f\n", s / 1048576, p / 1048576 }' >> "$log"
+  elif kill -0 "$opener" 2>/dev/null; then
+    echo "TIMED_OUT=1" >> "$log"
+    pkill -f -- "$rust_exe" 2>/dev/null
+  else
+    echo "EXITED_WITHOUT_RESULT=1" >> "$log"
+  fi
+  wait "$opener"
+}
+
+# ログから NAME=数値 の行を「ケース<TAB>指標<TAB>値」にする。
+rust_rows() {
+  awk -v c="$1" -F= '/^[A-Z0-9_]+=[0-9.]+$/ { printf "%s\t%s\t%s\n", c, $1, $2 }' "$2"
+}
+
+# Electron 版の RESULT の行を「ケース<TAB>指標<TAB>値」にする。
+# name=[a,b] は値ごとに 1 行、name[k=v ...] は name_k にする。上限で打ち切った over_N は N にして _capped を付ける。
+electron_rows() {
+  awk '
+    /^RESULT electron/ {
+      kase = ""; prefix = ""
+      for (i = 3; i <= NF; i++) {
+        t = $i
+        if (t ~ /^run=/) continue
+        if (t ~ /^case=/) { kase = "electron-" substr(t, 6); continue }
+        if (t ~ /^[a-z0-9_]+\[/ && t !~ /=\[/) { p = t; sub(/\[.*/, "", p); prefix = p "_"; t = substr(t, length(p) + 2) }
+        closing = 0
+        if (t ~ /\]$/ && t !~ /=\[/) { sub(/\]$/, "", t); closing = 1 }
+        k = t; sub(/=.*/, "", k); v = t; sub(/^[^=]*=/, "", v)
+        if (v ~ /^\[/) {
+          gsub(/[\[\]]/, "", v); n = split(v, a, ",")
+          for (j = 1; j <= n; j++) printf "%s\t%s%s\t%s\n", kase, prefix, k, a[j]
+        } else if (v ~ /^over_[0-9]+$/) {
+          printf "%s\t%s%s_capped\t%s\n", kase, prefix, k, substr(v, 6)
+        } else if (v ~ /^[0-9.]+$/) {
+          printf "%s\t%s%s\t%s\n", kase, prefix, k, v
+        }
+        if (closing) prefix = ""
+      }
+    }' "$1"
+}
+
+# measure.sh の TSV を「ケース<TAB>指標<TAB>値」にする。
+measure_rows() {
+  awk -v c="$1" -F'\t' 'NR == 1 { for (i = 1; i <= NF; i++) h[i] = $i; next }
+    { for (i = 2; i <= NF; i++) if ($i ~ /^[0-9.]+$/) printf "%s\t%s\t%s\n", c, h[i], $i }' "$2"
+}
+
+# --- 1 組 ---
+noisy=0
+# $1: ケース名。残りは実行するコマンド。前後の負荷を記録し、後の負荷が高ければ組を捨てる印を付ける
+step() {
+  local name=$1; shift
+  if ! wait_quiet; then
+    echo "20 分待っても静かにならなかった（ほかのプロセスの CPU 使用率 $(others_cpu)%）" >&2
+    exit 3
+  fi
+  local before; before=$(others_cpu)
+  "$@"
+  local after; after=$(others_cpu)
+  printf '%s\tcpu_before=%s\tcpu_after=%s\n' "$name" "$before" "$after" >> "$dir/load.tsv"
+  [ "$after" -gt "$quiet" ] && noisy=1
+  return 0
+}
+
+run_round() {
+  local d=$dir r
+  # Rust 版: 操作の計測
+  step paste run_rust "$d/rust-paste.log" SNIPDIFF_E2E=align \
+    "SNIPDIFF_BENCH_LEFT=$data/left20k.txt" "SNIPDIFF_BENCH_RIGHT=$data/right20k.txt"
+  step typing run_rust "$d/rust-typing.log" SNIPDIFF_E2E=typing \
+    "SNIPDIFF_BENCH_LEFT=$data/left20k.txt" "SNIPDIFF_BENCH_RIGHT=$data/right20k.txt"
+  step typing-busy run_rust "$d/rust-typing-busy.log" SNIPDIFF_E2E=typing SNIPDIFF_TYPING_WAIT=echo \
+    SNIPDIFF_LANGUAGE=javascript "SNIPDIFF_BENCH_LEFT=$data/real20k.js" "SNIPDIFF_BENCH_RIGHT=$data/other20k.js"
+  step replace run_rust "$d/rust-replace.log" SNIPDIFF_E2E=align \
+    "SNIPDIFF_BENCH_LEFT=$data/left20k.txt" "SNIPDIFF_BENCH_RIGHT=$data/replaced20k.txt"
+  step hl-top run_rust "$d/rust-hl-top.log" SNIPDIFF_E2E=highlight \
+    "SNIPDIFF_BENCH_LEFT=$data/real20k.js" "SNIPDIFF_BENCH_RIGHT=$data/real20k-edited.js"
+  step hl-end run_rust "$d/rust-hl-end.log" SNIPDIFF_E2E=highlight SNIPDIFF_HIGHLIGHT_AT=end \
+    "SNIPDIFF_BENCH_LEFT=$data/real20k.js" "SNIPDIFF_BENCH_RIGHT=$data/real20k-edited.js"
+  step hl-replace run_rust "$d/rust-hl-replace.log" SNIPDIFF_E2E=highlight \
+    "SNIPDIFF_BENCH_LEFT=$data/real20k.js" "SNIPDIFF_BENCH_RIGHT=$data/other20k.js"
+  step hl-replace-then-edit run_rust "$d/rust-hl-replace-then-edit.log" SNIPDIFF_E2E=highlight \
+    "SNIPDIFF_HIGHLIGHT_NEXT=$data/real20k-edited.js" \
+    "SNIPDIFF_BENCH_LEFT=$data/real20k.js" "SNIPDIFF_BENCH_RIGHT=$data/other20k.js"
+  step scroll run_rust "$d/rust-scroll.log" SNIPDIFF_E2E=scroll \
+    "SNIPDIFF_BENCH_LEFT=$data/left20k.txt" "SNIPDIFF_BENCH_RIGHT=$data/right20k.txt"
+  step scroll-js run_rust "$d/rust-scroll-js.log" SNIPDIFF_E2E=scroll SNIPDIFF_LANGUAGE=javascript \
+    "SNIPDIFF_BENCH_LEFT=$data/real20k.js" "SNIPDIFF_BENCH_RIGHT=$data/real20k-edited.js"
+  step crlf run_rust "$d/rust-crlf.log" SNIPDIFF_E2E=crlf \
+    "SNIPDIFF_BENCH_LEFT=$data/left20k.txt" "SNIPDIFF_BENCH_RIGHT=$data/right20k.txt"
+  for f in "$data"/long-*.js; do
+    r=$(basename "$f" .js)
+    step "$r" run_rust "$d/rust-$r.log" SNIPDIFF_E2E=highlight "SNIPDIFF_BENCH_LEFT=$f" "SNIPDIFF_BENCH_RIGHT=$f"
+  done
+  # 起動・アイドル・2 万行の読み込み後（measure.sh。基準と同じ測り方。ウォームアップ 1 回 + 1 回）
+  step rust-idle env RESULTS_DIR="$d" SNIPDIFF_PRINT_READY=1 "$here/measure.sh" rust "$rust_app" 1 idle > /dev/null
+  step rust-loaded env RESULTS_DIR="$d" SNIPDIFF_PRINT_READY=1 "$here/measure.sh" rust "$rust_app" 1 loaded > /dev/null
+  # Electron 版
+  step electron-idle env RESULTS_DIR="$d" "$here/measure.sh" electron "$ELECTRON_APP" 1 idle \
+    "--user-data-dir=$userdata" > /dev/null
+  step electron-ops sh -c 'cd "$1" && BENCH_APP="$2" BENCH_USERDATA="$3" BENCH_RUNS=1 \
+    npx playwright test -c "$4/pw/playwright.config.ts" electron-uptodate > "$5" 2>&1' \
+    _ "$repo" "$ELECTRON_APP" "$userdata" "$here" "$d/electron-ops.log"
+}
+
+collect() {
+  local d=$1 round=$2 f c
+  for f in "$d"/rust-*.log; do
+    c=$(basename "$f" .log)
+    rust_rows "$c" "$f"
+  done
+  [ -f "$d/results-rust-idle.tsv" ] && measure_rows rust-idle "$d/results-rust-idle.tsv"
+  [ -f "$d/results-rust-loaded.tsv" ] && measure_rows rust-loaded "$d/results-rust-loaded.tsv"
+  [ -f "$d/results-electron-idle.tsv" ] && measure_rows electron-idle "$d/results-electron-idle.tsv"
+  [ -f "$d/electron-ops.log" ] && electron_rows "$d/electron-ops.log"
+}
+
+printf 'round\tcase\tmetric\tvalue\n' > "$out/results.tsv"
+printf 'round\tcase\tmetric\tvalue\n' > "$out/discarded.tsv"
+for round in $(seq 1 "$rounds"); do
+  for attempt in 1 2 3; do
+    dir=$out/round$round-try$attempt
+    mkdir -p "$dir"
+    noisy=0
+    echo "組 ${round}（試行 ${attempt}）を測る"
+    run_round
+    if [ "$noisy" -eq 0 ]; then
+      collect "$dir" "$round" | awk -v r="$round" '{ print r "\t" $0 }' >> "$out/results.tsv"
+      break
+    fi
+    echo "組 ${round}（試行 ${attempt}）は、ほかのプロセスの負荷が上がったので捨てる"
+    collect "$dir" "$round" | awk -v r="$round-$attempt" '{ print r "\t" $0 }' >> "$out/discarded.tsv"
+  done
+done
+
+# ケース・指標ごとに集計する（最近接順位法）
+printf 'case\tmetric\tn\tp50\tp95\tmin\tmax\n' > "$out/summary.tsv"
+tail -n +2 "$out/results.tsv" | sort -t "$(printf '\t')" -k2,2 -k3,3 -k4,4g |
+  awk -F'\t' '
+    function flush() {
+      if (n == 0) return
+      r50 = int((50 * n + 99) / 100); r95 = int((95 * n + 99) / 100)
+      printf "%s\t%s\t%d\t%s\t%s\t%s\t%s\n", c, m, n, v[r50], v[r95], v[1], v[n]
+    }
+    { if ($2 != c || $3 != m) { flush(); c = $2; m = $3; n = 0 } v[++n] = $4 }
+    END { flush() }' >> "$out/summary.tsv"
+echo "終わった: $out/summary.tsv"

@@ -6,13 +6,14 @@
 # 環境変数:
 #   EXTRA_PAT  アプリの外で動く子プロセス（WKWebView の XPC など）のコマンドラインに含まれる文字列。
 #              起動前に存在しなかった一致プロセスを、このアプリの分として合算する。
+#   RESULTS_DIR  結果の TSV を書くディレクトリ。省略時は scripts/bench（基準の TSV を上書きする）
 # 1 回目はウォームアップとして捨て、続く <runs> 回を記録する。
 set -u
 label=$1; app=$2; runs=$3; mode=$4; shift 4
 exe="$app/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Contents/Info.plist")"
 here=$(cd "$(dirname "$0")" && pwd)
 data="$here/data"
-out="$here/results-$label-$mode.tsv"
+out="${RESULTS_DIR:-$here}/results-$label-$mode.tsv"
 # ps は macOS の一時フォルダーのパスを /private を省いて表示することがあるため、接頭辞を外して照合する
 pat="${app#/private}/Contents/"
 extra_pat=${EXTRA_PAT:-}

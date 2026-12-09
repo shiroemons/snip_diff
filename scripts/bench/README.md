@@ -21,6 +21,7 @@ Rust 移行の候補（現行の Electron 版と、AppKit・GPUI・wry の試作
 | `fp_sum.sh` | 指定した `.app` のプロセス群の footprint の合計を出す。Playwright から呼ぶ |
 | `run_all.sh` | 全候補を同じ条件で順に計る。`measure.sh` と Playwright を呼ぶ |
 | `gen-data.sh` | 2 万行の入力データ（`data/`）を作り直す |
+| `stage1.sh` | 段階 1 の判定の計測。Rust 版と Electron 版を同じ回に交互に測る |
 | `pw/playwright.config.ts` | Playwright の設定。`pw/*.bench.ts` を 1 並列で走らせる |
 | `pw/electron.bench.ts` | Electron 版の TTI・差分・編集・Compact の計測（初版） |
 | `pw/electron-uptodate.bench.ts` | 同（改訂版）。差分が最新の入力に一致するまでと、全面置換を測る |
@@ -48,6 +49,7 @@ scripts/bench/gen-data.sh
 
 - `left20k.txt`: `Line N: Original content for testing large file handling` を N=1〜20000 で並べたもの（最後の行に改行はない）。
 - `right20k.txt`: 同じだが、N が 1, 101, 201, ... の 200 行だけ `Modified` になっている。
+- `replaced20k.txt`: `Row N: Replaced text for the full replacement benchmark case` を N=1〜20000 で並べたもの。`left20k.txt` と全行が異なる全面置換で、Electron 版の Playwright の計測と同じ文。
 - `real20k.js`: react-dom の `react-dom-client.development.js` の先頭 20000 行。ReactDOM のバージョンで中身が変わるので、別のバージョンでは `REACT_DOM_CLIENT=<ファイルのパス>` で元にするファイルを指定する。
 - `real20k-edited.js`: `real20k.js` の 100 行ごとの行末に ` // edited` を足したもの。ハイライトで左の結果を借りられる量を測る。
 - `other20k.js`: TypeScript の `typescript.js` の先頭 20000 行。`real20k.js` と共通の行がほとんどないので、全面置換の計測に使う。
@@ -68,6 +70,8 @@ SNIPDIFF_E2E=align \
 ```
 
 台本の一覧は `crates/snipdiff-mac/src/e2e.rs` の冒頭にあります。
+
+画面を使わずに正しさだけを確かめるときは、`SNIPDIFF_E2E_HIDDEN=1` を付けます。ウィンドウが透明になり、クリックも素通りし、前面にも出ません。行揃え（`align`）・CRLF（`crlf`）・画像（`snapshot`）・メモリの確認に使えます。前面にないアプリは計算も描画も遅くなるので、時間の値は判定に使いません。
 
 ## 計測の実行
 
@@ -101,6 +105,17 @@ ELECTRON_APP=<SnipDiff.app> APPKIT_APP=<Spike.app> GPUI_APP=<Spike.app> WRY_APP=
 - `BENCH_USERDATA` は省略できます。省略すると `scripts/bench/ud-electron` を使います（ignore 済み）。
 - 計測中はほかのビルドやアプリを起動しないでください。
 - 結果ファイルは同じ名前で上書きされます。基準を残したいときは、先に別の場所へ退避してください。
+
+### 段階 1 の判定の計測（Rust 版と Electron 版を同じ回に）
+
+```sh
+ELECTRON_APP=<SnipDiff.app> scripts/bench/stage1.sh <出力ディレクトリ>
+```
+
+- Rust 版の操作の計測（貼り付け・打鍵・全面置換の計算中の打鍵・全面置換・ハイライト・スクロール・CRLF・1 万文字の行）と、起動・アイドル・読み込み後のメモリを、Electron 版の `measure.sh` と Playwright の計測と同じ組で交互に測ります。3 組で 45 分ほどかかります。
+- 計測の間、アプリのウィンドウが前面に出ます。利用者が使うときと同じ条件で測るためです。計測中は Mac を操作しないでください。
+- ほかのプロセスの CPU 使用率が上がった組は、丸ごと測り直します（`QUIET`）。
+- 結果は `<出力ディレクトリ>/summary.tsv` にケース・指標ごとの p50・p95 などで出ます。使い方と出力の詳細はスクリプトの冒頭にあります。
 
 ### Electron 版の操作込みの計測（Playwright）
 

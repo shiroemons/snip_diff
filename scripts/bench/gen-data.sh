@@ -5,9 +5,11 @@
 #   TYPESCRIPT_JS     other20k.js の元にする typescript.js のパス（省略時は node_modules から探す）
 #   BLUEBIRD_MIN      long-minified.js の元にする bluebird.min.js のパス（省略時は node_modules から探す）
 #
-# 作るもの（すべて改行は LF。left20k.txt と right20k.txt は最後の行に改行を付けない）:
+# 作るもの（すべて改行は LF。left20k.txt・right20k.txt・replaced20k.txt は最後の行に改行を付けない）:
 #   left20k.txt   "Line N: Original content for testing large file handling" を N=1〜20000 で並べたもの
 #   right20k.txt  同じだが、N が 1, 101, 201, ... （100 行ごと）の行だけ "Modified" に変わる
+#   replaced20k.txt  "Row N: Replaced text for the full replacement benchmark case" を N=1〜20000 で並べたもの
+#                 （left20k.txt と全行が異なる全面置換。Electron 版の Playwright の計測と同じ文）
 #   real20k.js    react-dom-client.development.js の先頭 20000 行（実コードの 2 万行。ReactDOM のバージョンに依存する）
 #   real20k-edited.js  real20k.js と同じだが、1, 101, 201, ... 行目（100 行ごと）の末尾に " // edited" を足したもの
 #                 （1% の行を変えた右側。ハイライトで左の結果を借りられる量を測る）
@@ -126,6 +128,7 @@ gen_long_lines() {
 
 gen_lines 20000 "" > "$data/left20k.txt"
 gen_lines 20000 "Modified" > "$data/right20k.txt"
+awk 'BEGIN { for (i = 1; i <= 20000; i++) { if (i > 1) printf "\n"; printf "Row %d: Replaced text for the full replacement benchmark case", i } }' > "$data/replaced20k.txt"
 head -n 20000 "$react_dom_client" > "$data/real20k.js"
 awk '{ print (NR % 100 == 1) ? $0 " // edited" : $0 }' "$data/real20k.js" > "$data/real20k-edited.js"
 head -n 20000 "$typescript_js" > "$data/other20k.js"
@@ -133,5 +136,5 @@ gen_gap_lines 20000 0 > "$data/gaps-left.txt"
 gen_gap_lines 20000 1 > "$data/gaps-right.txt"
 gen_long_lines
 
-wc -lc "$data/left20k.txt" "$data/right20k.txt" "$data/real20k.js" "$data/real20k-edited.js" \
+wc -lc "$data/left20k.txt" "$data/right20k.txt" "$data/replaced20k.txt" "$data/real20k.js" "$data/real20k-edited.js" \
   "$data/other20k.js" "$data/gaps-left.txt" "$data/gaps-right.txt" "$data"/long-*.js
