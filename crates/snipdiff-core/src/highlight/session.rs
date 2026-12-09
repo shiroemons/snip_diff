@@ -114,7 +114,8 @@ struct Grammar {
     /// 減らないが、増えることはない（2 万行の全面置換の後に、別の全面置換を続けて 153 MiB から 150 MiB、
     /// 1% 変更を続けて 158 MiB のまま）。次に並行にするときはコンパイルし直すが、右側のスレッドで
     /// 進むので、全行の解析の時間にはほとんど出ない（初めて並行にした 300 行で 127ms から 131ms）。
-    /// 取り消されたときは、続きの解析でまた並行にするので残す。
+    /// 取り消されたときは、次のジョブも並行にすれば続きで使うので残し、並行にしなければ（片側が
+    /// 解析し終えた、小さな入力に替わった、上限を超えた、言語を外した）そのジョブで捨てる。
     split_syntaxes: Option<SyntaxSet>,
     themes: Themes,
 }
@@ -334,13 +335,13 @@ impl Session {
         emit: &mut (dyn FnMut(HighlightResult) + Send),
     ) -> Result<(), Cancelled> {
         let Some(language) = request.language else {
-            self.active = None;
+            self.deactivate();
             return Ok(());
         };
         let texts = [request.original, request.modified];
         if texts.iter().any(|text| is_too_large(text)) {
             // 解析状態を捨ててメモリを返し、色のない結果を渡す（受け取る側は前の色を消す）。
-            self.active = None;
+            self.deactivate();
             for (side, text) in SIDES.into_iter().zip(texts) {
                 emit(HighlightResult::uncolored(side, language, text));
             }
@@ -410,7 +411,16 @@ impl Session {
             }
             outcome
         } else {
+            *split_syntaxes = None;
             alternate(lanes, runs, &job, emit)
+        }
+    }
+
+    /// 解析状態と、取り消された並行の解析が残した構文の複製を捨てる。
+    fn deactivate(&mut self) {
+        self.active = None;
+        if let Some(grammar) = &mut self.grammar {
+            grammar.split_syntaxes = None;
         }
     }
 }
