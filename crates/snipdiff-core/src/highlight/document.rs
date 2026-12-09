@@ -32,10 +32,14 @@ const CHECKPOINT_INTERVAL: u32 = 16;
 /// 止められず、病的な長い行で解析のスレッドが長く止まるのを防ぐため（Sublime Text と同じ守り）。
 pub const MAX_LINE_LEN: usize = 10_000;
 
-/// 同じ文字色が続く範囲。`len` は UTF-16 のコードユニット数。
+/// 同じ文字色が続く範囲。`end` は行頭から測った範囲の終わり（UTF-16 のコードユニット数、含まない）で、
+/// 範囲の始まりは前の範囲の終わり（先頭の範囲は行頭）。
+///
+/// 長さでなく終わりで持つのは、描画で文字の色を引くときに二分探索するため。長さで持つと行頭から
+/// 足していくことになり、1 文字ごとに色が変わる 1 万文字の行では、描くたびに約 5,000 万回足していた。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Token {
-    pub len: u32,
+    pub end: u32,
     pub style: StyleId,
 }
 
@@ -118,9 +122,14 @@ struct TokenBuilder {
 impl TokenBuilder {
     fn push(&mut self, text: &str, style: StyleId) {
         let len = u32::try_from(text.encode_utf16().count()).unwrap_or(u32::MAX);
+        let end = self
+            .tokens
+            .last()
+            .map_or(0, |last| last.end)
+            .saturating_add(len);
         match self.tokens.last_mut() {
-            Some(last) if last.style == style => last.len = last.len.saturating_add(len),
-            _ => self.tokens.push(Token { len, style }),
+            Some(last) if last.style == style => last.end = end,
+            _ => self.tokens.push(Token { end, style }),
         }
     }
 

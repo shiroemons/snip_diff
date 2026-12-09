@@ -150,7 +150,7 @@ fn spans(text: &str, tokens: &LineTokens, table: &StyleTable) -> Vec<(String, Op
     let mut at = 0;
     let mut spans = Vec::new();
     for token in tokens.iter() {
-        let end = at + token.len as usize;
+        let end = token.end as usize;
         let pair = (!token.style.is_default()).then(|| {
             let pair = table.pair(token.style).expect("振った ID は表にある");
             (hex(pair.light), hex(pair.dark))
@@ -271,7 +271,7 @@ fn 長さは_utf16_のコードユニットで数える() {
         spans.contains(&("\"😀日本\"".to_owned(), Some((0xa3_1515, 0xce_9178)))),
         "絵文字（サロゲートペア）を含む文字列: {spans:?}"
     );
-    let total: u32 = lines[0].iter().map(|token| token.len).sum();
+    let total = lines[0].last().map_or(0, |token| token.end);
     assert_eq!(
         total as usize,
         text.encode_utf16().count(),

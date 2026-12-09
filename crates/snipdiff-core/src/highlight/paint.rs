@@ -212,14 +212,12 @@ impl PaneStyles {
             return (StyleId::DEFAULT, usize::MAX);
         }
         let line = index.line_of_offset(offset);
-        let mut at = index.line_start(line);
+        let start = index.line_start(line);
         if let Some(tokens) = self.result.lines.get(line as usize - 1) {
-            for token in tokens.iter() {
-                let end = at + token.len as usize;
-                if offset < end {
-                    return (token.style, end);
-                }
-                at = end;
+            let in_line = offset - start;
+            let found = tokens.partition_point(|token| token.end as usize <= in_line);
+            if let Some(token) = tokens.get(found) {
+                return (token.style, start + token.end as usize);
             }
         }
         // 行の残り（結果の最後の既定の色の範囲と改行）は、次の行の行頭まで既定の色。
@@ -393,9 +391,12 @@ mod tests {
                     .map(|tokens| {
                         tokens
                             .iter()
-                            .map(|&(len, style)| Token {
-                                len,
-                                style: StyleId(style),
+                            .scan(0, |end, &(len, style)| {
+                                *end += len;
+                                Some(Token {
+                                    end: *end,
+                                    style: StyleId(style),
+                                })
                             })
                             .collect()
                     })
@@ -429,6 +430,33 @@ mod tests {
             [(1, 0..3), (0, 3..4), (2, 4..5), (0, 5..6), (3, 6..7)],
             "改行は既定の色"
         );
+    }
+
+    #[test]
+    fn 区切りの多い行でも_範囲の途中の位置から色と終わりを引く() {
+        // 長さ 1〜6 の範囲を色 1 と 2 で交互に並べ、残りの 9 文字は既定の色。
+        let tokens = [(1, 1), (2, 2), (3, 1), (4, 2), (5, 1), (6, 2)];
+        let base = result(&"a".repeat(30), &[&tokens]);
+        let styles = PaneStyles::new(base, EditWindow::IDENTITY);
+        assert_eq!(
+            runs(&styles, 30),
+            [
+                (1, 0..1),
+                (2, 1..3),
+                (1, 3..6),
+                (2, 6..10),
+                (1, 10..15),
+                (2, 15..21),
+                (0, 21..30)
+            ]
+        );
+        assert_eq!(styles.run_at(4), (StyleId(1), 6), "3〜6 の範囲の途中");
+        assert_eq!(
+            styles.run_at(20),
+            (StyleId(2), 21),
+            "最後の色の範囲の終わりの文字"
+        );
+        assert_eq!(styles.run_at(25), (StyleId::DEFAULT, 30), "色の範囲の後ろ");
     }
 
     #[test]
@@ -473,7 +501,7 @@ mod tests {
         // 3 行目だけが変わった結果。
         let mut changed = (*new.lines).clone();
         changed[2] = Arc::from([Token {
-            len: 1,
+            end: 1,
             style: StyleId(4),
         }]);
         new.lines = Arc::new(changed);
