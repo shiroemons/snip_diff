@@ -14,7 +14,8 @@
 //! | `SNIPDIFF_E2E=crlf` | 読み込みの後に、左の入力の末尾へ CRLF の文字列を ⌘V と同じ道で貼り付け、1 文字打ってから ⌘Z を 2 回する。貼り付けが LF に直ったか（`CRLF_PASTED`）、1 回目の取り消しで打った文字だけが戻るか（`CRLF_UNDO_TYPING`）、2 回目で貼り付けの前に戻るか（`CRLF_UNDO_PASTE`）を 1 か 0 で出し、全部が 1 なら `CRLF_SCENARIO=1` を出して終了する |
 //! | `SNIPDIFF_LANGUAGE=javascript` | `highlight` 以外の台本で、読み込みの後に言語を JavaScript にしてから進める |
 //! | `SNIPDIFF_HIGHLIGHT_NEXT` | `highlight` で、全行を解析し終えるたびに右の入力をこのパスの並び（`:` 区切り）の次のファイルに差し替え、差し替えてから左右の全行を解析し終えるまで（差分の計算を含む）を `HL_NEXT_FULL_MS` に出す。同じプロセスで操作を続けた後のメモリを測るために使う |
-//! | `SNIPDIFF_HOLD_MS` | `highlight` で、最後の結果を出してから終了するまで待つ時間（ms）。待つ間に外から footprint を測る（待つときは `HL_HOLDING=1` を出す） |
+//! | `SNIPDIFF_E2E_HIDDEN=1` | ウィンドウを透明にしてクリックを素通りさせ、前面にも出さない。正しさとメモリを確かめる台本を、利用者の画面と操作の邪魔をせずに走らせる。前面にないアプリは遅くなるので、時間の計測には使わない |
+//! | `SNIPDIFF_HOLD_MS` | どの台本でも、最後の結果を出してから終了するまで待つ時間（ms）。待つ間に外から footprint とピークを測る（待つときは `HOLDING=1` を出す） |
 //!
 //! 終点は「その入力を含む世代を差し替え、変わった差分ペインを描き終えた時点」（16 章）。描画は製品と
 //! 同じく AppKit に任せ（強制しない）、差分ペインの `drawGlyphsForGlyphRange:atPoint:` で終点を取る。
@@ -162,6 +163,21 @@ struct Driver {
 
 thread_local! {
     static DRIVER: RefCell<Option<Driver>> = const { RefCell::new(None) };
+}
+
+/// `SNIPDIFF_E2E_HIDDEN` があれば、ウィンドウを透明にしてクリックを素通りさせ、真を返す（呼ぶ側は前面に
+/// 出さない）。ウィンドウを表示する前に呼ばれる。
+///
+/// 正しさとメモリを確かめる台本を、利用者の画面と操作の邪魔をせずに走らせるため。ウィンドウは画面に
+/// 置いたままなので描画は続き、描画を終点にする台本もそのまま動く。前面にないアプリは計算も描画も
+/// 遅くなるので、時間の計測には使わない。
+pub(crate) fn hide_window_if_requested(window: &NSWindow) -> bool {
+    if std::env::var_os("SNIPDIFF_E2E_HIDDEN").is_none() {
+        return false;
+    }
+    window.setAlphaValue(0.0);
+    window.setIgnoresMouseEvents(true);
+    true
 }
 
 /// 最初のフレームの後に呼ばれる。読み込むデータがなければ何もしない。
@@ -851,19 +867,9 @@ fn finish_highlight_if_done(run: HighlightRun) {
         replace_right_input(&path, run.step + 1);
         return;
     }
-    // 解析を終えた後のメモリを外から測れるよう、終了を少し待つ（SNIPDIFF_HOLD_MS）。
-    let hold = std::env::var("SNIPDIFF_HOLD_MS")
-        .ok()
-        .and_then(|value| value.parse().ok())
-        .map_or(Duration::ZERO, Duration::from_millis);
-    if !hold.is_zero() {
-        metric("HL_HOLDING", 1.0);
+    if let Some(mtm) = MainThreadMarker::new() {
+        finish(mtm);
     }
-    after(hold, || {
-        if let Some(mtm) = MainThreadMarker::new() {
-            finish(mtm);
-        }
-    });
 }
 
 /// 右の入力を `path` の中身に差し替え、差し替えてから全行を解析し終えるまでを測り始める。
@@ -987,8 +993,25 @@ fn after(delay: Duration, work: impl FnOnce() + Send + 'static) {
     }
 }
 
+/// 台本を終えて終了する。
+///
+/// `SNIPDIFF_HOLD_MS` があれば、`HOLDING=1` を出してからその時間待って終了する。最後の状態のメモリ
+/// （footprint とピーク）を外から測るため。
 fn terminate(mtm: MainThreadMarker) {
-    NSApplication::sharedApplication(mtm).terminate(None);
+    let hold = std::env::var("SNIPDIFF_HOLD_MS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .map_or(Duration::ZERO, Duration::from_millis);
+    if hold.is_zero() {
+        NSApplication::sharedApplication(mtm).terminate(None);
+        return;
+    }
+    metric("HOLDING", 1.0);
+    after(hold, || {
+        if let Some(mtm) = MainThreadMarker::new() {
+            NSApplication::sharedApplication(mtm).terminate(None);
+        }
+    });
 }
 
 #[cfg(test)]

@@ -65,8 +65,18 @@ pub(crate) fn did_finish_launching(state: &AppState, delegate: &ffi::app_delegat
             return;
         }
     };
+    cfg_select! {
+        feature = "e2e-driver" => {
+            let hidden = crate::e2e::hide_window_if_requested(controller.window());
+        }
+        _ => {
+            let hidden = false;
+        }
+    }
     controller.window().makeKeyAndOrderFront(None);
-    activate(mtm);
+    if !hidden {
+        activate(mtm);
+    }
     controller.window().displayIfNeeded();
     if state.window.set(controller).is_err() {
         // applicationDidFinishLaunching: は 1 回しか呼ばれないので、ここには来ない。
