@@ -847,7 +847,8 @@ fn side_by_side(
     split
 }
 
-/// ハイライトのキューのスレッドから呼ばれる。メインキューに回し、メインスレッドで色を当てる。
+/// ハイライトのキューのスレッドと、左右を並行して解析する GCD の作業スレッドから呼ばれる。メインキューに
+/// 回し、メインスレッドで色を当てる。
 fn deliver_highlight(result: HighlightResult) {
     DispatchQueue::main().exec_async(move || {
         ffi::guarded("ハイライトの結果の反映", || {
