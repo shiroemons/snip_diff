@@ -59,6 +59,21 @@ pub struct HighlightResult {
     pub complete: bool,
 }
 
+impl HighlightResult {
+    /// 色を付けない結果（入力が大きすぎるとき）。行の結果がないので、全文が既定の文字色になる。
+    fn uncolored(side: Side, language: Language, text: Arc<[u16]>) -> Self {
+        Self {
+            side,
+            language,
+            index: Arc::new(LineIndex::new(&text)),
+            text,
+            lines: Arc::default(),
+            styles: Arc::new(StyleTable::empty()),
+            complete: true,
+        }
+    }
+}
+
 /// build.rs が作った構文のダンプ（two-face の構文の、Unicode の文字種を小さな文字クラスに置き換えたもの）。
 static SYNTAX_DUMP: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/syntaxes.bin"));
 
@@ -268,8 +283,16 @@ impl Session {
             self.active = None;
             return Ok(());
         };
-        let grammar = self.grammar.get_or_insert_with(Grammar::load);
         let texts = [request.original, request.modified];
+        if texts.iter().any(|text| is_too_large(text)) {
+            // 解析状態を捨ててメモリを返し、色のない結果を渡す（受け取る側は前の色を消す）。
+            self.active = None;
+            for (side, text) in SIDES.into_iter().zip(texts) {
+                emit(HighlightResult::uncolored(side, language, text));
+            }
+            return Ok(());
+        }
+        let grammar = self.grammar.get_or_insert_with(Grammar::load);
         match &mut self.active {
             Some(active) if active.language == language => {
                 for (lane, text) in active.lanes.iter_mut().zip(texts) {
@@ -345,6 +368,24 @@ fn should_split(lanes: &[Lane; 2], runs: Option<&[Run]>) -> bool {
         .unwrap_or(0);
     let shared: u32 = runs.map_or(0, |runs| runs.iter().map(|run| run.len).sum());
     shorter > ADVANCE_LINES && shared.saturating_mul(2) < shorter
+}
+
+/// Monaco と同じく、どちらかの側がこれを超えたらハイライトしない（textModel.js の
+/// `LARGE_FILE_SIZE_THRESHOLD` と `LARGE_FILE_LINE_COUNT_THRESHOLD`。現行版は `largeFileOptimizations`
+/// を既定のまま使っている）。解析状態・行の対応づけ・色の結果のメモリは行数に比例して増えるので、
+/// 上限で抑える。Monaco は側ごとに止めるが、片側だけ色が付くと左右を見比べにくいので、両側とも止める。
+pub(super) const MAX_TEXT_LEN: usize = 20 * 1024 * 1024;
+pub(super) const MAX_LINES: usize = 300_000;
+
+pub(super) fn is_too_large(text: &[u16]) -> bool {
+    const LF: u16 = b'\n' as u16;
+    // 行の数は改行の数 + 1。上限に届いた時点で数えるのをやめる。
+    text.len() > MAX_TEXT_LEN
+        || text
+            .iter()
+            .filter(|&&unit| unit == LF)
+            .nth(MAX_LINES - 1)
+            .is_some()
 }
 
 /// 左右交互に少しずつ進める。先に進んだ側の結果を、遅れている側が借りる。

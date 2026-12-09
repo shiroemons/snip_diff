@@ -199,9 +199,8 @@ impl StyleResolver {
     }
 }
 
-#[cfg(test)]
 impl StyleTable {
-    /// ID を 1 つも振っていない表（結果を手で組み立てるテスト用）。
+    /// ID を 1 つも振っていない表（色を付けない結果と、結果を手で組み立てるテストに使う）。
     pub(super) const fn empty() -> Self {
         Self { pairs: Vec::new() }
     }

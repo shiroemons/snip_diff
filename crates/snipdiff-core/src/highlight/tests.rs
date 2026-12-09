@@ -7,7 +7,7 @@ use syntect::parsing::{SyntaxReference, SyntaxSet};
 
 use super::align::matching_runs;
 use super::document::{Document, LineTokens, MAX_LINE_LEN, Peer, Tokenizer};
-use super::session::load_syntaxes;
+use super::session::{MAX_LINES, MAX_TEXT_LEN, is_too_large, load_syntaxes};
 use super::styles::{Highlighters, StylePalette, StyleResolver, Themes};
 use super::theme::Rgb;
 use super::{
@@ -863,4 +863,60 @@ fn 並行して解析している途中で取り消されても_次は続きか�
             last.side
         );
     }
+}
+
+#[test]
+fn 行数か長さが_monaco_の上限を超えたら大きすぎる() {
+    assert!(
+        !is_too_large(&utf16(&"\n".repeat(MAX_LINES - 1))),
+        "上限ちょうどの行数"
+    );
+    assert!(is_too_large(&utf16(&"\n".repeat(MAX_LINES))), "上限 + 1 行");
+    assert!(
+        !is_too_large(&vec![u16::from(b'a'); MAX_TEXT_LEN]),
+        "上限ちょうどの長さ"
+    );
+    assert!(
+        is_too_large(&vec![u16::from(b'a'); MAX_TEXT_LEN + 1]),
+        "上限 + 1 文字"
+    );
+}
+
+#[test]
+fn 片側が大きすぎたら_両側とも色のない結果を渡し_次の小さな入力では解析し直す() {
+    let mut harness = Harness::new();
+    let small = sample(2);
+    let huge = "\n".repeat(MAX_LINES);
+    let mut session = Session::new(ScopedThreads);
+    let mut results = Vec::new();
+    session
+        .run(
+            full_request(&small, &huge),
+            &InfiniteTimeout,
+            &mut |result| results.push(result),
+        )
+        .expect("取り消さない");
+    let [original, modified] = last_results(&results);
+    for result in [original, modified] {
+        assert!(
+            result.complete && result.lines.is_empty(),
+            "{:?} は色を付けない",
+            result.side
+        );
+    }
+    assert_eq!(*original.text, *utf16(&small), "今の入力の結果として渡す");
+
+    let mut results = Vec::new();
+    session
+        .run(
+            full_request(&small, &small),
+            &InfiniteTimeout,
+            &mut |result| results.push(result),
+        )
+        .expect("取り消さない");
+    let [original, _] = last_results(&results);
+    assert_eq!(
+        colored(&small, &original.lines, &original.styles),
+        harness.fresh_spans(&small)
+    );
 }
