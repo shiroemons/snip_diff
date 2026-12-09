@@ -7,8 +7,9 @@ use objc2::runtime::{AnyObject, Sel};
 use objc2::{AnyThread as _, MainThreadOnly as _};
 use objc2_app_kit::{
     NSBackingStoreType, NSBaselineOffsetAttributeName, NSColor, NSFont, NSFontAttributeName,
-    NSFontWeightRegular, NSForegroundColorAttributeName, NSMenuItem, NSParagraphStyle,
-    NSParagraphStyleAttributeName, NSTextView, NSWindow, NSWindowStyleMask,
+    NSFontCascadeListAttribute, NSFontDescriptor, NSFontWeightRegular,
+    NSForegroundColorAttributeName, NSMenuItem, NSParagraphStyle, NSParagraphStyleAttributeName,
+    NSTextView, NSWindow, NSWindowStyleMask,
 };
 use objc2_foundation::{
     MainThreadMarker, NSArray, NSAttributedString, NSAttributedStringKey, NSDictionary, NSNumber,
@@ -78,11 +79,30 @@ pub(crate) fn copy_utf16_range(string: &NSString, range: NSRange) -> Vec<u16> {
     buffer
 }
 
-/// 等幅のシステムフォント（SF Mono）。
+/// SF Mono にない日本語の文字を描くフォント（ヒラギノ角ゴシック W4）。
+///
+/// 太さは、macOS が SF の標準の太さに組み合わせるヒラギノ（`.HiraKakuInterface-W4`）と
+/// 同じ W4 にする。W3 では英数字より細く見える。
+pub(crate) const JAPANESE_FONT: &str = "HiraginoSans-W4";
+
+/// 等幅のシステムフォント（SF Mono）に、日本語のフォントを代わりの候補の先頭として付けたもの。
+///
+/// 代わりのフォントをシステムに任せると、言語の設定で漢字の字形が変わる
+/// （中国語を優先すると `PingFang` で描く）ため、日本語のフォントを固定する（設計書 5 章）。
 pub(crate) fn monospaced_font(size: f64) -> Retained<NSFont> {
     // SAFETY: 読み取るだけの extern static で、AppKit の読み込み後は常に有効。
-    let regular = unsafe { NSFontWeightRegular };
-    NSFont::monospacedSystemFontOfSize_weight(size, regular)
+    let (regular, cascade_key) = unsafe { (NSFontWeightRegular, NSFontCascadeListAttribute) };
+    let base = NSFont::monospacedSystemFontOfSize_weight(size, regular);
+    let japanese =
+        NSFontDescriptor::fontDescriptorWithName_size(&NSString::from_str(JAPANESE_FONT), size);
+    let cascade = NSArray::from_retained_slice(&[japanese]);
+    let attributes = NSDictionary::from_slices(&[cascade_key], &[cascade.as_ref()]);
+    // SAFETY: カスケードリストの属性の値は、NSFontDescriptor の配列。
+    let descriptor = unsafe {
+        base.fontDescriptor()
+            .fontDescriptorByAddingAttributes(&attributes)
+    };
+    NSFont::fontWithDescriptor_size(&descriptor, size).unwrap_or(base)
 }
 
 /// 入力と差分ビューの文字に付ける属性（フォント・段落スタイル・文字の色・ベースラインの補正）。
@@ -149,6 +169,16 @@ pub(crate) fn attributed_string(
             Some(attributes),
         )
     }
+}
+
+/// 文字列の `index` の文字に付いたフォント。レイアウトの後に読めば、フォントの置き換えの後の値になる。
+#[cfg(test)]
+pub(crate) fn font_at(string: &NSAttributedString, index: usize) -> Option<Retained<NSFont>> {
+    // SAFETY: 属性が続く範囲は受け取らない（null を渡してよい引数）。キーは AppKit の定数。
+    let value = unsafe {
+        string.attribute_atIndex_effectiveRange(NSFontAttributeName, index, std::ptr::null_mut())
+    }?;
+    value.downcast::<NSFont>().ok()
 }
 
 /// `NSValue` の配列を `NSRange` の列にする。

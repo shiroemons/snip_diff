@@ -26,6 +26,7 @@ use crate::diff_view::{self, Geometry, PaneRender};
 use crate::ffi;
 use crate::ffi::diff_layout::{DiffLayoutIvars, DiffLayoutManager};
 use crate::ffi::input_delegate::{InputDelegate, InputIvars};
+use crate::ffi::line_layout::LineLayoutDelegate;
 use crate::ffi::notify::BoundsObserver;
 use crate::ffi::text_view::SnipTextView;
 use crate::text_style::{self, TextStyle};
@@ -130,8 +131,9 @@ fn configure_text_view(view: &SnipTextView, style: &TextStyle, editable: bool) {
 #[derive(Debug)]
 pub(crate) struct InputPane {
     pub(crate) pane: TextPane,
-    /// AppKit のデリゲートは弱参照なので、ここで持つ。
+    /// AppKit のデリゲートは弱参照なので、ここで持つ（テキストとレイアウトのデリゲート）。
     _delegate: Retained<InputDelegate>,
+    _layout_delegate: Retained<LineLayoutDelegate>,
 }
 
 impl InputPane {
@@ -141,7 +143,10 @@ impl InputPane {
         side: Side,
         controller: Weak<WindowController>,
     ) -> Self {
-        let pane = TextPane::new(mtm, style, true, Eol::Lf, &NSLayoutManager::new());
+        let layout = NSLayoutManager::new();
+        let layout_delegate = LineLayoutDelegate::new(style.metrics);
+        layout.setDelegate(Some(ProtocolObject::from_ref(&*layout_delegate)));
+        let pane = TextPane::new(mtm, style, true, Eol::Lf, &layout);
         let ivars = InputIvars::new(
             side,
             pane.view.clone(),
@@ -157,6 +162,7 @@ impl InputPane {
         Self {
             pane,
             _delegate: delegate,
+            _layout_delegate: layout_delegate,
         }
     }
 }
@@ -177,7 +183,7 @@ impl DiffPane {
             DiffLayoutIvars::new(
                 Rc::new(PaneRender::empty(side)),
                 Rc::clone(palette),
-                style.line_height,
+                style.metrics,
                 diff_view::DEFAULT_DRAW_OPTIONS,
             ),
         );

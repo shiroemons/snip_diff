@@ -4,13 +4,13 @@
 //! 踏み台だけを置き、中身は `crate::diff_view` に渡す。
 
 use std::cell::RefCell;
-use std::ptr;
+use std::ptr::{self, NonNull};
 use std::rc::Rc;
 
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2::{DefinedClass as _, MainThreadOnly, define_class, msg_send};
-use objc2_app_kit::{NSLayoutManager, NSLayoutManagerDelegate};
+use objc2_app_kit::{NSLayoutManager, NSLayoutManagerDelegate, NSTextContainer};
 use objc2_foundation::{
     MainThreadMarker, NSObject, NSObjectProtocol, NSPoint, NSRange, NSRect, NSUInteger,
 };
@@ -19,13 +19,14 @@ use snipdiff_core::view::DrawOptions;
 use super::guarded;
 use crate::colors::Palette;
 use crate::diff_view::{self, DrawContext, Geometry, PaneRender};
+use crate::text_style::LineMetrics;
 
 #[derive(Debug)]
 pub(crate) struct DiffLayoutIvars {
     /// 表示中の世代の表示のデータ。世代ごとに `Rc` を丸ごと差し替える。
     render: RefCell<Rc<PaneRender>>,
     palette: Rc<Palette>,
-    line_height: f64,
+    metrics: LineMetrics,
     options: DrawOptions,
 }
 
@@ -33,13 +34,13 @@ impl DiffLayoutIvars {
     pub(crate) fn new(
         render: Rc<PaneRender>,
         palette: Rc<Palette>,
-        line_height: f64,
+        metrics: LineMetrics,
         options: DrawOptions,
     ) -> Self {
         Self {
             render: RefCell::new(render),
             palette,
-            line_height,
+            metrics,
             options,
         }
     }
@@ -71,7 +72,7 @@ define_class!(
                 let rows = self
                     .render()
                     .gap_rows_before(layout.characterIndexForGlyphAtIndex(glyph));
-                f64::from(rows) * self.ivars().line_height
+                f64::from(rows) * self.ivars().metrics.height
             })
         }
 
@@ -86,8 +87,40 @@ define_class!(
                 let rows = self
                     .render()
                     .gap_rows_after(layout.characterIndexForGlyphAtIndex(glyph));
-                f64::from(rows) * self.ivars().line_height
+                f64::from(rows) * self.ivars().metrics.height
             })
+        }
+
+        #[unsafe(method(layoutManager:shouldSetLineFragmentRect:lineFragmentUsedRect:baselineOffset:inTextContainer:forGlyphRange:))]
+        fn should_set_line_fragment(
+            &self,
+            layout: &NSLayoutManager,
+            fragment: NonNull<NSRect>,
+            used: NonNull<NSRect>,
+            baseline: NonNull<f64>,
+            _container: &NSTextContainer,
+            glyphs: NSRange,
+        ) -> bool {
+            // 最後の改行の後ろの空の行（extra line fragment）は、グリフがなく代わりのフォントの
+            // 影響を受けないので、TextKit の提案のままにする。
+            if glyphs.length == 0 {
+                false
+            } else {
+                let metrics = self.ivars().metrics;
+                // 差分ビューは折り返さないので、行の矩形 1 つが表示行 1 行にあたる。前後の間隔は、
+                // 段落の前後の間隔のメソッドと同じすき間の段数から求める。
+                let spacing = || {
+                    let render = self.render();
+                    let first = layout.characterIndexForGlyphAtIndex(glyphs.location);
+                    let last = layout.characterIndexForGlyphAtIndex(glyphs.end() - 1);
+                    (
+                        f64::from(render.gap_rows_before(first)) * metrics.height,
+                        f64::from(render.gap_rows_after(last)) * metrics.height,
+                    )
+                };
+                // SAFETY: AppKit が、この呼び出しの間だけ有効で、ほかから参照されない値のポインタを渡す。
+                unsafe { super::line_layout::fix_line(metrics, spacing, fragment, used, baseline) }
+            }
         }
     }
 
@@ -152,7 +185,7 @@ impl DiffLayoutManager {
             layout: self,
             container: &container,
             origin,
-            line_height: self.ivars().line_height,
+            line_height: self.ivars().metrics.height,
         }))
     }
 
