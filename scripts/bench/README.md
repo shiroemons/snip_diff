@@ -44,13 +44,27 @@ swiftc -O scripts/bench/winwatch.swift -o scripts/bench/winwatch
 scripts/bench/gen-data.sh
 ```
 
-`scripts/bench/data/` に次の 3 つを作ります。
+`scripts/bench/data/` に次の 5 つを作ります。
 
 - `left20k.txt`: `Line N: Original content for testing large file handling` を N=1〜20000 で並べたもの（最後の行に改行はない）。
 - `right20k.txt`: 同じだが、N が 1, 101, 201, ... の 200 行だけ `Modified` になっている。
 - `real20k.js`: react-dom の `react-dom-client.development.js` の先頭 20000 行。ReactDOM のバージョンで中身が変わるので、別のバージョンでは `REACT_DOM_CLIENT=<ファイルのパス>` で元にするファイルを指定する。
+- `gaps-left.txt`: `left20k.txt` と同じだが、N を 5 で割った余りが 2 の行は日本語、4 の行は韓国語になっている。
+- `gaps-right.txt`: `gaps-left.txt` の日本語の行の前に 2 行、韓国語の行の前に 1 行を足したもの（32000 行）。左の差分ペインで 5 行ごとに 3 段のすき間ができ、その直後に等幅フォントにない文字の行が来る。末尾へ飛んだときの左右の行揃えを確かめる見本で、すき間がまばらだと行揃えの不具合が出ない。
 
-`loaded` の計測だけがこのデータを使います。Playwright のテストはデータを自分で作ります。
+`loaded` の計測と、mac の計測の台本（`e2e-driver`）がこのデータを使います。Playwright のテストはデータを自分で作ります。
+
+mac の計測の台本は、`e2e-driver` の feature を付けてビルドし、`SNIPDIFF_E2E` で台本を選んで起動します。たとえば、末尾へ飛んだときの左右の行のずれ（`ALIGN_DY`）は次のように測ります。
+
+```sh
+cargo build -p snipdiff-mac --features e2e-driver --release
+SNIPDIFF_E2E=align \
+  SNIPDIFF_BENCH_LEFT=scripts/bench/data/gaps-left.txt \
+  SNIPDIFF_BENCH_RIGHT=scripts/bench/data/gaps-right.txt \
+  target/release/SnipDiff
+```
+
+台本の一覧は `crates/snipdiff-mac/src/e2e.rs` の冒頭にあります。
 
 ## 計測の実行
 
