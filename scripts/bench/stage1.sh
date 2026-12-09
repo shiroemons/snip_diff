@@ -19,6 +19,9 @@
 #
 # 出力（<出力ディレクトリ> の下）:
 #   round<N>-try<M>/<ケース>.log  各ケースの標準出力。Rust 版は NAME=値 の行、Electron 版は RESULT の行
+#   round<N>-try<M>/<ケース>.vmmap  Rust 版の footprint を測った直後のメモリの内訳（vmmap -summary）。
+#                  前面では、レイヤーが画面に出すための描画用のメモリ（owned unmapped (graphics) など）が
+#                  footprint に乗るので、その分とアプリのデータの分を切り分けるために残す
 #   results.tsv    採用した組の値（組・ケース・指標・値）。同じ指標が 1 つのログに何回も出るもの
 #                  （打鍵ごとの KEY_MS など）は、出た回数だけ行がある
 #   discarded.tsv  負荷か前面の外れで捨てた組の値（同じ列）
@@ -98,7 +101,8 @@ run_rust() {
   local envs=() kv pid
   for kv in "$@"; do envs+=(--env "$kv"); done
   : > "$log"
-  open -W -n "${envs[@]}" --env SNIPDIFF_HOLD_MS=3000 --stdout "$log" --stderr "$log" "$rust_app" &
+  # 待つ間に footprint と vmmap -summary（1〜2 秒）を取り終えられるだけ待たせる
+  open -W -n "${envs[@]}" --env SNIPDIFF_HOLD_MS=5000 --stdout "$log" --stderr "$log" "$rust_app" &
   local opener=$!
   # 台本を終えたら（HOLDING=1）、終了を待つ間に footprint とピークを測る。10 分で打ち切る
   for _ in $(seq 1 3000); do
@@ -117,6 +121,7 @@ run_rust() {
       match($0, /Footprint: [0-9]+ B/) { split(substr($0, RSTART, RLENGTH), a, " "); s += a[2] }
       /phys_footprint_peak:/ { p += $2 }
       END { printf "FOOTPRINT_MIB=%.1f\nPEAK_MIB=%.1f\n", s / 1048576, p / 1048576 }' >> "$log"
+    [ -n "$pid" ] && vmmap -summary "$pid" > "${log%.log}.vmmap" 2>/dev/null
   elif kill -0 "$opener" 2>/dev/null; then
     echo "TIMED_OUT=1" >> "$log"
     pkill -f -- "$rust_exe" 2>/dev/null
