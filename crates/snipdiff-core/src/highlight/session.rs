@@ -120,8 +120,17 @@ struct Active {
 struct Lane {
     document: Document,
     resolver: StyleResolver,
-    /// 最後に渡した結果の版（`Document::revision`）。
-    sent: Option<u64>,
+    /// 最後に渡した結果の版（`Document::revision`）と、そのときに解析し終えていたか。
+    sent: Option<Sent>,
+}
+
+/// 渡した結果の印。版は行の結果が変わったときだけ増えるので、解析し終えたことは別に持つ。仮の色が
+/// 正確な色と同じだった（打鍵の後によくある）ときは、版が変わらないまま解析し終えるので、版だけでは
+/// 「解析し終えた」結果を渡しそびれる。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Sent {
+    revision: u64,
+    complete: bool,
 }
 
 /// 1 回のジョブの間、左右で共有するもの。
@@ -166,13 +175,17 @@ impl Lane {
             .advance(&mut tokenizer, ADVANCE_LINES, peer, job.cancel)
     }
 
-    /// 結果が前に渡したときから変わっていれば渡す。
+    /// 結果か、解析し終えたかが、前に渡したときから変わっていれば渡す。
     fn send(&mut self, side: Side, job: &Job<'_>, emit: &mut dyn FnMut(HighlightResult)) {
-        let revision = Some(self.document.revision());
-        if self.sent == revision {
+        let complete = self.document.is_complete();
+        let sent = Some(Sent {
+            revision: self.document.revision(),
+            complete,
+        });
+        if self.sent == sent {
             return;
         }
-        self.sent = revision;
+        self.sent = sent;
         emit(HighlightResult {
             side,
             language: job.language,
@@ -180,7 +193,7 @@ impl Lane {
             index: Arc::clone(self.document.index()),
             lines: self.document.lines(),
             styles: job.palette.table(),
-            complete: self.document.is_complete(),
+            complete,
         });
     }
 }

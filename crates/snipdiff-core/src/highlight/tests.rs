@@ -684,6 +684,32 @@ fn セッションは結果が変わるたびに左右の結果を渡し_最後�
 }
 
 #[test]
+fn 仮の色が正確な色と同じでも_解析し終えたら完了の結果を渡す() {
+    let text = sample(4);
+    // 表示している先頭の行を、色の分かれ目が変わらない形で書き換える（打鍵でよくある）。仮に塗った色が
+    // 正確な色と同じなので、解析し終えても行の結果は変わらない。
+    let edited = replace_line(&text, 0, "// ブロック 9");
+    let mut session = Session::new(ScopedThreads);
+    let mut last: [Option<HighlightResult>; 2] = [None, None];
+    let mut keep = |result: HighlightResult| {
+        let slot = usize::from(result.side == Side::Modified);
+        last[slot] = Some(result);
+    };
+    session
+        .run(full_request(&text, &text), &InfiniteTimeout, &mut keep)
+        .expect("取り消さない");
+    session
+        .run(full_request(&text, &edited), &InfiniteTimeout, &mut keep)
+        .expect("取り消さない");
+
+    let [_, Some(right)] = &last else {
+        panic!("右の結果を渡す");
+    };
+    assert_eq!(*right.text, *utf16(&edited), "今の入力の結果");
+    assert!(right.complete, "解析し終えたことを渡す");
+}
+
+#[test]
 fn plain_text_を選ぶと解析状態を捨てる() {
     let mut session = Session::new(ScopedThreads);
     let head = 0..1;
