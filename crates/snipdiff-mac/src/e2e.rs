@@ -15,6 +15,7 @@
 //! | `SNIPDIFF_E2E=ime` | 読み込みの後に、左の入力の末尾でインプットメソッドと同じ道（`setMarkedText:…`）で変換中の文字を 3 回伸ばしてから確定する（`insertText:…`）。変換中は差分に送らないか（`IME_MARKED_HELD`）、確定の操作の中で送るか（`IME_COMMIT_AT_ONCE`）、次の実行ループで送り直さないか（`IME_COMMIT_ONCE`）を 1 か 0 で出し、全部が 1 なら `IME_SCENARIO=1` を出して終了する |
 //! | `SNIPDIFF_LANGUAGE=javascript` | `highlight` 以外の台本で、読み込みの後に言語を JavaScript にしてから進める |
 //! | `SNIPDIFF_HIGHLIGHT_NEXT` | `highlight` で、全行を解析し終えるたびに右の入力をこのパスの並び（`:` 区切り）の次のファイルに差し替え、差し替えてから左右の全行を解析し終えるまで（差分の計算を含む）を `HL_NEXT_FULL_MS` に出す。同じプロセスで操作を続けた後のメモリを測るために使う |
+//! | `SNIPDIFF_HIGHLIGHT_NEXT_BY=paste` | `SNIPDIFF_HIGHLIGHT_NEXT` の差し替えを、`setString:` でなく ⌘A → ⌘V と同じ道（選択してから `readSelectionFromPasteboard:`）で行う。取り消しのために残る元の全文の分もメモリに入る |
 //! | `SNIPDIFF_E2E_HIDDEN=1` | ウィンドウを透明にしてクリックを素通りさせ、前面にも出さない。正しさとメモリを確かめる台本を、利用者の画面と操作の邪魔をせずに走らせる。前面にないアプリは遅くなるので、時間の計測には使わない |
 //! | `SNIPDIFF_HOLD_MS` | どの台本でも、最後の結果を出してから終了するまで待つ時間（ms）。待つ間に外から footprint とピークを測る（待つときは `HOLDING=1` を出す） |
 //!
@@ -161,6 +162,8 @@ struct Driver {
     highlight: Option<HighlightRun>,
     /// 全行を解析し終えるたびに、右の入力を差し替えるファイル（`SNIPDIFF_HIGHLIGHT_NEXT`）。
     highlight_next: VecDeque<PathBuf>,
+    /// 右の入力を ⌘A → ⌘V と同じ道で差し替えるか（`SNIPDIFF_HIGHLIGHT_NEXT_BY=paste`）。
+    highlight_next_by_paste: bool,
     /// App Nap を止める宣言。持っている間だけ効く。
     _activity: Retained<ProtocolObject<dyn NSObjectProtocol>>,
 }
@@ -246,6 +249,8 @@ pub(crate) fn start(mtm: MainThreadMarker) {
             .map_or_else(VecDeque::new, |paths| {
                 std::env::split_paths(&paths).collect()
             }),
+        highlight_next_by_paste: std::env::var("SNIPDIFF_HIGHLIGHT_NEXT_BY").as_deref()
+            == Ok("paste"),
         _activity: activity,
     }));
     with_current(|controller| {
@@ -960,18 +965,28 @@ fn replace_right_input(path: &Path, step: u32) {
     };
     // 文字列の変換は起点の前に済ませる（読み込みの計測と同じ）。
     let text = NSString::from_str(&text);
-    DRIVER.with_borrow_mut(|driver| {
-        if let Some(driver) = driver.as_mut() {
+    let by_paste = DRIVER.with_borrow_mut(|driver| {
+        driver.as_mut().is_some_and(|driver| {
             driver.highlight = Some(HighlightRun::new(step));
-        }
+            driver.highlight_next_by_paste
+        })
     });
     with_current(|controller| {
-        controller
-            .input_pane(Side::Modified)
-            .pane
-            .view
-            .setString(&text);
+        let view = &controller.input_pane(Side::Modified).pane.view;
+        if by_paste {
+            // 利用者が全文を貼り替えるときと同じ道。取り消しのために元の全文が残るので、その分もメモリに入る。
+            controller.window().makeFirstResponder(Some(view));
+            view.setSelectedRange(NSRange::new(0, view.string().length()));
+            if !ffi::pasteboard::paste_string(view, &text) {
+                crate::diag::log!("右の入力に貼り付けられなかった");
+            }
+        } else {
+            view.setString(&text);
+        }
     });
+    if by_paste {
+        post_event_boundary();
+    }
 }
 
 /// 外観を切り替え、描き直しを待ってからウィンドウの中身を PNG に書き出す。ライトの次にダークを撮って終了する。
