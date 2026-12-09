@@ -1,0 +1,19 @@
+{
+  "name": "snipdiff-diff-oracle",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Rust 版の差分エンジンの正解（Monaco の出力）を JSON で出すツール。jsdiff は Compact の移植の正解のために版を固定してある",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": "^22.23.4 || ^24.22.1 || >=26.12.1"
+  },
+  "scripts": {
+    "fixtures": "node oracle.mjs fixtures ../../tests/fixtures/diff",
+    "check": "node oracle.mjs check ../../tests/fixtures/diff"
+  },
+  "dependencies": {
+    "diff": "8.0.2",
+    "monaco-editor": "0.54.0"
+  }
+}
