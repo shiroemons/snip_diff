@@ -303,6 +303,12 @@ impl SideBySideModel {
             Side::Modified => &self.modified,
         }
     }
+
+    /// 左右のペインに分ける（GUI はペインごとに表示中のモデルを持つため）。
+    #[must_use]
+    pub fn into_panes(self) -> (PaneModel, PaneModel) {
+        (self.original, self.modified)
+    }
 }
 
 #[cfg(test)]
