@@ -6,6 +6,7 @@
 
 pub(crate) mod app_delegate;
 pub(crate) mod appkit;
+pub(crate) mod sparkle;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
