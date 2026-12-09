@@ -68,6 +68,8 @@ features = [
     "NSApplication",
     "NSAttributedString",
     "NSBezierPath",
+    # メニューの項目の印（setState と NSControlStateValueOn）。
+    "NSCell",
     "NSClipView",
     "NSColor",
     "NSColorList",

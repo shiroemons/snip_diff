@@ -10,6 +10,7 @@ use super::theme::Rgb;
 use super::{HighlightRequest, HighlightResult, Language, Session, StyleTable, theme_vs};
 use crate::diff::{InfiniteTimeout, Timeout};
 use crate::engine::Cancelled;
+use crate::text::LineIndex;
 use crate::view::Side;
 
 struct Fixture {
@@ -119,6 +120,11 @@ fn replace_line(text: &str, line: usize, with: &str) -> String {
     let mut lines: Vec<&str> = text.split('\n').collect();
     lines[line] = with;
     lines.join("\n")
+}
+
+/// 1 始まりの行 `line` の行頭の位置（UTF-16）。
+fn line_start(text: &str, line: u32) -> usize {
+    LineIndex::new(&utf16(text)).line_start(line)
 }
 
 #[test]
@@ -400,11 +406,14 @@ fn セッションは結果が変わるたびに左右の結果を渡し_最後�
     let modified = replace_line(&original, 100, "    let changed = true;");
     let mut session = Session::new();
     let mut results: Vec<HighlightResult> = Vec::new();
+    // 左は先頭、右は途中を表示している。
+    let top = 0..100;
+    let middle = line_start(&modified, 200)..line_start(&modified, 230);
     let request = HighlightRequest {
         language: Some(Language::JavaScript),
         original: utf16(&original),
         modified: utf16(&modified),
-        visible: [1..30, 200..230],
+        visible: [vec![top], vec![middle]],
     };
     session
         .run(request.clone(), &InfiniteTimeout, &mut |result| {
@@ -434,11 +443,12 @@ fn セッションは結果が変わるたびに左右の結果を渡し_最後�
 #[test]
 fn plain_text_を選ぶと解析状態を捨てる() {
     let mut session = Session::new();
+    let head = 0..1;
     let request = HighlightRequest {
         language: None,
         original: utf16("const a = 1;"),
         modified: utf16("const a = 2;"),
-        visible: [1..2, 1..2],
+        visible: [vec![head.clone()], vec![head]],
     };
     let mut emitted = 0;
     session

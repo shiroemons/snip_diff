@@ -44,6 +44,20 @@ pub struct CancelToken<'a> {
     generation: u64,
 }
 
+impl<'a> CancelToken<'a> {
+    /// `latest`（最新の世代の番号）が `generation` から変わったら無効になる判定。
+    ///
+    /// `Engine` を使わずに最新だけを処理するワーカー（mac のハイライトは dispatch のキューで動かす。
+    /// 設計書 7 章）も、同じ判定を使えるように公開する。
+    #[must_use]
+    pub const fn new(latest: &'a AtomicU64, generation: Generation) -> Self {
+        Self {
+            latest,
+            generation: generation.0,
+        }
+    }
+}
+
 impl CancelToken<'_> {
     /// このジョブの入力の世代。
     #[must_use]
@@ -78,7 +92,9 @@ pub struct JobPanic {
 }
 
 impl JobPanic {
-    fn from_payload(payload: &(dyn Any + Send)) -> Self {
+    /// `catch_unwind` で受け取った panic の値から作る。`Engine` を使わないワーカーも使う。
+    #[must_use]
+    pub fn from_payload(payload: &(dyn Any + Send)) -> Self {
         let message = payload
             .downcast_ref::<&str>()
             .map(|&message| message.to_owned())

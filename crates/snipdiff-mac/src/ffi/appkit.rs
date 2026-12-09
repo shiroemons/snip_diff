@@ -105,6 +105,16 @@ pub(crate) fn monospaced_font(size: f64) -> Retained<NSFont> {
     NSFont::fontWithDescriptor_size(&descriptor, size).unwrap_or(base)
 }
 
+/// 文字の色だけの属性（ハイライトの色を描く直前に返す）。
+pub(crate) fn foreground_attributes(
+    color: &NSColor,
+) -> Retained<NSDictionary<NSAttributedStringKey, AnyObject>> {
+    // SAFETY: 読み取るだけの extern static で、AppKit の読み込み後は常に有効。
+    let key = unsafe { NSForegroundColorAttributeName };
+    let value: &AnyObject = color.as_ref();
+    NSDictionary::from_slices(&[key], &[value])
+}
+
 /// 入力と差分ビューの文字に付ける属性（フォント・段落スタイル・文字の色・ベースラインの補正）。
 ///
 /// 文字の色は外観に追従する `textColor` にする。属性を付け直さずにライト / ダークが切り替わる。

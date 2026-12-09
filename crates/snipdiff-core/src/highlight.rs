@@ -9,6 +9,7 @@
 //!   表示範囲を先に仮に塗ってから、先頭から正確な結果で置き換えていく。
 
 mod document;
+mod paint;
 mod session;
 mod styles;
 mod theme;
@@ -18,6 +19,7 @@ mod theme_vs;
 mod tests;
 
 pub use document::{Document, LineTokens, MAX_LINE_LEN, Token};
+pub use paint::{EditWindow, PaneStyles};
 pub use session::{HighlightRequest, HighlightResult, Session};
 pub use styles::{StyleId, StylePair, StyleTable};
 pub use theme::Rgb;

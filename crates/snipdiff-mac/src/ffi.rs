@@ -11,6 +11,7 @@ pub(crate) mod diff_layout;
 pub(crate) mod input_delegate;
 pub(crate) mod line_layout;
 pub(crate) mod notify;
+pub(crate) mod paint;
 #[cfg(feature = "e2e-driver")]
 pub(crate) mod snapshot;
 pub(crate) mod sparkle;

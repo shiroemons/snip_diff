@@ -9,6 +9,7 @@ use objc2::runtime::{ProtocolObject, Sel};
 use objc2::{MainThreadOnly as _, sel};
 use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy, NSColor, NSMenu, NSMenuItem};
 use objc2_foundation::{MainThreadMarker, NSSize, NSString};
+use snipdiff_core::highlight::Language;
 
 use crate::ffi;
 use crate::ffi::sparkle::Updater;
@@ -125,7 +126,48 @@ fn build_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
     edit_menu.addItem(&menu_item(mtm, "すべてを選択", sel!(selectAll:), "a"));
     add_submenu(mtm, &main_menu, &edit_menu);
 
+    let view_menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str("表示"));
+    let language_menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str("言語"));
+    // 項目のタグを LANGUAGES の添字にする。アクションはアプリのデリゲートが受ける。
+    for (tag, language) in (0..).zip(LANGUAGES) {
+        let title = language.map_or("Plain Text", Language::display_name);
+        let item = menu_item(mtm, title, sel!(selectLanguage:), "");
+        item.setTag(tag);
+        language_menu.addItem(&item);
+    }
+    let language_item = NSMenuItem::new(mtm);
+    language_item.setTitle(&NSString::from_str("言語"));
+    language_item.setSubmenu(Some(&language_menu));
+    view_menu.addItem(&language_item);
+    add_submenu(mtm, &main_menu, &view_menu);
+
     main_menu
+}
+
+/// 表示 > 言語 のメニューに並べる言語。`None` は Plain Text（既定）。
+const LANGUAGES: [Option<Language>; 2] = [None, Some(Language::JavaScript)];
+
+/// 表示 > 言語 の項目が選ばれた。`tag` は項目のタグ（`LANGUAGES` の添字）。
+pub(crate) fn select_language(state: &AppState, tag: isize) {
+    let Some(&language) = usize::try_from(tag)
+        .ok()
+        .and_then(|slot| LANGUAGES.get(slot))
+    else {
+        crate::diag::log!("言語のメニューのタグが不正: {tag}");
+        return;
+    };
+    if let Some(window) = state.window.get() {
+        window.set_language(language);
+    }
+}
+
+/// 表示 > 言語 の項目に、選んでいる言語の印を付ける。項目は常に選べる。
+pub(crate) fn language_checked(state: &AppState, tag: isize) -> bool {
+    let current = state.window.get().and_then(|window| window.language());
+    usize::try_from(tag)
+        .ok()
+        .and_then(|slot| LANGUAGES.get(slot))
+        .is_some_and(|&language| language == current)
 }
 
 fn menu_item(mtm: MainThreadMarker, title: &str, action: Sel, key: &str) -> Retained<NSMenuItem> {

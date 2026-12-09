@@ -13,6 +13,7 @@ use super::styles::{StyleResolver, StyleTable, Themes};
 use super::{Language, theme_vs};
 use crate::diff::Timeout;
 use crate::engine::Cancelled;
+use crate::text::LineIndex;
 use crate::view::Side;
 
 /// 先頭からの解析を 1 回に進める行数。2 万行の JS で 1 行あたり約 0.14ms なので、1 回は数十 ms。
@@ -26,8 +27,10 @@ pub struct HighlightRequest {
     pub language: Option<Language>,
     pub original: Arc<[u16]>,
     pub modified: Arc<[u16]>,
-    /// 左右の表示範囲（1 始まりの行、終わりを含まない）。ここを先に塗る。
-    pub visible: [Range<u32>; 2],
+    /// 左右の表示範囲（UTF-16 の位置）。ここを先に塗る。入力ペインと差分ペインのように、同じ側を
+    /// 別の場所で表示していることがあるので、範囲は複数持てる。表示中のテキストが少し古い版でも、
+    /// 先に塗る範囲がずれるだけなので、位置はそのまま渡してよい。
+    pub visible: [Vec<Range<usize>>; 2],
 }
 
 /// 入力 1 つ分の解析の結果。結果が変わるたびに、その時点の全行分を渡す。
@@ -35,8 +38,10 @@ pub struct HighlightRequest {
 pub struct HighlightResult {
     pub side: Side,
     pub language: Language,
-    /// 結果の元にしたテキスト。受け取る側は、表示中のテキストと同じ版のときだけ使う。
+    /// 結果の元にしたテキスト。表示中のテキストが別の版なら、`EditWindow` で位置を対応させて使う。
     pub text: Arc<[u16]>,
+    /// `text` の行の索引。受け取る側が位置から行を引くのに使う。
+    pub index: Arc<LineIndex>,
     /// 行ごとの結果（添字は 0 始まりの行）。前の結果から変わっていない行は、同じ `Arc` を指す。
     pub lines: Arc<Vec<LineTokens>>,
     /// 結果の ID から文字色の組を引く表。
@@ -151,6 +156,7 @@ impl Session {
                     side,
                     language: *language,
                     text: Arc::clone(document.text()),
+                    index: Arc::clone(document.index()),
                     lines: document.lines(),
                     styles: Arc::clone(styles),
                     complete: document.is_complete(),
@@ -158,8 +164,10 @@ impl Session {
             }
         };
         for (document, visible) in documents.iter_mut().zip(&request.visible) {
-            let lines = visible.start.saturating_sub(1)..visible.end.saturating_sub(1);
-            document.paint_provisional(&mut tokenizer, lines, cancel)?;
+            for chars in visible {
+                let lines = document.lines_of(chars);
+                document.paint_provisional(&mut tokenizer, lines, cancel)?;
+            }
         }
         for side in [Side::Original, Side::Modified] {
             send(documents, &tokenizer.resolver.table(), side);

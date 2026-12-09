@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 
 use snipdiff_core::diff::InfiniteTimeout;
 use snipdiff_core::highlight::{HighlightRequest, HighlightResult, Language, Session};
+use snipdiff_core::text::LineIndex;
 
 const VISIBLE_LINES: u32 = 40;
 
@@ -30,23 +31,24 @@ fn main() {
     let source = fs::read_to_string(&path)
         .unwrap_or_else(|error| panic!("{} を読めない: {error}", path.display()));
     let text: Arc<[u16]> = source.encode_utf16().collect();
-    let lines = u32::try_from(source.split('\n').count()).expect("行数は u32 に収まる");
+    let index = LineIndex::new(&text);
+    let lines = index.line_count();
     println!("input={} lines={lines}", path.display());
 
     // 構文の読み込みは Session ごとに 1 回。1 行だけの入力で、読み込みにかかる時間を見る。
     let tiny: Arc<[u16]> = "const a = 1;".encode_utf16().collect();
     let started = Instant::now();
-    run(&mut Session::new(), &tiny, &tiny, 1..2);
+    run(&mut Session::new(), &tiny, &tiny, 0..1);
     println!("load_ms={:.1}", ms(started.elapsed()));
 
-    for (name, visible) in [
-        ("visible-top", 1..1 + VISIBLE_LINES),
-        ("visible-end", lines - VISIBLE_LINES..lines + 1),
-    ] {
+    let top = 1..1 + VISIBLE_LINES;
+    let end = lines - VISIBLE_LINES..lines + 1;
+    for (name, visible) in [("visible-top", top.clone()), ("visible-end", end)] {
         let mut session = Session::new();
         let started = Instant::now();
         let mut first = None;
-        let request = request(&text, &text, visible.clone());
+        let chars = chars_of(&index, &visible);
+        let request = request(&text, &text, chars);
         let visible_slots = (visible.start - 1) as usize..(visible.end - 1).min(lines) as usize;
         let result = session.run(request, &InfiniteTimeout, &mut |result: HighlightResult| {
             let painted = result.lines[visible_slots.clone()]
@@ -69,22 +71,35 @@ fn main() {
                 .encode_utf16()
                 .collect();
             let started = Instant::now();
-            run(&mut session, &edited, &text, 1..1 + VISIBLE_LINES);
+            run(&mut session, &edited, &text, chars_of(&index, &top));
             println!("edit-top_ms={:.1}", ms(started.elapsed()));
         }
     }
 }
 
-fn request(original: &Arc<[u16]>, modified: &Arc<[u16]>, visible: Range<u32>) -> HighlightRequest {
+/// 1 始まりの行の範囲（終わりを含まない）の UTF-16 の位置の範囲。
+fn chars_of(index: &LineIndex, lines: &Range<u32>) -> Range<usize> {
+    let last = lines
+        .end
+        .saturating_sub(1)
+        .clamp(lines.start, index.line_count());
+    index.line_start(lines.start)..index.line_end(last)
+}
+
+fn request(
+    original: &Arc<[u16]>,
+    modified: &Arc<[u16]>,
+    visible: Range<usize>,
+) -> HighlightRequest {
     HighlightRequest {
         language: Some(Language::JavaScript),
         original: Arc::clone(original),
         modified: Arc::clone(modified),
-        visible: [visible.clone(), visible],
+        visible: [vec![visible.clone()], vec![visible]],
     }
 }
 
-fn run(session: &mut Session, original: &Arc<[u16]>, modified: &Arc<[u16]>, visible: Range<u32>) {
+fn run(session: &mut Session, original: &Arc<[u16]>, modified: &Arc<[u16]>, visible: Range<usize>) {
     session
         .run(
             request(original, modified, visible),

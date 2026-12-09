@@ -109,11 +109,14 @@ define_class!(
             &self,
             _storage: &NSTextStorage,
             mask: NSTextStorageEditActions,
-            _range: NSRange,
-            _delta: NSInteger,
+            range: NSRange,
+            delta: NSInteger,
         ) {
-            // 属性だけの変更（ハイライトなど）は無視し、再計算の繰り返しを防ぐ。
+            // 属性だけの変更は無視し、再計算の繰り返しを防ぐ。
             if mask.contains(NSTextStorageEditActions::EditedCharacters) {
+                guarded("textStorage:didProcessEditing:range:changeInLength:", || {
+                    input::storage_edited(self.ivars(), range, delta);
+                });
                 self.schedule_flush();
             }
         }

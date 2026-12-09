@@ -169,3 +169,11 @@ impl StyleResolver {
         id
     }
 }
+
+#[cfg(test)]
+impl StyleTable {
+    /// ID を 1 つも振っていない表（結果を手で組み立てるテスト用）。
+    pub(super) const fn empty() -> Self {
+        Self { pairs: Vec::new() }
+    }
+}

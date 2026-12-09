@@ -8,17 +8,19 @@ use std::ptr::{self, NonNull};
 use std::rc::Rc;
 
 use objc2::rc::Retained;
-use objc2::runtime::ProtocolObject;
+use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{DefinedClass as _, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{NSLayoutManager, NSLayoutManagerDelegate, NSTextContainer};
 use objc2_foundation::{
-    MainThreadMarker, NSObject, NSObjectProtocol, NSPoint, NSRange, NSRect, NSUInteger,
+    MainThreadMarker, NSAttributedStringKey, NSDictionary, NSObject, NSObjectProtocol, NSPoint,
+    NSRange, NSRect, NSUInteger,
 };
 use snipdiff_core::view::DrawOptions;
 
 use super::guarded;
 use crate::colors::Palette;
 use crate::diff_view::{self, DrawContext, Geometry, PaneRender};
+use crate::highlight::Painter;
 use crate::text_style::LineMetrics;
 
 #[derive(Debug)]
@@ -28,6 +30,8 @@ pub(crate) struct DiffLayoutIvars {
     palette: Rc<Palette>,
     metrics: LineMetrics,
     options: DrawOptions,
+    /// ハイライトの色。描く直前に引く。
+    painter: Rc<Painter>,
 }
 
 impl DiffLayoutIvars {
@@ -36,12 +40,14 @@ impl DiffLayoutIvars {
         palette: Rc<Palette>,
         metrics: LineMetrics,
         options: DrawOptions,
+        painter: Rc<Painter>,
     ) -> Self {
         Self {
             render: RefCell::new(render),
             palette,
             metrics,
             options,
+            painter,
         }
     }
 }
@@ -89,6 +95,27 @@ define_class!(
                     .gap_rows_after(layout.characterIndexForGlyphAtIndex(glyph));
                 f64::from(rows) * self.ivars().metrics.height
             })
+        }
+
+        #[unsafe(method_id(layoutManager:shouldUseTemporaryAttributes:forDrawingToScreen:atCharacterIndex:effectiveRange:))]
+        fn temporary_attributes(
+            &self,
+            _layout: &NSLayoutManager,
+            attrs: &NSDictionary<NSAttributedStringKey, AnyObject>,
+            _to_screen: bool,
+            char_index: NSUInteger,
+            effective: *mut NSRange,
+        ) -> Retained<NSDictionary<NSAttributedStringKey, AnyObject>> {
+            // 画面に描くときも、画像に描かせるとき（印刷・書き出し）も同じ色にする。
+            // SAFETY: AppKit が、null か、この呼び出しの間だけ有効な範囲のポインタを渡す。
+            unsafe {
+                super::paint::temporary_attributes(
+                    &self.ivars().painter,
+                    attrs,
+                    char_index,
+                    effective,
+                )
+            }
         }
 
         #[unsafe(method(layoutManager:shouldSetLineFragmentRect:lineFragmentUsedRect:baselineOffset:inTextContainer:forGlyphRange:))]

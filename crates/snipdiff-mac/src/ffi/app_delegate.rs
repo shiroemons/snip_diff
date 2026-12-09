@@ -2,11 +2,14 @@
 
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
-use objc2::{DefinedClass as _, MainThreadOnly, define_class, msg_send};
-use objc2_app_kit::{NSApplication, NSApplicationDelegate};
+use objc2::{DefinedClass as _, MainThreadOnly, define_class, msg_send, sel};
+use objc2_app_kit::{
+    NSApplication, NSApplicationDelegate, NSControlStateValueOff, NSControlStateValueOn,
+    NSMenuItem, NSMenuItemValidation,
+};
 use objc2_foundation::{MainThreadMarker, NSNotification, NSObject, NSObjectProtocol};
 
-use super::guarded;
+use super::{guarded, guarded_or};
 use crate::app::{self, AppState};
 
 define_class!(
@@ -36,7 +39,37 @@ define_class!(
         }
     }
 
+    // SAFETY: 実装したメソッドのシグネチャは AppKit の宣言と一致している。
+    unsafe impl NSMenuItemValidation for AppDelegate {
+        #[unsafe(method(validateMenuItem:))]
+        fn validate_menu_item(&self, item: &NSMenuItem) -> bool {
+            // 表示 > 言語 の項目には、選んでいる言語の印を付ける。どの項目も選べる。
+            guarded_or("validateMenuItem:", true, || {
+                if item.action() == Some(sel!(selectLanguage:)) {
+                    let checked = app::language_checked(self.ivars(), item.tag());
+                    item.setState(if checked {
+                        NSControlStateValueOn
+                    } else {
+                        NSControlStateValueOff
+                    });
+                }
+                true
+            })
+        }
+    }
+
     impl AppDelegate {
+        // SAFETY: メニューの項目から呼ばれる。引数は送り主（id）1 つで戻り値はない。
+        #[unsafe(method(selectLanguage:))]
+        fn select_language(&self, sender: Option<&AnyObject>) {
+            guarded("selectLanguage:", || {
+                let Some(item) = sender.and_then(AnyObject::downcast_ref::<NSMenuItem>) else {
+                    return;
+                };
+                app::select_language(self.ivars(), item.tag());
+            });
+        }
+
         // SAFETY: performSelector から呼ばれる。引数は id 1 つで戻り値はない。
         #[unsafe(method(firstFrameCommitted:))]
         fn first_frame_committed(&self, _sender: Option<&AnyObject>) {

@@ -146,7 +146,8 @@ struct Resync {
 #[derive(Debug)]
 pub struct Document {
     text: Arc<[u16]>,
-    index: LineIndex,
+    /// 結果を渡すときに一緒に渡す（受け取る側が位置から行を引く）ので、`Arc` で共有する。
+    index: Arc<LineIndex>,
     /// 行ごとの結果（添字は 0 始まりの行）。結果を渡すときは `Arc` ごと複製し、次に書き換えるときに
     /// 中身を複製する（渡した結果は変わらない）。
     lines: Arc<Vec<LineTokens>>,
@@ -166,7 +167,7 @@ pub struct Document {
 
 impl Document {
     pub(super) fn new(text: Arc<[u16]>, syntax: &SyntaxReference) -> Self {
-        let index = LineIndex::new(&text);
+        let index = Arc::new(LineIndex::new(&text));
         let count = index.line_count() as usize;
         let initial = State {
             parse: ParseState::new(syntax),
@@ -192,10 +193,23 @@ impl Document {
         &self.text
     }
 
+    /// 結果の元にしたテキストの行の索引。
+    #[must_use]
+    pub const fn index(&self) -> &Arc<LineIndex> {
+        &self.index
+    }
+
     /// 行ごとの結果（添字は 0 始まりの行）。
     #[must_use]
     pub fn lines(&self) -> Arc<Vec<LineTokens>> {
         Arc::clone(&self.lines)
+    }
+
+    /// UTF-16 の位置の範囲に掛かる行（0 始まり、終わりを含まない）。
+    pub(super) fn lines_of(&self, chars: &Range<usize>) -> Range<u32> {
+        let first = self.index.line_of_offset(chars.start);
+        let last = self.index.line_of_offset(chars.end).max(first);
+        first - 1..last
     }
 
     /// 全行を先頭から正確に解析し終えたか。
@@ -219,7 +233,7 @@ impl Document {
             self.text = text;
             return;
         }
-        let index = LineIndex::new(&text);
+        let index = Arc::new(LineIndex::new(&text));
         let (prefix, suffix) = common_lines(&self.text, &self.index, &text, &index);
         let old_count = self.index.line_count();
         let new_count = index.line_count();

@@ -3,6 +3,7 @@
 use std::cell::{Cell, RefCell};
 use std::io;
 use std::mem::DropGuard;
+use std::ops::Range;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -10,13 +11,16 @@ use std::time::{Duration, Instant};
 use dispatch2::DispatchQueue;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
-use objc2::{AnyThread as _, MainThreadOnly as _};
+use objc2::{AnyThread as _, MainThreadOnly as _, Message as _};
 use objc2_app_kit::{
     NSAutoresizingMaskOptions, NSBorderType, NSLayoutManager, NSScrollView, NSSplitView,
     NSSplitViewDividerStyle, NSTextContainer, NSTextStorage, NSView, NSWindow,
 };
 use objc2_foundation::{MainThreadMarker, NSPoint, NSRange, NSRect, NSSize};
 use snipdiff_core::engine::{Delivery, Engine, Generation};
+use snipdiff_core::highlight::{
+    EditWindow, HighlightRequest, HighlightResult, Language, PaneStyles,
+};
 use snipdiff_core::text::Eol;
 use snipdiff_core::view::{Side, diff_pane};
 
@@ -26,9 +30,10 @@ use crate::diff_view::{self, Geometry, PaneRender};
 use crate::ffi;
 use crate::ffi::diff_layout::{DiffLayoutIvars, DiffLayoutManager};
 use crate::ffi::input_delegate::{InputDelegate, InputIvars};
-use crate::ffi::line_layout::LineLayoutDelegate;
+use crate::ffi::line_layout::InputLayoutDelegate;
 use crate::ffi::notify::BoundsObserver;
 use crate::ffi::text_view::SnipTextView;
+use crate::highlight::{HighlightWorker, Painter, StyleColors};
 use crate::text_style::{self, TextStyle};
 
 /// 差分パネルの初期の高さ（現行の `usePanelResize` と同じ）。
@@ -57,6 +62,10 @@ pub(crate) struct TextPane {
     pub(crate) scroll: Retained<NSScrollView>,
     pub(crate) view: Retained<SnipTextView>,
     pub(crate) storage: Retained<NSTextStorage>,
+    layout: Retained<NSLayoutManager>,
+    container: Retained<NSTextContainer>,
+    /// ハイライトの色。レイアウトマネージャーのデリゲートが描く直前に引く。
+    painter: Rc<Painter>,
 }
 
 impl TextPane {
@@ -66,6 +75,7 @@ impl TextPane {
         editable: bool,
         eol: Eol,
         layout: &NSLayoutManager,
+        painter: Rc<Painter>,
     ) -> Self {
         let storage = NSTextStorage::new();
         // 入力ペインは表示範囲だけをレイアウトする（非連続レイアウト）。2 万行で全文の
@@ -96,6 +106,40 @@ impl TextPane {
             scroll,
             view,
             storage,
+            layout: layout.retain(),
+            container,
+            painter,
+        }
+    }
+
+    /// 表示範囲に掛かる文字の範囲。まだレイアウトしていない所は、レイアウトせずに除く。
+    fn visible_chars(&self) -> Range<usize> {
+        let origin = self.view.textContainerOrigin();
+        let visible = self.view.visibleRect();
+        let rect = NSRect::new(
+            NSPoint::new(visible.origin.x - origin.x, visible.origin.y - origin.y),
+            visible.size,
+        );
+        let glyphs = self
+            .layout
+            .glyphRangeForBoundingRectWithoutAdditionalLayout_inTextContainer(
+                rect,
+                &self.container,
+            );
+        let chars = ffi::diff_layout::char_range_for_glyphs(&self.layout, glyphs);
+        chars.location..chars.end()
+    }
+
+    /// ハイライトの色を差し替える。表示範囲の色が変わったときだけ描き直す。
+    fn repaint(&self, styles: Option<PaneStyles>) {
+        let same = match (self.painter.styles(), &styles) {
+            (None, None) => true,
+            (Some(old), Some(new)) => old.same_in(new, self.visible_chars()),
+            _ => false,
+        };
+        self.painter.replace(styles);
+        if !same {
+            self.view.setNeedsDisplayInRect(self.view.visibleRect());
         }
     }
 }
@@ -119,6 +163,9 @@ fn configure_text_view(view: &SnipTextView, style: &TextStyle, editable: bool) {
     view.setGrammarCheckingEnabled(false);
     view.setAutomaticLinkDetectionEnabled(false);
     view.setAutomaticDataDetectionEnabled(false);
+    // 残る文章チェック（書かれた言語の判定）も止める。使い道がないのに編集のたびに裏で文字を調べ、
+    // 結果の印（NSOrthography・NSTextChecked）を一時属性として付ける。
+    view.setEnabledTextCheckingTypes(0);
     view.setSmartInsertDeleteEnabled(false);
     // 横にスクロールさせる（Apple の Text System の「横にスクロールするテキストビュー」の設定）。
     view.setHorizontallyResizable(true);
@@ -138,7 +185,9 @@ pub(crate) struct InputPane {
     pub(crate) pane: TextPane,
     /// AppKit のデリゲートは弱参照なので、ここで持つ（テキストとレイアウトのデリゲート）。
     _delegate: Retained<InputDelegate>,
-    _layout_delegate: Retained<LineLayoutDelegate>,
+    _layout_delegate: Retained<InputLayoutDelegate>,
+    /// スクロールの通知の受け取り（表示範囲が変わったらハイライトを送り直す）。
+    _scroll_observer: BoundsObserver,
 }
 
 impl InputPane {
@@ -147,11 +196,16 @@ impl InputPane {
         style: &TextStyle,
         side: Side,
         controller: Weak<WindowController>,
+        colors: &Rc<StyleColors>,
     ) -> Self {
+        let painter = Rc::new(Painter::new(Rc::clone(colors)));
         let layout = NSLayoutManager::new();
-        let layout_delegate = LineLayoutDelegate::new(style.metrics);
+        let layout_delegate = InputLayoutDelegate::new(mtm, style.metrics, Rc::clone(&painter));
         layout.setDelegate(Some(ProtocolObject::from_ref(&*layout_delegate)));
-        let pane = TextPane::new(mtm, style, true, Eol::Lf, &layout);
+        let pane = TextPane::new(mtm, style, true, Eol::Lf, &layout, painter);
+        let scroll_observer = BoundsObserver::new(&pane.scroll.contentView(), || {
+            with_current(WindowController::highlight_scrolled);
+        });
         let ivars = InputIvars::new(
             side,
             pane.view.clone(),
@@ -168,6 +222,7 @@ impl InputPane {
             pane,
             _delegate: delegate,
             _layout_delegate: layout_delegate,
+            _scroll_observer: scroll_observer,
         }
     }
 }
@@ -182,7 +237,14 @@ struct DiffPane {
 }
 
 impl DiffPane {
-    fn new(mtm: MainThreadMarker, style: &TextStyle, palette: &Rc<Palette>, side: Side) -> Self {
+    fn new(
+        mtm: MainThreadMarker,
+        style: &TextStyle,
+        palette: &Rc<Palette>,
+        colors: &Rc<StyleColors>,
+        side: Side,
+    ) -> Self {
+        let painter = Rc::new(Painter::new(Rc::clone(colors)));
         let layout = DiffLayoutManager::new(
             mtm,
             DiffLayoutIvars::new(
@@ -190,11 +252,15 @@ impl DiffPane {
                 Rc::clone(palette),
                 style.metrics,
                 diff_view::DEFAULT_DRAW_OPTIONS,
+                Rc::clone(&painter),
             ),
         );
-        let pane = TextPane::new(mtm, style, false, Eol::Lf, &layout);
+        let pane = TextPane::new(mtm, style, false, Eol::Lf, &layout, painter);
         let scroll_observer = BoundsObserver::new(&pane.scroll.contentView(), move || {
-            with_current(|controller| controller.sync_scroll(side));
+            with_current(|controller| {
+                controller.sync_scroll(side);
+                controller.highlight_scrolled();
+            });
         });
         Self {
             pane,
@@ -299,22 +365,8 @@ pub(crate) struct ApplyReport {
 pub(crate) struct WindowController {
     window: Retained<NSWindow>,
     style: TextStyle,
-    // 入力のデリゲートは AppKit からは弱参照なので、ペインごと持ち続ける。中を読むのは今は計測だけ。
-    #[cfg_attr(
-        not(feature = "e2e-driver"),
-        expect(
-            dead_code,
-            reason = "デリゲートを持ち続けるために置き、今は計測だけが読む"
-        )
-    )]
+    // 入力のデリゲートは AppKit からは弱参照なので、ペインごと持ち続ける。
     before: InputPane,
-    #[cfg_attr(
-        not(feature = "e2e-driver"),
-        expect(
-            dead_code,
-            reason = "デリゲートを持ち続けるために置き、今は計測だけが読む"
-        )
-    )]
     after: InputPane,
     original: DiffPane,
     modified: DiffPane,
@@ -326,6 +378,23 @@ pub(crate) struct WindowController {
     displayed: Cell<Generation>,
     /// スクロール同期で相手を動かしている間は真。相手の通知で戻ってきたときに止める。
     syncing: Cell<bool>,
+    highlight: Highlighting,
+}
+
+/// ハイライトの状態（設計書 7 章）。
+#[derive(Debug)]
+struct Highlighting {
+    worker: HighlightWorker,
+    /// 選んでいる言語。`None` は Plain Text。
+    language: Cell<Option<Language>>,
+    /// 左右で最後に届いた結果。差分の新しい世代を表示するときに、差分ペインへ当て直す。
+    latest: RefCell<[Option<HighlightResult>; 2]>,
+    /// 最後にワーカーへ送ったテキストからの、入力ペインの編集（左, 右）。
+    pending: [Cell<EditWindow>; 2],
+    /// 結果の ID ごとの色。4 枚のペインの `Painter` と共有する。
+    colors: Rc<StyleColors>,
+    /// スクロールで送り直すのを、同じランループの中で 1 回にまとめる印。
+    resubmit_scheduled: Cell<bool>,
 }
 
 impl WindowController {
@@ -341,11 +410,12 @@ impl WindowController {
             diff_view::DEFAULT_DRAW_OPTIONS.tab_size,
         );
         let palette = Rc::new(Palette::new());
+        let colors = Rc::new(StyleColors::default());
         let controller = Rc::new_cyclic(|this| {
-            let before = InputPane::new(mtm, &style, Side::Original, Weak::clone(this));
-            let after = InputPane::new(mtm, &style, Side::Modified, Weak::clone(this));
-            let original = DiffPane::new(mtm, &style, &palette, Side::Original);
-            let modified = DiffPane::new(mtm, &style, &palette, Side::Modified);
+            let before = InputPane::new(mtm, &style, Side::Original, Weak::clone(this), &colors);
+            let after = InputPane::new(mtm, &style, Side::Modified, Weak::clone(this), &colors);
+            let original = DiffPane::new(mtm, &style, &palette, &colors, Side::Original);
+            let modified = DiffPane::new(mtm, &style, &palette, &colors, Side::Modified);
             let content = layout(
                 mtm,
                 &window,
@@ -371,6 +441,17 @@ impl WindowController {
                 submitted: Cell::new(Generation(0)),
                 displayed: Cell::new(Generation(0)),
                 syncing: Cell::new(false),
+                highlight: Highlighting {
+                    worker: HighlightWorker::new(deliver_highlight),
+                    language: Cell::new(None),
+                    latest: RefCell::new([None, None]),
+                    pending: [
+                        Cell::new(EditWindow::IDENTITY),
+                        Cell::new(EditWindow::IDENTITY),
+                    ],
+                    colors: Rc::clone(&colors),
+                    resubmit_scheduled: Cell::new(false),
+                },
             }
         });
         CURRENT.set(Rc::downgrade(&controller));
@@ -397,9 +478,166 @@ impl WindowController {
             }
         };
         self.submitted.set(self.engine.submit(input));
+        // 送った写しは今の入力ペインのテキストと同じなので、写した後の編集を数え直す。
+        self.highlight.pending[slot(side)].set(EditWindow::IDENTITY);
+        if self.highlight.language.get().is_some() {
+            self.submit_highlight();
+        }
         cfg_select! {
             feature = "e2e-driver" => { crate::e2e::submitted(self); }
             _ => {}
+        }
+    }
+
+    /// 入力ペインの文字が変わった。`NSTextStorage` が編集を処理している途中に呼ばれるので、
+    /// AppKit は呼ばず、位置の対応だけを更新する（`at` から `removed` 文字を `inserted` 文字に置き換えた）。
+    pub(crate) fn input_edited(&self, side: Side, at: usize, removed: usize, inserted: usize) {
+        let pending = &self.highlight.pending[slot(side)];
+        let mut window = pending.get();
+        window.record(at, removed, inserted);
+        pending.set(window);
+        self.input_pane(side)
+            .pane
+            .painter
+            .record_edit(at, removed, inserted);
+    }
+
+    /// ハイライトの言語を替える。`None` は Plain Text。
+    pub(crate) fn set_language(&self, language: Option<Language>) {
+        let highlight = &self.highlight;
+        if highlight.language.replace(language) == language {
+            return;
+        }
+        // 前の言語の色は消し、新しい言語の結果が届いたものから塗る。Plain Text でも送り、
+        // ワーカーの解析状態を捨てさせる（メモリを返す）。
+        *highlight.latest.borrow_mut() = [None, None];
+        for side in [Side::Original, Side::Modified] {
+            self.input_pane(side).pane.repaint(None);
+            self.diff_pane(side).pane.repaint(None);
+        }
+        self.submit_highlight();
+    }
+
+    /// 選んでいる言語。`None` は Plain Text。
+    pub(crate) fn language(&self) -> Option<Language> {
+        self.highlight.language.get()
+    }
+
+    /// 今の入力と表示範囲をハイライトのワーカーに送る。
+    fn submit_highlight(&self) {
+        // 表示範囲を求める間に AppKit がレイアウトのデリゲートを呼ぶので、借用より先に求める。
+        let visible = [Side::Original, Side::Modified].map(|side| {
+            vec![
+                self.input_pane(side).pane.visible_chars(),
+                self.diff_pane(side).pane.visible_chars(),
+            ]
+        });
+        let texts = self.texts.borrow();
+        let request = HighlightRequest {
+            language: self.highlight.language.get(),
+            original: Arc::clone(&texts.original),
+            modified: Arc::clone(&texts.modified),
+            visible,
+        };
+        drop(texts);
+        self.highlight.worker.submit(request);
+    }
+
+    /// ペインがスクロールした。解析し終えていない側があれば、新しい表示範囲を先に塗るよう送り直す。
+    /// 送るとワーカーの解析は行の切れ目で止まるが、解析状態は残るので続きから進む。
+    fn highlight_scrolled(&self) {
+        let highlight = &self.highlight;
+        if highlight.language.get().is_none() || self.highlight_complete() {
+            return;
+        }
+        // スクロールの通知はフレームごとに来るので、同じランループの中の分は 1 回にまとめる。
+        if highlight.resubmit_scheduled.replace(true) {
+            return;
+        }
+        DispatchQueue::main().exec_async(|| {
+            ffi::guarded("ハイライトの送り直し", || {
+                with_current(|controller| {
+                    controller.highlight.resubmit_scheduled.set(false);
+                    controller.submit_highlight();
+                });
+            });
+        });
+    }
+
+    /// 左右とも、全行を先頭から解析し終えた結果が届いているか。
+    pub(crate) fn highlight_complete(&self) -> bool {
+        self.highlight
+            .latest
+            .borrow()
+            .iter()
+            .all(|result| result.as_ref().is_some_and(|result| result.complete))
+    }
+
+    /// ワーカーのハイライトの結果をメインスレッドで受け取る。
+    fn highlight_received(&self, result: HighlightResult) {
+        #[cfg(feature = "e2e-driver")]
+        let started = Instant::now();
+        // 言語を替えた後に届いた、前の言語の結果は使わない。
+        if self.highlight.language.get() != Some(result.language) {
+            return;
+        }
+        self.highlight.colors.update(&result.styles);
+        let side = result.side;
+        self.highlight.latest.borrow_mut()[slot(side)] = Some(result);
+        self.paint_input(side);
+        self.paint_diff(side);
+        cfg_select! {
+            feature = "e2e-driver" => { crate::e2e::highlighted(self, side, started.elapsed()); }
+            _ => {}
+        }
+    }
+
+    /// 入力ペインに最新の結果を当てる。結果の元にした版と今のテキストの違いは、最後に送った
+    /// テキストとの比較と、送った後の編集でつなぐ。
+    fn paint_input(&self, side: Side) {
+        let Some(result) = self.latest_highlight(side) else {
+            return;
+        };
+        let submitted = {
+            let texts = self.texts.borrow();
+            Arc::clone(match side {
+                Side::Original => &texts.original,
+                Side::Modified => &texts.modified,
+            })
+        };
+        let window = EditWindow::between(&result.text, &submitted)
+            .then(self.highlight.pending[slot(side)].get());
+        self.input_pane(side)
+            .pane
+            .repaint(Some(PaneStyles::new(result, window)));
+    }
+
+    /// 差分ペインに最新の結果を当てる。差分ペインのテキストは、表示中の差分の世代の入力。
+    fn paint_diff(&self, side: Side) {
+        let Some(result) = self.latest_highlight(side) else {
+            return;
+        };
+        let pane = self.diff_pane(side);
+        let text = Arc::clone(&pane.layout.render().text);
+        let window = EditWindow::between(&result.text, &text);
+        pane.pane.repaint(Some(PaneStyles::new(result, window)));
+    }
+
+    fn latest_highlight(&self, side: Side) -> Option<HighlightResult> {
+        self.highlight.latest.borrow()[slot(side)].clone()
+    }
+
+    pub(crate) const fn input_pane(&self, side: Side) -> &InputPane {
+        match side {
+            Side::Original => &self.before,
+            Side::Modified => &self.after,
+        }
+    }
+
+    const fn diff_pane(&self, side: Side) -> &DiffPane {
+        match side {
+            Side::Original => &self.original,
+            Side::Modified => &self.modified,
         }
     }
 
@@ -459,6 +697,9 @@ impl WindowController {
                 &self.style,
             ),
         ];
+        // ハイライトの結果は入力の版で持つので、新しい世代のテキストとの位置の対応を作り直す。
+        self.paint_diff(Side::Original);
+        self.paint_diff(Side::Modified);
         // 行数やすき間が変わると、同じ y に来る段が左右でずれるので、左に合わせ直す。
         self.sync_scroll(Side::Original);
         ApplyReport {
@@ -495,13 +736,6 @@ impl WindowController {
 /// 計測の台本（`crate::e2e`）だけが使う操作。
 #[cfg(feature = "e2e-driver")]
 impl WindowController {
-    pub(crate) const fn input(&self, side: Side) -> &InputPane {
-        match side {
-            Side::Original => &self.before,
-            Side::Modified => &self.after,
-        }
-    }
-
     pub(crate) fn submitted(&self) -> Generation {
         self.submitted.get()
     }
@@ -516,6 +750,15 @@ impl WindowController {
     pub(crate) fn scroll_diff_to_end(&self) {
         let view = &self.original.pane.view;
         view.scrollRangeToVisible(NSRange::new(self.original.pane.storage.length(), 0));
+    }
+
+    /// 左右の入力ペインを末尾までスクロールする。
+    pub(crate) fn scroll_inputs_to_end(&self) {
+        for side in [Side::Original, Side::Modified] {
+            let pane = &self.input_pane(side).pane;
+            pane.view
+                .scrollRangeToVisible(NSRange::new(pane.storage.length(), 0));
+        }
     }
 
     /// 左右の差分ペインで、同じ段が表示の上端から何 pt 下に描かれるかの差の最大。
@@ -602,4 +845,21 @@ fn side_by_side(
     split.adjustSubviews();
     split.setPosition_ofDividerAtIndex(bounds.size.width / 2.0, 0);
     split
+}
+
+/// ハイライトのキューのスレッドから呼ばれる。メインキューに回し、メインスレッドで色を当てる。
+fn deliver_highlight(result: HighlightResult) {
+    DispatchQueue::main().exec_async(move || {
+        ffi::guarded("ハイライトの結果の反映", || {
+            with_current(|controller| controller.highlight_received(result));
+        });
+    });
+}
+
+/// 左右の配列の添字。
+const fn slot(side: Side) -> usize {
+    match side {
+        Side::Original => 0,
+        Side::Modified => 1,
+    }
 }

@@ -95,6 +95,25 @@ fn caret_after(affected: &[NSRange], inserted: &[Vec<u16>]) -> Option<usize> {
     Some(last.location - removed + added + last_inserted.len())
 }
 
+/// `NSTextStorage` が文字の編集を処理した。`range` は編集の後の範囲、`delta` は長さの増減。
+///
+/// ハイライトの色の位置の対応を、その場で編集に合わせる（解析の結果が届くまでの間も、編集より
+/// 後ろの文字に正しい色を引くため）。変換中の文字の編集も含める。
+pub(crate) fn storage_edited(ivars: &InputIvars, range: NSRange, delta: isize) {
+    let Some(controller) = ivars.controller.upgrade() else {
+        return;
+    };
+    // 編集の前の長さ = 後の長さ − 増減。AppKit が渡す値なら負にならない。
+    let Some(removed) = delta
+        .checked_neg()
+        .and_then(|shrink| range.length.checked_add_signed(shrink))
+    else {
+        crate::diag::log!("編集の範囲が不正: {range:?}, 増減 {delta}");
+        return;
+    };
+    controller.input_edited(ivars.side, range.location, removed, range.length);
+}
+
 /// 編集が落ち着いたとき（次のランループ）に呼ばれる。変換中でなければ全文を写して知らせる。
 pub(crate) fn edits_settled(ivars: &InputIvars) {
     // 変換中は送らない。確定すると文字の変更として届くので、そのときに送る。

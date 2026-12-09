@@ -8,6 +8,9 @@
 //! | `SNIPDIFF_E2E=typing` | 読み込みの後に 50 打鍵し、打鍵ごとの `KEY_MS`・`ECHO_MS` と p50・p95 を出して終了する |
 //! | `SNIPDIFF_E2E=align` | 読み込みの後に差分ビューの末尾へ飛び、左右の同じ段の y の差を `ALIGN_DY` に出して終了する |
 //! | `SNIPDIFF_E2E=snapshot` | 読み込みの後にウィンドウの中身をライトとダークで `SNIPDIFF_SNAPSHOT_DIR` に PNG で書き出して終了する |
+//! | `SNIPDIFF_E2E=highlight` | 読み込みの後に言語を JavaScript にし、表示範囲に色が付いて描かれるまでを `HL_VISIBLE_MS`、左右の全行を解析し終えるまでを `HL_FULL_MS`、結果を受け取ったときのメインスレッドの処理の最長を `HL_MAIN_MAX_MS` に出して終了する。`SNIPDIFF_HIGHLIGHT_AT=end` なら、先に入力と差分ペインを末尾までスクロールする |
+//! | `SNIPDIFF_LANGUAGE=javascript` | `snapshot` で、読み込みの後に言語を JavaScript にしてから書き出す |
+//! | `SNIPDIFF_HOLD_MS` | `highlight` で、結果を出してから終了するまで待つ時間（ms）。待つ間に外から footprint を測る（待つときは `HL_HOLDING=1` を出す） |
 //!
 //! 終点は「その入力を含む世代を差し替え、変わった差分ペインを描き終えた時点」（16 章）。描画は製品と
 //! 同じく AppKit に任せ（強制しない）、差分ペインの `drawGlyphsForGlyphRange:atPoint:` で終点を取る。
@@ -30,6 +33,7 @@ use objc2_foundation::{
     NSString, ns_string,
 };
 use snipdiff_core::engine::Generation;
+use snipdiff_core::highlight::Language;
 use snipdiff_core::text::LineIndex;
 use snipdiff_core::view::Side;
 
@@ -58,6 +62,7 @@ enum Scenario {
     Typing,
     Align,
     Snapshot,
+    Highlight,
 }
 
 /// 打鍵の台本の 1 つ分。左の入力の `line` 行目の先頭で `text` を打つ。
@@ -105,6 +110,8 @@ struct Driver {
     echo: Option<(Instant, usize)>,
     keys: Vec<Duration>,
     echoes: Vec<Duration>,
+    /// ハイライトの計測（`highlight` の台本）。言語を選ぶまでは `None`。
+    highlight: Option<HighlightRun>,
     /// App Nap を止める宣言。持っている間だけ効く。
     _activity: Retained<ProtocolObject<dyn NSObjectProtocol>>,
 }
@@ -125,6 +132,7 @@ pub(crate) fn start(mtm: MainThreadMarker) {
         Ok("typing") => Scenario::Typing,
         Ok("align") => Scenario::Align,
         Ok("snapshot") => Scenario::Snapshot,
+        Ok("highlight") => Scenario::Highlight,
         _ => Scenario::Load,
     };
     let (left, right) = match (
@@ -160,12 +168,21 @@ pub(crate) fn start(mtm: MainThreadMarker) {
         echo: None,
         keys: Vec::new(),
         echoes: Vec::new(),
+        highlight: None,
         _activity: activity,
     }));
     with_current(|controller| {
         // 貼り付けボタン（全文の置き換え）と同じく、入力の全文を差し替える。
-        controller.input(Side::Original).pane.view.setString(&left);
-        controller.input(Side::Modified).pane.view.setString(&right);
+        controller
+            .input_pane(Side::Original)
+            .pane
+            .view
+            .setString(&left);
+        controller
+            .input_pane(Side::Modified)
+            .pane
+            .view
+            .setString(&right);
     });
 }
 
@@ -227,6 +244,7 @@ pub(crate) fn diff_drawn(side: Side) {
         Side::Original => 0,
         Side::Modified => 1,
     };
+    highlight_drawn(slot);
     let finished = DRIVER.with_borrow_mut(|driver| {
         let driver = driver.as_mut()?;
         let drawing = driver.drawing.as_mut()?;
@@ -292,7 +310,13 @@ fn finish_measurement(drawing: Drawing) {
             after(SETTLE, check_alignment);
         }
         Some(Scenario::Snapshot) if waiting.kind == WaitingKind::Load => {
+            if std::env::var("SNIPDIFF_LANGUAGE").as_deref() == Ok("javascript") {
+                with_current(|controller| controller.set_language(Some(Language::JavaScript)));
+            }
             after(SETTLE, || take_snapshot(false));
+        }
+        Some(Scenario::Highlight) if waiting.kind == WaitingKind::Load => {
+            after(SETTLE, start_highlight);
         }
         _ => {}
     }
@@ -327,7 +351,7 @@ fn next_stroke() {
         return;
     };
     with_current(|controller| {
-        let view = &controller.input(Side::Original).pane.view;
+        let view = &controller.input_pane(Side::Original).pane.view;
         let units = ffi::appkit::copy_utf16(&view.string());
         let offset = LineIndex::new(&units).line_start(stroke.line);
         controller.window().makeFirstResponder(Some(view));
@@ -425,6 +449,118 @@ fn check_alignment() {
         });
         if let Some(mtm) = MainThreadMarker::new() {
             terminate(mtm);
+        }
+    });
+}
+
+/// ハイライトの計測の途中経過。
+#[derive(Clone, Copy, Debug)]
+struct HighlightRun {
+    /// 言語を選んだ時刻。
+    started: Instant,
+    /// 左右の最初の結果（表示範囲を先に塗ったもの）を受け取ったか。
+    received: [bool; 2],
+    /// 最初の結果を受け取った後に、差分ペインを描いたか。
+    drawn: [bool; 2],
+    visible: Option<Duration>,
+    full: Option<Duration>,
+    /// 結果を受け取ったときのメインスレッドの処理の最長と、受け取った数。
+    main_max: Duration,
+    results: u32,
+}
+
+/// 言語を選ぶ。末尾で測るときは、先に入力と差分ペインを末尾までスクロールしておく。
+fn start_highlight() {
+    if std::env::var("SNIPDIFF_HIGHLIGHT_AT").as_deref() == Ok("end") {
+        with_current(|controller| {
+            controller.scroll_diff_to_end();
+            controller.scroll_inputs_to_end();
+        });
+        // スクロールの後の描画とレイアウトが済んでから選ぶ。
+        after(SETTLE, select_language);
+    } else {
+        select_language();
+    }
+}
+
+fn select_language() {
+    DRIVER.with_borrow_mut(|driver| {
+        if let Some(driver) = driver.as_mut() {
+            driver.highlight = Some(HighlightRun {
+                started: Instant::now(),
+                received: [false; 2],
+                drawn: [false; 2],
+                visible: None,
+                full: None,
+                main_max: Duration::ZERO,
+                results: 0,
+            });
+        }
+    });
+    with_current(|controller| controller.set_language(Some(Language::JavaScript)));
+}
+
+/// ハイライトの結果を受け取って色を当てた直後に呼ばれる。`handling` はその処理にかかった時間。
+pub(crate) fn highlighted(controller: &WindowController, side: Side, handling: Duration) {
+    let complete = controller.highlight_complete();
+    let slot = match side {
+        Side::Original => 0,
+        Side::Modified => 1,
+    };
+    let finished = DRIVER.with_borrow_mut(|driver| {
+        let run = driver.as_mut()?.highlight.as_mut()?;
+        run.results += 1;
+        run.main_max = run.main_max.max(handling);
+        run.received[slot] = true;
+        if complete && run.full.is_none() {
+            run.full = Some(run.started.elapsed());
+        }
+        Some(*run)
+    });
+    if let Some(run) = finished {
+        finish_highlight_if_done(run);
+    }
+}
+
+/// 差分ペインが描かれた。左右の最初の結果を受け取った後なら、表示範囲に色が付いて描かれたとみなす。
+fn highlight_drawn(slot: usize) {
+    let finished = DRIVER.with_borrow_mut(|driver| {
+        let run = driver.as_mut()?.highlight.as_mut()?;
+        if run.visible.is_some() || run.received != [true; 2] {
+            return None;
+        }
+        run.drawn[slot] = true;
+        if run.drawn == [true; 2] {
+            run.visible = Some(run.started.elapsed());
+        }
+        Some(*run)
+    });
+    if let Some(run) = finished {
+        finish_highlight_if_done(run);
+    }
+}
+
+/// 表示範囲と全行の両方を測り終えたら、結果を出して終了する。
+fn finish_highlight_if_done(run: HighlightRun) {
+    let (Some(visible), Some(full)) = (run.visible, run.full) else {
+        return;
+    };
+    DRIVER.with_borrow_mut(|driver| driver.as_mut().map(|driver| driver.highlight.take()));
+    metric("HL_VISIBLE_MS", ms(visible));
+    metric("HL_FULL_MS", ms(full));
+    metric("HL_MAIN_MAX_MS", ms(run.main_max));
+    metric("HL_RESULTS", f64::from(run.results));
+    // 解析を終えた後のメモリを外から測れるよう、終了を少し待つ（SNIPDIFF_HOLD_MS）。
+    let hold = std::env::var("SNIPDIFF_HOLD_MS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .map_or(Duration::ZERO, Duration::from_millis);
+    if !hold.is_zero() {
+        metric("HL_HOLDING", 1.0);
+    }
+    after(hold, || {
+        if let Some(mtm) = MainThreadMarker::new() {
+            finish(mtm);
         }
     });
 }
