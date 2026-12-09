@@ -10,7 +10,8 @@
 //! | `SNIPDIFF_E2E=snapshot` | 読み込みの後にウィンドウの中身をライトとダークで `SNIPDIFF_SNAPSHOT_DIR` に PNG で書き出して終了する |
 //! | `SNIPDIFF_E2E=highlight` | 読み込みの後に言語を JavaScript にし、表示範囲に色が付いて描かれるまでを `HL_VISIBLE_MS`、左右の全行を解析し終えるまでを `HL_FULL_MS`、結果を受け取ったときのメインスレッドの処理の最長を `HL_MAIN_MAX_MS` に出して終了する。`SNIPDIFF_HIGHLIGHT_AT=end` なら、先に入力と差分ペインを末尾までスクロールする |
 //! | `SNIPDIFF_LANGUAGE=javascript` | `snapshot` で、読み込みの後に言語を JavaScript にしてから書き出す |
-//! | `SNIPDIFF_HOLD_MS` | `highlight` で、結果を出してから終了するまで待つ時間（ms）。待つ間に外から footprint を測る（待つときは `HL_HOLDING=1` を出す） |
+//! | `SNIPDIFF_HIGHLIGHT_NEXT` | `highlight` で、全行を解析し終えるたびに右の入力をこのパスの並び（`:` 区切り）の次のファイルに差し替え、差し替えてから左右の全行を解析し終えるまで（差分の計算を含む）を `HL_NEXT_FULL_MS` に出す。同じプロセスで操作を続けた後のメモリを測るために使う |
+//! | `SNIPDIFF_HOLD_MS` | `highlight` で、最後の結果を出してから終了するまで待つ時間（ms）。待つ間に外から footprint を測る（待つときは `HL_HOLDING=1` を出す） |
 //!
 //! 終点は「その入力を含む世代を差し替え、変わった差分ペインを描き終えた時点」（16 章）。描画は製品と
 //! 同じく AppKit に任せ（強制しない）、差分ペインの `drawGlyphsForGlyphRange:atPoint:` で終点を取る。
@@ -22,6 +23,7 @@
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use dispatch2::{DispatchQueue, DispatchTime};
@@ -112,6 +114,8 @@ struct Driver {
     echoes: Vec<Duration>,
     /// ハイライトの計測（`highlight` の台本）。言語を選ぶまでは `None`。
     highlight: Option<HighlightRun>,
+    /// 全行を解析し終えるたびに、右の入力を差し替えるファイル（`SNIPDIFF_HIGHLIGHT_NEXT`）。
+    highlight_next: VecDeque<PathBuf>,
     /// App Nap を止める宣言。持っている間だけ効く。
     _activity: Retained<ProtocolObject<dyn NSObjectProtocol>>,
 }
@@ -169,6 +173,10 @@ pub(crate) fn start(mtm: MainThreadMarker) {
         keys: Vec::new(),
         echoes: Vec::new(),
         highlight: None,
+        highlight_next: std::env::var_os("SNIPDIFF_HIGHLIGHT_NEXT")
+            .map_or_else(VecDeque::new, |paths| {
+                std::env::split_paths(&paths).collect()
+            }),
         _activity: activity,
     }));
     with_current(|controller| {
@@ -456,7 +464,9 @@ fn check_alignment() {
 /// ハイライトの計測の途中経過。
 #[derive(Clone, Copy, Debug)]
 struct HighlightRun {
-    /// 言語を選んだ時刻。
+    /// 言語を選んでから何回、右の入力を差し替えたか（`SNIPDIFF_HIGHLIGHT_NEXT`）。
+    step: u32,
+    /// 言語を選んだか、右の入力を差し替えた時刻。
     started: Instant,
     /// 左右の最初の結果（表示範囲を先に塗ったもの）を受け取ったか。
     received: [bool; 2],
@@ -486,18 +496,25 @@ fn start_highlight() {
 fn select_language() {
     DRIVER.with_borrow_mut(|driver| {
         if let Some(driver) = driver.as_mut() {
-            driver.highlight = Some(HighlightRun {
-                started: Instant::now(),
-                received: [false; 2],
-                drawn: [false; 2],
-                visible: None,
-                full: None,
-                main_max: Duration::ZERO,
-                results: 0,
-            });
+            driver.highlight = Some(HighlightRun::new(0));
         }
     });
     with_current(|controller| controller.set_language(Some(Language::JavaScript)));
+}
+
+impl HighlightRun {
+    fn new(step: u32) -> Self {
+        Self {
+            step,
+            started: Instant::now(),
+            received: [false; 2],
+            drawn: [false; 2],
+            visible: None,
+            full: None,
+            main_max: Duration::ZERO,
+            results: 0,
+        }
+    }
 }
 
 /// ハイライトの結果を受け取って色を当てた直後に呼ばれる。`handling` はその処理にかかった時間。
@@ -526,7 +543,8 @@ pub(crate) fn highlighted(controller: &WindowController, side: Side, handling: D
 fn highlight_drawn(slot: usize) {
     let finished = DRIVER.with_borrow_mut(|driver| {
         let run = driver.as_mut()?.highlight.as_mut()?;
-        if run.visible.is_some() || run.received != [true; 2] {
+        // 表示範囲の色を測るのは、言語を選んだ回だけ。
+        if run.step > 0 || run.visible.is_some() || run.received != [true; 2] {
             return None;
         }
         run.drawn[slot] = true;
@@ -540,16 +558,32 @@ fn highlight_drawn(slot: usize) {
     }
 }
 
-/// 表示範囲と全行の両方を測り終えたら、結果を出して終了する。
+/// 測り終えたら結果を出し、差し替えるファイルが残っていれば右の入力を差し替えて続け、なければ終了する。
+/// 言語を選んだ回は表示範囲と全行の両方、差し替えた回は全行だけを測る。
 fn finish_highlight_if_done(run: HighlightRun) {
-    let (Some(visible), Some(full)) = (run.visible, run.full) else {
+    let Some(full) = run.full else {
         return;
     };
-    DRIVER.with_borrow_mut(|driver| driver.as_mut().map(|driver| driver.highlight.take()));
-    metric("HL_VISIBLE_MS", ms(visible));
-    metric("HL_FULL_MS", ms(full));
+    if run.step == 0 {
+        let Some(visible) = run.visible else {
+            return;
+        };
+        metric("HL_VISIBLE_MS", ms(visible));
+        metric("HL_FULL_MS", ms(full));
+    } else {
+        metric("HL_NEXT_FULL_MS", ms(full));
+    }
     metric("HL_MAIN_MAX_MS", ms(run.main_max));
     metric("HL_RESULTS", f64::from(run.results));
+    let next = DRIVER.with_borrow_mut(|driver| {
+        let driver = driver.as_mut()?;
+        driver.highlight = None;
+        driver.highlight_next.pop_front()
+    });
+    if let Some(path) = next {
+        replace_right_input(&path, run.step + 1);
+        return;
+    }
     // 解析を終えた後のメモリを外から測れるよう、終了を少し待つ（SNIPDIFF_HOLD_MS）。
     let hold = std::env::var("SNIPDIFF_HOLD_MS")
         .ok()
@@ -562,6 +596,34 @@ fn finish_highlight_if_done(run: HighlightRun) {
         if let Some(mtm) = MainThreadMarker::new() {
             finish(mtm);
         }
+    });
+}
+
+/// 右の入力を `path` の中身に差し替え、差し替えてから全行を解析し終えるまでを測り始める。
+fn replace_right_input(path: &Path, step: u32) {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) => {
+            crate::diag::log!("差し替えるファイルを読めなかった: {error}");
+            if let Some(mtm) = MainThreadMarker::new() {
+                terminate(mtm);
+            }
+            return;
+        }
+    };
+    // 文字列の変換は起点の前に済ませる（読み込みの計測と同じ）。
+    let text = NSString::from_str(&text);
+    DRIVER.with_borrow_mut(|driver| {
+        if let Some(driver) = driver.as_mut() {
+            driver.highlight = Some(HighlightRun::new(step));
+        }
+    });
+    with_current(|controller| {
+        controller
+            .input_pane(Side::Modified)
+            .pane
+            .view
+            .setString(&text);
     });
 }
 
@@ -589,7 +651,7 @@ fn write_snapshot(name: &str) {
         crate::diag::log!("SNIPDIFF_SNAPSHOT_DIR がないので書き出さない");
         return;
     };
-    let path = std::path::Path::new(&dir).join(format!("snapshot-{name}.png"));
+    let path = Path::new(&dir).join(format!("snapshot-{name}.png"));
     with_current(|controller| {
         let Some(view) = controller.window().contentView() else {
             return;
