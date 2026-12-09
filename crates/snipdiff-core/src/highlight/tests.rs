@@ -928,6 +928,115 @@ fn 並行の口が片側を動かさなかったら_panic_する() {
     );
 }
 
+/// 再現できる乱数（xorshift64*）。性質テストの入力を作る。
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        let mut x = self.0;
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        self.0 = x;
+        x.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+
+    /// `0..n` の中の 1 つ。
+    fn below(&mut self, n: usize) -> usize {
+        let n = u64::try_from(n).expect("usize は u64 に収まる");
+        usize::try_from(self.next() % n).expect("n より小さい")
+    }
+}
+
+/// 解析の状態を変える行（閉じないコメント・テンプレート文字列・ブロック）を多めに混ぜた、編集で入れる行。
+const EDIT_LINES: [&str; 12] = [
+    "/* 閉じないコメント",
+    "*/",
+    "let t = `テンプレート ${a}",
+    "}`;",
+    "// コメント",
+    "let x = 1;",
+    "    return a + b;",
+    "const s = \"文字列",
+    "",
+    "function g(a) {",
+    "}",
+    "    if (a) {",
+];
+
+/// 行を 1 つ置き換えるか、足すか、消す。
+fn edit_randomly(text: &str, rng: &mut Rng) -> String {
+    let mut lines: Vec<&str> = text.split('\n').collect();
+    let at = rng.below(lines.len());
+    let line = EDIT_LINES[rng.below(EDIT_LINES.len())];
+    match rng.below(3) {
+        0 => lines[at] = line,
+        1 => lines.insert(at, line),
+        _ if lines.len() > 1 => {
+            lines.remove(at);
+        }
+        _ => {}
+    }
+    lines.join("\n")
+}
+
+#[test]
+fn 左右の編集_取り消し_交互と並行をどう組み合わせても_最後は最初から解析した結果と同じ色になる() {
+    let mut harness = Harness::new();
+    // seed 26 は、状態が一致しなかった収束の材料が保存点に入る不具合を見つけた並び。
+    for seed in 1..=32 {
+        let mut rng = Rng(seed);
+        let mut texts = [sample(4), sample(4)];
+        let mut session = Session::new(ScopedThreads).with_split_min_backlog(8);
+        // 左右それぞれの最後の結果。変わらなかった側は渡されないので、前の回の結果を持ち越す。
+        let mut latest: [Option<HighlightResult>; 2] = [None, None];
+        for step in 0..12 {
+            if rng.below(6) == 0 {
+                // 片側を別の内容に置き換え、借りられない（並行の）道を通す。
+                let rows = 10 + rng.below(40);
+                texts[rng.below(2)] = other_sample(rows);
+            } else {
+                let side = rng.below(2);
+                texts[side] = edit_randomly(&texts[side], &mut rng);
+            }
+            let budget = if rng.below(3) == 0 {
+                u32::MAX
+            } else {
+                u32::try_from(rng.below(80)).expect("80 未満")
+            };
+            let cancel = CancelAfterShared {
+                remaining: AtomicU32::new(budget),
+            };
+            let outcome = session.run(
+                full_request(&texts[0], &texts[1]),
+                &cancel,
+                &mut |result: HighlightResult| {
+                    let slot = usize::from(result.side == Side::Modified);
+                    latest[slot] = Some(result);
+                },
+            );
+            if outcome.is_err() {
+                continue;
+            }
+            for (result, text) in latest.iter().zip(&texts) {
+                let result = result.as_ref().expect("左右とも結果を渡した");
+                assert!(result.complete, "seed {seed} の {step} 回目");
+                assert_eq!(
+                    *result.text,
+                    *utf16(text),
+                    "seed {seed} の {step} 回目は今の入力の結果"
+                );
+                assert_eq!(
+                    colored(text, &result.lines, &result.styles),
+                    harness.fresh_spans(text),
+                    "seed {seed} の {step} 回目の {:?}",
+                    result.side
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn ハイライトのスレッドのスタックで_構文の読み込みと正規表現のコンパイルと解析ができる() {
     // アプリは構文の読み込み・正規表現のコンパイル・解析を、どれも 512 KiB のスタックの GCD の
