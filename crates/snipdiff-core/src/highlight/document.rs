@@ -159,6 +159,31 @@ pub(super) struct Peer<'a> {
     pub(super) slot: usize,
 }
 
+/// 先頭からの解析で、解析せずに飛ばした回数。乱択のテストが収束と借用の道を通ったかを確かめる。
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Shortcuts {
+    /// 編集の前の結果に収束した回数。
+    pub(super) converged: usize,
+    /// 相手の解析の先端まで借りた回数（相手が途中まで解析しているとき）。
+    pub(super) borrowed_to_frontier: usize,
+    /// 相手の保存点まで借りた回数。
+    pub(super) borrowed_to_checkpoint: usize,
+}
+
+#[cfg(test)]
+impl std::ops::Add for Shortcuts {
+    type Output = Self;
+
+    fn add(self, rhs: Self) -> Self {
+        Self {
+            converged: self.converged + rhs.converged,
+            borrowed_to_frontier: self.borrowed_to_frontier + rhs.borrowed_to_frontier,
+            borrowed_to_checkpoint: self.borrowed_to_checkpoint + rhs.borrowed_to_checkpoint,
+        }
+    }
+}
+
 /// 入力 1 つ分の解析状態と結果。
 #[derive(Debug)]
 pub struct Document {
@@ -182,6 +207,8 @@ pub struct Document {
     resync: Option<Resync>,
     /// 結果が変わるたびに増える。結果を渡したかどうかの判定に使う。
     revision: u64,
+    #[cfg(test)]
+    pub(super) shortcuts: Shortcuts,
 }
 
 impl Document {
@@ -204,6 +231,8 @@ impl Document {
             frontier: 0,
             resync: None,
             revision: 0,
+            #[cfg(test)]
+            shortcuts: Shortcuts::default(),
         }
     }
 
@@ -432,6 +461,10 @@ impl Document {
         );
         self.frontier = resume_line;
         self.frontier_state = resume_state;
+        #[cfg(test)]
+        {
+            self.shortcuts.converged += 1;
+        }
         true
     }
 
@@ -454,7 +487,8 @@ impl Document {
         }
         // 範囲の直後の行の行頭の状態も、範囲の中の行だけで決まるので使える。
         let limit = run.end(other);
-        let (to, state) = if source.frontier <= limit {
+        let to_frontier = source.frontier <= limit;
+        let (to, state) = if to_frontier {
             (source.frontier, &source.frontier_state)
         } else {
             match source.checkpoints.range(from + 1..=limit).next_back() {
@@ -477,6 +511,14 @@ impl Document {
         }
         self.frontier = shift(to);
         self.frontier_state = state.clone();
+        #[cfg(test)]
+        {
+            if to_frontier {
+                self.shortcuts.borrowed_to_frontier += 1;
+            } else {
+                self.shortcuts.borrowed_to_checkpoint += 1;
+            }
+        }
         true
     }
 

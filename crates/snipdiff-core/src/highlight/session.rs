@@ -14,6 +14,8 @@ use std::thread;
 use syntect::parsing::{SyntaxReference, SyntaxSet};
 
 use super::align::{self, Run};
+#[cfg(test)]
+use super::document::Shortcuts;
 use super::document::{Document, LineTokens, Peer, Tokenizer};
 use super::parallel::Parallel;
 use super::styles::{Highlighters, StylePalette, StyleResolver, StyleTable, Themes};
@@ -168,6 +170,8 @@ struct Job<'a> {
     highlighters: &'a Highlighters<'a>,
     palette: &'a StylePalette,
     cancel: &'a (dyn Timeout + Sync),
+    /// 先頭からの解析を 1 回に進める行数（`ADVANCE_LINES`）。
+    advance_lines: u32,
 }
 
 impl Lane {
@@ -199,7 +203,7 @@ impl Lane {
     fn advance(&mut self, peer: Option<Peer<'_>>, job: &Job<'_>) -> Result<(), Cancelled> {
         let mut tokenizer = Self::tokenizer(&mut self.resolver, job);
         self.document
-            .advance(&mut tokenizer, ADVANCE_LINES, peer, job.cancel)
+            .advance(&mut tokenizer, job.advance_lines, peer, job.cancel)
     }
 
     /// 結果か、解析し終えたかが、前に渡したときから変わっていれば渡す。
@@ -236,8 +240,13 @@ impl Alignment {
     /// 今のテキストの範囲。テキストが変わっていて、解析の残りが多ければ求め直す。
     ///
     /// 打鍵のたびには求め直さない（2 万行で最大約 3ms かかる）。打鍵の後は前の結果への収束で
-    /// 済むので、借りなくても解析はすぐ終わる。
-    fn current<'a>(slot: &'a mut Option<Self>, lanes: &[Lane; 2]) -> Option<&'a [Run]> {
+    /// 済むので、借りなくても解析はすぐ終わる。求め直すのは、どちらかの解析の残りが `min_backlog` 行
+    /// （1 回に進める行数）を超えるときだけ。
+    fn current<'a>(
+        slot: &'a mut Option<Self>,
+        lanes: &[Lane; 2],
+        min_backlog: u32,
+    ) -> Option<&'a [Run]> {
         let versions = lanes.each_ref().map(|lane| lane.document.text_version());
         let stale = slot
             .as_ref()
@@ -245,7 +254,7 @@ impl Alignment {
         if stale
             && lanes
                 .iter()
-                .any(|lane| lane.document.backlog() > ADVANCE_LINES)
+                .any(|lane| lane.document.backlog() > min_backlog)
         {
             let [original, modified] = lanes.each_ref().map(|lane| lane.document.line_texts());
             *slot = Some(Self {
@@ -265,6 +274,8 @@ pub struct Session {
     grammar: Option<Grammar>,
     active: Option<Active>,
     parallel: Box<dyn Parallel>,
+    /// 先頭からの解析を 1 回に進める行数（`ADVANCE_LINES`）。
+    advance_lines: u32,
     /// 左右を並行して解析する、短い側の解析の残りの行数の下限（`SPLIT_MIN_BACKLOG`）。
     split_min_backlog: u32,
 }
@@ -277,8 +288,17 @@ impl Session {
             grammar: None,
             active: None,
             parallel: Box::new(parallel),
+            advance_lines: ADVANCE_LINES,
             split_min_backlog: SPLIT_MIN_BACKLOG,
         }
+    }
+
+    /// 1 回に進める行数を変える。小さな入力で、左右を交互に少しずつ進めて借りる道を試すテスト用。
+    /// 行の対応づけも、解析の残りがこの行数を超えれば作る。
+    #[cfg(test)]
+    pub(super) const fn with_advance_lines(mut self, lines: u32) -> Self {
+        self.advance_lines = lines;
+        self
     }
 
     /// 並行にする下限を変える。小さな入力で並行の道を試すテスト用。
@@ -286,6 +306,18 @@ impl Session {
     pub(super) const fn with_split_min_backlog(mut self, lines: u32) -> Self {
         self.split_min_backlog = lines;
         self
+    }
+
+    /// 左右の解析で、収束と借用で飛ばした回数の合計。テストがその道を通ったかを確かめる。
+    #[cfg(test)]
+    pub(super) fn shortcuts(&self) -> Shortcuts {
+        self.active
+            .as_ref()
+            .map_or_else(Shortcuts::default, |active| {
+                let [original, modified] =
+                    active.lanes.each_ref().map(|lane| lane.document.shortcuts);
+                original + modified
+            })
     }
 
     /// 入力を反映して、全行を解析し終えるか取り消されるまで解析を進める。結果は変わるたびに `emit` に渡す。
@@ -358,6 +390,7 @@ impl Session {
             highlighters: &highlighters,
             palette,
             cancel,
+            advance_lines: self.advance_lines,
         };
         for (lane, visible) in lanes.iter_mut().zip(&request.visible) {
             lane.paint_provisional(visible, &job)?;
@@ -365,7 +398,7 @@ impl Session {
         for (lane, side) in lanes.iter_mut().zip(SIDES) {
             lane.send(side, &job, emit);
         }
-        let runs = Alignment::current(alignment, lanes);
+        let runs = Alignment::current(alignment, lanes, self.advance_lines);
         if should_split(lanes, runs, self.split_min_backlog) {
             let modified = Job {
                 syntaxes: split_syntaxes.get_or_insert_with(|| syntaxes.clone()),

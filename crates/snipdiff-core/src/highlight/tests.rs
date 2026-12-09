@@ -9,7 +9,7 @@ use syntect::parsing::syntax_definition::Pattern;
 use syntect::parsing::{Regex, SyntaxReference, SyntaxSet};
 
 use super::align::matching_runs;
-use super::document::{Document, LineTokens, MAX_LINE_LEN, Peer, Tokenizer};
+use super::document::{Document, LineTokens, MAX_LINE_LEN, Peer, Shortcuts, Tokenizer};
 use super::session::{MAX_LINES, MAX_TEXT_LEN, is_too_large, load_syntaxes};
 use super::styles::{Highlighters, StylePalette, StyleResolver, Themes};
 use super::theme::Rgb;
@@ -742,6 +742,21 @@ impl Parallel for Counted {
     }
 }
 
+/// 同じスレッドで左、右の順に動かし、呼ばれた回数を数える。取り消しの位置がスレッドの順で変わらない
+/// ので、乱択のテストが落ちた種をそのまま再現できる。
+#[derive(Debug, Default)]
+struct Sequential {
+    calls: Arc<AtomicUsize>,
+}
+
+impl Parallel for Sequential {
+    fn join(&self, original: Work<'_>, modified: Work<'_>) {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        original();
+        modified();
+    }
+}
+
 /// 並行のテストで使う、並行にする下限。既定の値に左右されずに、小さな入力で並行の道を通す。
 const TEST_SPLIT_MIN: u32 = 64;
 
@@ -1005,61 +1020,102 @@ fn edit_randomly(text: &str, rng: &mut Rng) -> String {
     lines.join("\n")
 }
 
-#[test]
-fn 左右の編集_取り消し_交互と並行をどう組み合わせても_最後は最初から解析した結果と同じ色になる() {
-    let mut harness = Harness::new();
-    // seed 26 は、状態が一致しなかった収束の材料が保存点に入る不具合を見つけた並び。
-    for seed in 1..=32 {
-        let mut rng = Rng(seed);
-        let mut texts = [sample(4), sample(4)];
-        let mut session = Session::new(ScopedThreads).with_split_min_backlog(8);
-        // 左右それぞれの最後の結果。変わらなかった側は渡されないので、前の回の結果を持ち越す。
-        let mut latest: [Option<HighlightResult>; 2] = [None, None];
-        for step in 0..12 {
-            if rng.below(6) == 0 {
-                // 片側を別の内容に置き換え、借りられない（並行の）道を通す。
-                let rows = 10 + rng.below(40);
-                texts[rng.below(2)] = other_sample(rows);
-            } else {
-                let side = rng.below(2);
-                texts[side] = edit_randomly(&texts[side], &mut rng);
-            }
-            let budget = if rng.below(3) == 0 {
-                u32::MAX
-            } else {
-                u32::try_from(rng.below(80)).expect("80 未満")
-            };
-            let cancel = CancelAfterShared {
-                remaining: AtomicU32::new(budget),
-            };
-            let outcome = session.run(
-                full_request(&texts[0], &texts[1]),
-                &cancel,
-                &mut |result: HighlightResult| {
-                    let slot = usize::from(result.side == Side::Modified);
-                    latest[slot] = Some(result);
-                },
+/// 種 `seed` で決まる編集と取り消しを `session` で 12 回続け、解析し終えるたびに、左右の色が
+/// 最初から解析した色と同じかを確かめる。
+fn check_random_edits(session: &mut Session, seed: u64, kind: &str, harness: &mut Harness) {
+    let mut rng = Rng(seed);
+    let mut texts = [sample(4), sample(4)];
+    // 左右それぞれの最後の結果。変わらなかった側は渡されないので、前の回の結果を持ち越す。
+    let mut latest: [Option<HighlightResult>; 2] = [None, None];
+    for step in 0..12 {
+        if rng.below(6) == 0 {
+            // 片側を別の内容に置き換え、借りられない（並行の）道を通す。
+            let rows = 10 + rng.below(40);
+            texts[rng.below(2)] = other_sample(rows);
+        } else {
+            let side = rng.below(2);
+            texts[side] = edit_randomly(&texts[side], &mut rng);
+        }
+        let budget = if rng.below(3) == 0 {
+            u32::MAX
+        } else {
+            u32::try_from(rng.below(80)).expect("80 未満")
+        };
+        let cancel = CancelAfterShared {
+            remaining: AtomicU32::new(budget),
+        };
+        let outcome = session.run(
+            full_request(&texts[0], &texts[1]),
+            &cancel,
+            &mut |result: HighlightResult| {
+                let slot = usize::from(result.side == Side::Modified);
+                latest[slot] = Some(result);
+            },
+        );
+        if outcome.is_err() {
+            continue;
+        }
+        for (result, text) in latest.iter().zip(&texts) {
+            let result = result.as_ref().expect("左右とも結果を渡した");
+            let at = format!("seed {seed}（{kind}）の {step} 回目の {:?}", result.side);
+            assert!(result.complete, "{at}");
+            assert_eq!(*result.text, *utf16(text), "{at} は今の入力の結果");
+            assert_eq!(
+                colored(text, &result.lines, &result.styles),
+                harness.fresh_spans(text),
+                "{at}"
             );
-            if outcome.is_err() {
-                continue;
-            }
-            for (result, text) in latest.iter().zip(&texts) {
-                let result = result.as_ref().expect("左右とも結果を渡した");
-                assert!(result.complete, "seed {seed} の {step} 回目");
-                assert_eq!(
-                    *result.text,
-                    *utf16(text),
-                    "seed {seed} の {step} 回目は今の入力の結果"
-                );
-                assert_eq!(
-                    colored(text, &result.lines, &result.styles),
-                    harness.fresh_spans(text),
-                    "seed {seed} の {step} 回目の {:?}",
-                    result.side
-                );
-            }
         }
     }
+}
+
+#[test]
+fn 左右の編集_取り消し_交互と並行をどう組み合わせても_最後は最初から解析した結果と同じ色になる() {
+    // 種の数は SNIPDIFF_HIGHLIGHT_SEEDS で増やせる（ときどき多めに回すため）。
+    let seeds = std::env::var("SNIPDIFF_HIGHLIGHT_SEEDS")
+        .ok()
+        .and_then(|seeds| seeds.parse().ok())
+        .unwrap_or(32);
+    let mut harness = Harness::new();
+    let splits = Arc::new(AtomicUsize::new(0));
+    let mut shortcuts = Shortcuts::default();
+    // seed 26 は、状態が一致しなかった収束の材料が保存点に入る不具合を見つけた並び。
+    for seed in 1..=seeds {
+        // 同じスレッドで順に動かす口では、落ちた種がそのまま再現する。スレッドで動かす口では、
+        // 並行の回の取り消しの位置がスレッドの順で変わるので、同じ種でも通る道がぶれる。
+        let sessions = [
+            (
+                "順に",
+                Session::new(Sequential {
+                    calls: Arc::clone(&splits),
+                }),
+            ),
+            (
+                "スレッド",
+                Session::new(Counted {
+                    calls: Arc::clone(&splits),
+                }),
+            ),
+        ];
+        for (kind, session) in sessions {
+            // 入力は数十行なので、1 回に進める行数と並行の下限を小さくし、左右を交互に少しずつ進めて
+            // 途中まで進んだ相手から借りる道と、並行の道を通す。
+            let mut session = session.with_advance_lines(8).with_split_min_backlog(8);
+            check_random_edits(&mut session, seed, kind, &mut harness);
+            shortcuts = shortcuts + session.shortcuts();
+        }
+    }
+    // 入力の作り方や進め方を変えて、どれかの道を通らなくなったら気づけるように。
+    assert!(splits.load(Ordering::Relaxed) > 0, "並行の道を通った");
+    assert!(shortcuts.converged > 0, "収束の道を通った: {shortcuts:?}");
+    assert!(
+        shortcuts.borrowed_to_frontier > 0,
+        "途中まで進んだ相手から借りる道を通った: {shortcuts:?}"
+    );
+    assert!(
+        shortcuts.borrowed_to_checkpoint > 0,
+        "相手の保存点まで借りる道を通った: {shortcuts:?}"
+    );
 }
 
 #[test]
