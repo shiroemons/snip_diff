@@ -2,6 +2,7 @@
 name = "snipdiff-mac"
 description = "SnipDiff の macOS アプリ本体（純 AppKit）"
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 version.workspace = true

@@ -4,6 +4,8 @@ members = ["crates/snipdiff-core", "crates/snipdiff-mac"]
 
 [workspace.package]
 edition = "2024"
+# rust-toolchain.toml の版と揃える。clippy の incompatible_msrv がこれより新しい API の使用を指摘する。
+rust-version = "1.100"
 license = "MIT"
 publish = false
 # アプリの版番号は配布スクリプトの 1 つの変数から作る（Info.plist・latest-mac.yml・appcast）。
