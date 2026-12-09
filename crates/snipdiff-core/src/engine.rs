@@ -413,6 +413,67 @@ mod tests {
         assert_eq!(outcome_rx.try_recv(), Ok(Err(Cancelled)));
     }
 
+    /// 設計書 3 章のテスト: 全面置換の差分の計算中に次の入力が来たら、古い計算は止まり、新しい結果だけが届く。
+    #[test]
+    fn a_full_replacement_diff_stops_when_the_next_input_arrives() {
+        use crate::diff::{DiffOptions, compute_lines_diff};
+
+        /// アプリと同じ時間の上限。取り消しが効かなければ、古い計算は上限まで回って先に届き、テストが落ちる。
+        const OPTIONS: DiffOptions = DiffOptions {
+            ignore_trim_whitespace: false,
+            max_computation_time_ms: 5_000,
+            extend_to_subwords: false,
+        };
+
+        fn lines(word: &str, count: usize) -> Vec<Vec<u16>> {
+            (1..=count)
+                .map(|n| {
+                    format!("{word} {n}: text for the full replacement")
+                        .encode_utf16()
+                        .collect()
+                })
+                .collect()
+        }
+
+        let (started, started_rx) = channel();
+        let (outcome, outcome_rx) = channel();
+        let (deliver, results) = sink();
+        let engine = Engine::spawn(
+            "engine-test",
+            move |(original, modified): (Vec<Vec<u16>>, Vec<Vec<u16>>), token: &CancelToken<'_>| {
+                started.send(()).expect("受け手がいる");
+                let original: Vec<&[u16]> = original.iter().map(Vec::as_slice).collect();
+                let modified: Vec<&[u16]> = modified.iter().map(Vec::as_slice).collect();
+                let diff = compute_lines_diff(&original, &modified, &OPTIONS, token);
+                outcome.send(diff.is_some()).expect("受け手がいる");
+                diff.map(|diff| diff.changes.len()).ok_or(Cancelled)
+            },
+            deliver,
+        )
+        .expect("ワーカーを起動できる");
+
+        engine.submit((lines("Line", 2_000), lines("Row", 2_000)));
+        started_rx
+            .recv_timeout(WAIT)
+            .expect("全面置換の計算が始まる");
+        engine.submit((lines("Line", 3), lines("Line", 3)));
+
+        let delivery = results.recv_timeout(WAIT).expect("届く");
+        assert_eq!(
+            delivery,
+            Delivery {
+                generation: Generation(2),
+                result: Ok(0)
+            },
+            "最初に届くのは次の入力の結果"
+        );
+        assert_eq!(
+            outcome_rx.try_iter().collect::<Vec<_>>(),
+            [false, true],
+            "全面置換の計算は取り消しで止まり、結果を返さない"
+        );
+    }
+
     #[test]
     fn finished_results_are_delivered_even_if_stale() {
         let (started, started_rx) = channel();
