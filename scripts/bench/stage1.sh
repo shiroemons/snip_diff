@@ -3,7 +3,9 @@
 # 組ごとに交互に測る。
 #
 # 計測の間、アプリのウィンドウが何度も前面に出る。計測中は Mac を操作しない（操作するとアプリが前面から
-# 外れ、その回のログは APP_ACTIVE=0 になる）。3 組で 45 分ほどかかる。
+# 外れ、その回のログは APP_ACTIVE=0 になる）。APP_ACTIVE=0 のケースを含む組は捨てて測り直す。画面を
+# ロックするとアプリは前面に出られないので、ロックに気づいたら測り終えた組だけを集計して止まる（終了コード 4）。
+# 3 組で 1 時間 15 分ほどかかる。
 #
 # 使い方: ELECTRON_APP=<SnipDiff.app> scripts/bench/stage1.sh <出力ディレクトリ>
 # 環境変数:
@@ -19,7 +21,7 @@
 #   round<N>-try<M>/<ケース>.log  各ケースの標準出力。Rust 版は NAME=値 の行、Electron 版は RESULT の行
 #   results.tsv    採用した組の値（組・ケース・指標・値）。同じ指標が 1 つのログに何回も出るもの
 #                  （打鍵ごとの KEY_MS など）は、出た回数だけ行がある
-#   discarded.tsv  負荷で捨てた組の値（同じ列）
+#   discarded.tsv  負荷か前面の外れで捨てた組の値（同じ列）
 #   summary.tsv    ケース・指標ごとの数・p50・p95・最小・最大（採用した組だけ。百分位数は最近接順位法）
 #   size.tsv       .app の大きさ（KiB）
 #
@@ -162,11 +164,22 @@ measure_rows() {
     { for (i = 2; i <= NF; i++) if ($i ~ /^[0-9.]+$/) printf "%s\t%s\t%s\n", c, h[i], $i }' "$2"
 }
 
+# 画面がロックされているか。ロック中はアプリが前面に出られず、Rust 版は前面にないときの遅い値になる。
+screen_locked() {
+  ioreg -n Root -d1 -a 2>/dev/null | grep -A1 '<key>CGSSessionScreenIsLocked</key>' | grep -q '<true/>'
+}
+
 # --- 1 組 ---
 noisy=0
-# $1: ケース名。残りは実行するコマンド。前後の負荷を記録し、後の負荷が高ければ組を捨てる印を付ける
+# $1: ケース名。残りは実行するコマンド。前後の負荷を記録し、後の負荷が高ければ組を捨てる印を付ける。
+# 画面がロックされていたら、測り終えた組だけを集計して止まる（解除を待つと、利用者が使い始めた後に測ることになる）
 step() {
   local name=$1; shift
+  if screen_locked; then
+    echo "画面がロックされているので止める。測り終えた組だけを集計する" >&2
+    summarize
+    exit 4
+  fi
   if ! wait_quiet; then
     echo "20 分待っても静かにならなかった（ほかのプロセスの CPU 使用率 $(others_cpu)%）" >&2
     exit 3
@@ -176,6 +189,7 @@ step() {
   local after; after=$(others_cpu)
   printf '%s\tcpu_before=%s\tcpu_after=%s\n' "$name" "$before" "$after" >> "$dir/load.tsv"
   [ "$after" -gt "$quiet" ] && noisy=1
+  screen_locked && noisy=1
   return 0
 }
 
@@ -199,6 +213,10 @@ run_round() {
   step hl-replace-then-edit run_rust "$d/rust-hl-replace-then-edit.log" SNIPDIFF_E2E=highlight \
     "SNIPDIFF_HIGHLIGHT_NEXT=$data/real20k-edited.js" \
     "SNIPDIFF_BENCH_LEFT=$data/real20k.js" "SNIPDIFF_BENCH_RIGHT=$data/other20k.js"
+  # 同じ差し替えを ⌘A → ⌘V の道で（取り消しのために残る元の全文の分もメモリに入る）
+  step hl-replace-then-paste run_rust "$d/rust-hl-replace-then-paste.log" SNIPDIFF_E2E=highlight \
+    "SNIPDIFF_HIGHLIGHT_NEXT=$data/real20k-edited.js" SNIPDIFF_HIGHLIGHT_NEXT_BY=paste \
+    "SNIPDIFF_BENCH_LEFT=$data/real20k.js" "SNIPDIFF_BENCH_RIGHT=$data/other20k.js"
   step scroll run_rust "$d/rust-scroll.log" SNIPDIFF_E2E=scroll \
     "SNIPDIFF_BENCH_LEFT=$data/left20k.txt" "SNIPDIFF_BENCH_RIGHT=$data/right20k.txt"
   step scroll-js run_rust "$d/rust-scroll-js.log" SNIPDIFF_E2E=scroll SNIPDIFF_LANGUAGE=javascript \
@@ -220,6 +238,10 @@ run_round() {
   step electron-ops sh -c 'cd "$1" && BENCH_APP="$2" BENCH_USERDATA="$3" BENCH_RUNS=1 \
     npx playwright test -c "$4/pw/playwright.config.ts" electron-uptodate > "$5" 2>&1' \
     _ "$repo" "$ELECTRON_APP" "$userdata" "$here" "$d/electron-ops.log"
+  # 入力ペインの描画・ハイライト・スクロール・1 万文字の行。言語と空白の表示を変えるので、別の user-data-dir で
+  step electron-stage1 sh -c 'cd "$1" && BENCH_APP="$2" BENCH_USERDATA="$3" BENCH_RUNS=1 \
+    npx playwright test -c "$4/pw/playwright.config.ts" electron-stage1 > "$5" 2>&1' \
+    _ "$repo" "$ELECTRON_APP" "$userdata-stage1" "$here" "$d/electron-stage1.log"
 }
 
 collect() {
@@ -232,6 +254,21 @@ collect() {
   [ -f "$d/results-rust-loaded.tsv" ] && measure_rows rust-loaded "$d/results-rust-loaded.tsv"
   [ -f "$d/results-electron-idle.tsv" ] && measure_rows electron-idle "$d/results-electron-idle.tsv"
   [ -f "$d/electron-ops.log" ] && electron_rows "$d/electron-ops.log"
+  [ -f "$d/electron-stage1.log" ] && electron_rows "$d/electron-stage1.log"
+}
+
+# ケース・指標ごとに集計する（最近接順位法）。採用した組だけを使う
+summarize() {
+  printf 'case\tmetric\tn\tp50\tp95\tmin\tmax\n' > "$out/summary.tsv"
+  tail -n +2 "$out/results.tsv" | sort -t "$(printf '\t')" -k2,2 -k3,3 -k4,4g |
+    awk -F'\t' '
+      function flush() {
+        if (n == 0) return
+        r50 = int((50 * n + 99) / 100); r95 = int((95 * n + 99) / 100)
+        printf "%s\t%s\t%d\t%s\t%s\t%s\t%s\n", c, m, n, v[r50], v[r95], v[1], v[n]
+      }
+      { if ($2 != c || $3 != m) { flush(); c = $2; m = $3; n = 0 } v[++n] = $4 }
+      END { flush() }' >> "$out/summary.tsv"
 }
 
 printf 'round\tcase\tmetric\tvalue\n' > "$out/results.tsv"
@@ -243,24 +280,18 @@ for round in $(seq 1 "$rounds"); do
     noisy=0
     echo "組 ${round}（試行 ${attempt}）を測る"
     run_round
+    # 利用者の操作などでアプリが前面から外れたケースがあれば、その組の時間は判定に使えない
+    if grep -qs '^APP_ACTIVE=0' "$dir"/rust-*.log; then
+      echo "組 ${round}（試行 ${attempt}）に、前面になかったケースがある"
+      noisy=1
+    fi
     if [ "$noisy" -eq 0 ]; then
       collect "$dir" "$round" | awk -v r="$round" '{ print r "\t" $0 }' >> "$out/results.tsv"
       break
     fi
-    echo "組 ${round}（試行 ${attempt}）は、ほかのプロセスの負荷が上がったので捨てる"
+    echo "組 ${round}（試行 ${attempt}）を捨てる"
     collect "$dir" "$round" | awk -v r="$round-$attempt" '{ print r "\t" $0 }' >> "$out/discarded.tsv"
   done
 done
-
-# ケース・指標ごとに集計する（最近接順位法）
-printf 'case\tmetric\tn\tp50\tp95\tmin\tmax\n' > "$out/summary.tsv"
-tail -n +2 "$out/results.tsv" | sort -t "$(printf '\t')" -k2,2 -k3,3 -k4,4g |
-  awk -F'\t' '
-    function flush() {
-      if (n == 0) return
-      r50 = int((50 * n + 99) / 100); r95 = int((95 * n + 99) / 100)
-      printf "%s\t%s\t%d\t%s\t%s\t%s\t%s\n", c, m, n, v[r50], v[r95], v[1], v[n]
-    }
-    { if ($2 != c || $3 != m) { flush(); c = $2; m = $3; n = 0 } v[++n] = $4 }
-    END { flush() }' >> "$out/summary.tsv"
+summarize
 echo "終わった: $out/summary.tsv"

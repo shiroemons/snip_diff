@@ -25,6 +25,8 @@ Rust 移行の候補（現行の Electron 版と、AppKit・GPUI・wry の試作
 | `pw/playwright.config.ts` | Playwright の設定。`pw/*.bench.ts` を 1 並列で走らせる |
 | `pw/electron.bench.ts` | Electron 版の TTI・差分・編集・Compact の計測（初版） |
 | `pw/electron-uptodate.bench.ts` | 同（改訂版）。差分が最新の入力に一致するまでと、全面置換を測る |
+| `pw/electron-stage1.bench.ts` | 段階 1 の判定で、Rust 版の台本と同じ操作を測る（入力ペインに文字が出るまで・ハイライト・スクロール・1 万文字の行）。言語と空白の表示を変えるので、ほかと別の `BENCH_USERDATA` で走らせる |
+| `pw/electron-common.ts` | Electron 版の起動と入力の手順（`electron-stage1` が使う） |
 | `results-*.tsv` | 基準の計測結果（後述） |
 
 ## 準備
@@ -112,9 +114,10 @@ ELECTRON_APP=<SnipDiff.app> APPKIT_APP=<Spike.app> GPUI_APP=<Spike.app> WRY_APP=
 ELECTRON_APP=<SnipDiff.app> scripts/bench/stage1.sh <出力ディレクトリ>
 ```
 
-- Rust 版の操作の計測（貼り付け・打鍵・全面置換の計算中の打鍵・全面置換・ハイライト・スクロール・CRLF・1 万文字の行）と、起動・アイドル・読み込み後のメモリを、Electron 版の `measure.sh` と Playwright の計測と同じ組で交互に測ります。3 組で 45 分ほどかかります。
+- Rust 版の操作の計測（貼り付け・打鍵・全面置換の計算中の打鍵・全面置換・ハイライト・スクロール・CRLF・変換中の入力・1 万文字の行）と、起動・アイドル・読み込み後のメモリを、Electron 版の `measure.sh` と Playwright の計測（`electron-uptodate` と `electron-stage1`）と同じ組で交互に測ります。3 組で 1 時間 15 分ほどかかります。
 - 計測の間、アプリのウィンドウが前面に出ます。利用者が使うときと同じ条件で測るためです。計測中は Mac を操作しないでください。
-- ほかのプロセスの CPU 使用率が上がった組は、丸ごと測り直します（`QUIET`）。
+- ほかのプロセスの CPU 使用率が上がった組と、アプリが前面から外れたケース（`APP_ACTIVE=0`）を含む組は、丸ごと測り直します（`QUIET`）。
+- 画面をロックすると、アプリは前面に出られません。スクリプトはロックに気づくと、測り終えた組だけを集計して止まります。計測の間は、画面をロックしないでください。
 - 結果は `<出力ディレクトリ>/summary.tsv` にケース・指標ごとの p50・p95 などで出ます。使い方と出力の詳細はスクリプトの冒頭にあります。
 
 ### Electron 版の操作込みの計測（Playwright）
@@ -127,7 +130,7 @@ BENCH_APP=<SnipDiff.app> BENCH_USERDATA=<user-data-dir> BENCH_RUNS=3 \
 ```
 
 - `BENCH_APP` は必須です。`BENCH_USERDATA` は Electron の `--user-data-dir` に渡す場所です。`BENCH_RUNS` は省略時 3 回です。
-- 設定の `testMatch` により、`pw/` の `*.bench.ts` が両方とも走ります。
+- 設定の `testMatch` により、`pw/` の `*.bench.ts` がすべて走ります。1 つだけ走らせるときは、ファイル名の一部（`electron-uptodate` など）を引数に足します。
 - 結果は `RESULT electron ...` の行として標準出力に出ます。
 - 計測の起点と終点（クリップボードへの書き込みを含めるかなど）は、ファイル冒頭のコメントと `baseline.md` の「読み方と注意」を参照してください。
 
