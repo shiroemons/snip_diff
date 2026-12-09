@@ -28,7 +28,7 @@ mod unicode_classes;
 
 pub use document::{Document, LineTokens, MAX_LINE_LEN, Token};
 pub use paint::{EditWindow, PaneStyles};
-pub use parallel::{Parallel, ScopedThreads};
+pub use parallel::{Parallel, ScopedThreads, WORKER_STACK_SIZE, Work};
 pub use session::{HighlightRequest, HighlightResult, Session};
 pub use styles::{StyleId, StylePair, StyleTable};
 pub use theme::Rgb;
@@ -40,6 +40,10 @@ pub enum Language {
 }
 
 impl Language {
+    /// すべての言語。言語を足したらここにも足す（ハイライトのスレッドのスタックで足りるかを、
+    /// この一覧の言語ごとにテストで確かめる）。
+    pub const ALL: [Self; 1] = [Self::JavaScript];
+
     /// 画面に出す名前。
     #[must_use]
     pub const fn display_name(self) -> &'static str {

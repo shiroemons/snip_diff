@@ -27,6 +27,9 @@ use crate::view::Side;
 /// 結果を渡す回数（受け取る側の作業）と、色が付くまでの待ちの釣り合いで決める。
 const ADVANCE_LINES: u32 = 256;
 
+/// 左右を並行して解析する、短い側の解析の残りの行数の下限。
+const SPLIT_MIN_BACKLOG: u32 = 256;
+
 const SIDES: [Side; 2] = [Side::Original, Side::Modified];
 
 /// ハイライトのワーカーへの入力。
@@ -253,6 +256,8 @@ pub struct Session {
     grammar: Option<Grammar>,
     active: Option<Active>,
     parallel: Box<dyn Parallel>,
+    /// 左右を並行して解析する、短い側の解析の残りの行数の下限（`SPLIT_MIN_BACKLOG`）。
+    split_min_backlog: u32,
 }
 
 impl Session {
@@ -263,7 +268,15 @@ impl Session {
             grammar: None,
             active: None,
             parallel: Box::new(parallel),
+            split_min_backlog: SPLIT_MIN_BACKLOG,
         }
+    }
+
+    /// 並行にする下限を変える。小さな入力で並行の道を試すテスト用。
+    #[cfg(test)]
+    pub(super) const fn with_split_min_backlog(mut self, lines: u32) -> Self {
+        self.split_min_backlog = lines;
+        self
     }
 
     /// 入力を反映して、全行を解析し終えるか取り消されるまで解析を進める。結果は変わるたびに `emit` に渡す。
@@ -344,7 +357,7 @@ impl Session {
             lane.send(side, &job, emit);
         }
         let runs = Alignment::current(alignment, lanes);
-        if should_split(lanes, runs) {
+        if should_split(lanes, runs, self.split_min_backlog) {
             let modified = Job {
                 syntaxes: split_syntaxes.get_or_insert_with(|| syntaxes.clone()),
                 ..job
@@ -356,18 +369,19 @@ impl Session {
     }
 }
 
-/// 左右を並行して解析するか。両側とも解析の残りが多く、借りられる行が少ないとき（全面置換など）だけ。
+/// 左右を並行して解析するか。両側とも解析の残りが `min_backlog` 行を超え、借りられる行が少ないとき
+/// （全面置換など）だけ。
 ///
 /// 並行にすると、待ち時間は借りずに交互に進めるより、短い側の解析の分だけ縮む。代わりに、借りられた
 /// 行も解析するので CPU の時間は借りられた行の分だけ増える。縮む時間が増える時間より大きいときに選ぶ。
-fn should_split(lanes: &[Lane; 2], runs: Option<&[Run]>) -> bool {
+fn should_split(lanes: &[Lane; 2], runs: Option<&[Run]>, min_backlog: u32) -> bool {
     let shorter = lanes
         .iter()
         .map(|lane| lane.document.backlog())
         .min()
         .unwrap_or(0);
     let shared: u32 = runs.map_or(0, |runs| runs.iter().map(|run| run.len).sum());
-    shorter > ADVANCE_LINES && shared.saturating_mul(2) < shorter
+    shorter > min_backlog && shared.saturating_mul(2) < shorter
 }
 
 /// Monaco と同じく、どちらかの側がこれを超えたらハイライトしない（textModel.js の
@@ -436,7 +450,7 @@ fn split(
     let [original, modified] = lanes;
     let lanes = [Mutex::new(original), Mutex::new(modified)];
     let outcomes: [Mutex<Outcome>; 2] = Default::default();
-    parallel.join(&|index| {
+    let work = |index: usize| {
         // panic は C の関数（dispatch_apply）をまたがせず、ここで捕まえてジョブのスレッドで投げ直す。
         let outcome = panic::catch_unwind(AssertUnwindSafe(|| {
             let mut lane = lock(&lanes[index]);
@@ -448,7 +462,8 @@ fn split(
             Ok(())
         }));
         *lock(&outcomes[index]) = Some(outcome);
-    });
+    };
+    parallel.join(&|| work(0), &|| work(1));
     let mut result = Ok(());
     for outcome in outcomes {
         match outcome.into_inner().unwrap_or_else(PoisonError::into_inner) {

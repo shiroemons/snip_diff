@@ -23,7 +23,7 @@ use objc2_foundation::{NSAttributedStringKey, NSDictionary};
 use snipdiff_core::engine::{CancelToken, Generation, JobPanic};
 use snipdiff_core::highlight::{
     HighlightRequest, HighlightResult, PaneStyles, Parallel, Rgb, Session, StyleId, StylePair,
-    StyleTable,
+    StyleTable, Work,
 };
 
 use crate::colors::Rgba;
@@ -46,7 +46,8 @@ struct Shared {
     slot: Mutex<Option<(Generation, HighlightRequest)>>,
     /// キューは直列なので同時には使われないが、スレッドをまたいで持つため Mutex に入れる。
     session: Mutex<Session>,
-    /// 結果を渡す口。ワーカーのスレッドから呼ばれる。
+    /// 結果を渡す口。ハイライトのキューのスレッドか、左右を並行して解析しているときは GCD の
+    /// 作業スレッドから（同時には 1 つずつ）呼ばれる。
     deliver: fn(HighlightResult),
 }
 
@@ -59,13 +60,16 @@ impl std::fmt::Debug for Shared {
 }
 
 impl HighlightWorker {
-    /// `deliver` は結果が変わるたびに、ハイライトのキューのスレッドから呼ばれる。
+    /// `deliver` は結果が変わるたびに、ハイライトのキューのスレッドか GCD の作業スレッドから呼ばれる。
+    /// どのスレッドから呼ばれてもよい作りにする（メインキューへ渡すだけにする）。
     pub(crate) fn new(deliver: fn(HighlightResult)) -> Self {
         // 直列のキューにする。global queue をそのまま使うと並列なので、世代の違う解析が同時に走り、
         // 解析状態を取り合う。Background にすると Apple Silicon では効率コアだけで動き、全文の
         // 予算を外しやすいので Utility にする（設計書 7 章）。
-        // GCD のスレッドのスタックは 512 KiB。syntect の解析と fancy-regex の照合は再帰しない
-        // （照合の後戻りはヒープのスタックで持つ）ので足りる。
+        // GCD のスレッドのスタックは 512 KiB（core の WORKER_STACK_SIZE）。syntect の解析と fancy-regex
+        // の照合は再帰しない（照合の後戻りはヒープのスタックで持つ）。正規表現のコンパイルは入れ子の
+        // 深さだけ再帰するので、対応する言語の構文の正規表現をこの大きさのスタックで全部コンパイルし、
+        // 解析するテストを core に置いている。
         let target = DispatchQueue::global_queue(GlobalQueueIdentifier::QualityOfService(
             DispatchQoS::Utility,
         ));
@@ -129,8 +133,8 @@ fn run(shared: &Shared) {
 struct UtilityQueue;
 
 impl Parallel for UtilityQueue {
-    fn join(&self, work: &(dyn Fn(usize) + Sync)) {
-        ffi::apply::on_utility_queue(2, work);
+    fn join(&self, original: Work<'_>, modified: Work<'_>) {
+        ffi::apply::join_on_utility_queue(original, modified);
     }
 }
 

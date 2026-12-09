@@ -15,6 +15,7 @@ stack-size-threshold = 65536
 # 設計の決まりを lint にする（docs/rust-style.md の「lint で強制する書き方」）。
 disallowed-methods = [
     { path = "std::thread::spawn", reason = "スタックの大きさを明示した std::thread::Builder で作る（設計書 3 章。経路の drop と全面置換の Myers）" },
+    { path = "std::thread::Scope::spawn", reason = "スタックの大きさを明示した std::thread::Builder::spawn_scoped で作る（ハイライトの並行は WORKER_STACK_SIZE）" },
     { path = "char::is_whitespace", reason = "JS の空白と定義が違う。text::is_js_whitespace を使う" },
     { path = "char::is_alphanumeric", reason = "JS の単語の文字と定義が違う。移植した判定を使う" },
     { path = "str::trim", reason = "JS の trim と外す文字が違う（U+0085 と U+FEFF）。text::js_trim を使う" },

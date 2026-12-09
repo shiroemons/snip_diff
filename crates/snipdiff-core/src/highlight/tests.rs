@@ -1,9 +1,12 @@
 use std::cell::Cell;
 use std::fmt::Write as _;
+use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock};
+use std::thread;
 
-use syntect::parsing::{SyntaxReference, SyntaxSet};
+use syntect::parsing::syntax_definition::Pattern;
+use syntect::parsing::{Regex, SyntaxReference, SyntaxSet};
 
 use super::align::matching_runs;
 use super::document::{Document, LineTokens, MAX_LINE_LEN, Peer, Tokenizer};
@@ -12,7 +15,7 @@ use super::styles::{Highlighters, StylePalette, StyleResolver, Themes};
 use super::theme::Rgb;
 use super::{
     HighlightRequest, HighlightResult, Language, Parallel, ScopedThreads, Session, StyleTable,
-    theme_vs,
+    WORKER_STACK_SIZE, Work, theme_vs,
 };
 use crate::diff::{InfiniteTimeout, Timeout};
 use crate::engine::Cancelled;
@@ -733,11 +736,14 @@ struct Counted {
 }
 
 impl Parallel for Counted {
-    fn join(&self, work: &(dyn Fn(usize) + Sync)) {
+    fn join(&self, original: Work<'_>, modified: Work<'_>) {
         self.calls.fetch_add(1, Ordering::Relaxed);
-        ScopedThreads.join(work);
+        ScopedThreads.join(original, modified);
     }
 }
+
+/// 並行のテストで使う、並行にする下限。既定の値に左右されずに、小さな入力で並行の道を通す。
+const TEST_SPLIT_MIN: u32 = 64;
 
 /// `remaining` 回だけ有効を返し、その後は取り消す（左右のスレッドから呼べる版）。
 struct CancelAfterShared {
@@ -789,7 +795,7 @@ fn 全面置換では左右を並行して解析し_最初から解析した結�
     let (original, modified) = (sample(40), other_sample(400));
     let counted = Counted::default();
     let calls = Arc::clone(&counted.calls);
-    let mut session = Session::new(counted);
+    let mut session = Session::new(counted).with_split_min_backlog(TEST_SPLIT_MIN);
     let mut results = Vec::new();
     session
         .run(
@@ -821,7 +827,7 @@ fn 左右がほとんど同じなら並行にせず借りる() {
     let modified = replace_line(&original, 100, "    let changed = true;");
     let counted = Counted::default();
     let calls = Arc::clone(&counted.calls);
-    let mut session = Session::new(counted);
+    let mut session = Session::new(counted).with_split_min_backlog(TEST_SPLIT_MIN);
     session
         .run(
             full_request(&original, &modified),
@@ -836,7 +842,7 @@ fn 左右がほとんど同じなら並行にせず借りる() {
 fn 並行して解析している途中で取り消されても_次は続きから最後まで解析する() {
     let mut harness = Harness::new();
     let (original, modified) = (sample(40), other_sample(400));
-    let mut session = Session::new(ScopedThreads);
+    let mut session = Session::new(ScopedThreads).with_split_min_backlog(TEST_SPLIT_MIN);
     let cancel = CancelAfterShared {
         remaining: AtomicU32::new(400),
     };
@@ -863,6 +869,110 @@ fn 並行して解析している途中で取り消されても_次は続きか�
             last.side
         );
     }
+}
+
+#[test]
+fn 並行の片側が_panic_したら_もう片側は最後まで進み_元の_panic_をジョブのスレッドで投げ直す() {
+    let (original, modified) = (sample(40), other_sample(400));
+    let mut session = Session::new(ScopedThreads).with_split_min_backlog(TEST_SPLIT_MIN);
+    let mut modified_sent = 0;
+    let mut original_results = Vec::new();
+    let outcome = panic::catch_unwind(AssertUnwindSafe(|| {
+        session.run(
+            full_request(&original, &modified),
+            &InfiniteTimeout,
+            &mut |result: HighlightResult| match result.side {
+                Side::Original => original_results.push(result),
+                Side::Modified => {
+                    modified_sent += 1;
+                    // 1 回目は並行にする前（表示範囲の仮の塗り）に渡す。2 回目は並行の解析のスレッドから渡る。
+                    assert!(modified_sent < 2, "右の結果で止める");
+                }
+            },
+        )
+    }));
+
+    let payload = outcome.expect_err("片側の panic を投げ直す");
+    // 書式の引数がない panic の payload は &'static str。
+    assert_eq!(
+        payload.downcast_ref::<&str>().copied(),
+        Some("右の結果で止める"),
+        "元の panic のまま"
+    );
+    assert!(
+        original_results
+            .last()
+            .is_some_and(|result| result.complete),
+        "左は最後まで解析した"
+    );
+}
+
+/// 左の仕事だけを動かす、契約を守らない並行の口。
+#[derive(Debug)]
+struct OriginalOnly;
+
+impl Parallel for OriginalOnly {
+    fn join(&self, original: Work<'_>, _modified: Work<'_>) {
+        original();
+    }
+}
+
+#[test]
+#[should_panic(expected = "動かさなかった")]
+fn 並行の口が片側を動かさなかったら_panic_する() {
+    let mut session = Session::new(OriginalOnly).with_split_min_backlog(TEST_SPLIT_MIN);
+    let _outcome = session.run(
+        full_request(&sample(40), &other_sample(400)),
+        &InfiniteTimeout,
+        &mut |_| {},
+    );
+}
+
+#[test]
+fn ハイライトのスレッドのスタックで_構文の読み込みと正規表現のコンパイルと解析ができる() {
+    // アプリは構文の読み込み・正規表現のコンパイル・解析を、どれも 512 KiB のスタックの GCD の
+    // スレッドで行う。正規表現のコンパイルは入れ子の深さだけ再帰するので、構文の正規表現をすべて
+    // コンパイルして確かめる。あふれたらテストのプロセスごと落ちる。
+    let worker = thread::Builder::new()
+        .stack_size(WORKER_STACK_SIZE)
+        .spawn(|| {
+            let syntaxes = load_syntaxes();
+            for language in Language::ALL {
+                let builder = syntaxes.clone().into_builder();
+                let definition = builder
+                    .syntaxes()
+                    .iter()
+                    .find(|definition| definition.name == language.syntax_name())
+                    .expect("言語の構文がある");
+                // 後方参照（`\1` など）を含む終わりの正規表現は、解析のときに始まりの一致で
+                // 置き換えてからコンパイルするので、ここでは失敗してよい。数えるのは成功した数。
+                let compiled = definition
+                    .contexts
+                    .values()
+                    .flat_map(|context| &context.patterns)
+                    .filter_map(|pattern| match pattern {
+                        Pattern::Match(pattern) => Some(pattern.regex.regex_str()),
+                        Pattern::Include(_) => None,
+                    })
+                    .filter(|regex| Regex::try_compile(regex).is_none())
+                    .count();
+                assert!(
+                    compiled > 100,
+                    "{language:?} の正規表現をコンパイルした: {compiled}"
+                );
+            }
+            // 並行の右側のスレッドも同じ大きさで作られ、構文の複製の正規表現をそこでコンパイルする。
+            let mut session = Session::new(ScopedThreads).with_split_min_backlog(TEST_SPLIT_MIN);
+            session
+                .run(
+                    full_request(&sample(40), &other_sample(400)),
+                    &InfiniteTimeout,
+                    &mut |_| {},
+                )
+                .expect("取り消さない");
+        })
+        .expect("スレッドを作れる");
+    worker.join().expect("解析のスレッドが panic しない");
 }
 
 #[test]
