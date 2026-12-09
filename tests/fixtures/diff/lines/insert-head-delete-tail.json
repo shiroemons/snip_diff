@@ -1,0 +1,35 @@
+{
+  "description": "先頭への挿入と末尾の削除",
+  "input": {
+    "original": [
+      "b",
+      "c",
+      "d",
+      "e"
+    ],
+    "modified": [
+      "a",
+      "b",
+      "c",
+      "d"
+    ]
+  },
+  "results": [
+    {
+      "options": {"ignoreTrimWhitespace":true,"extendToSubwords":false},
+      "hitTimeout": false,
+      "changes": [
+        {"original":[1,1],"modified":[1,2],"innerChanges":[[1,1,1,1,1,1,2,1]]},
+        {"original":[4,5],"modified":[5,5],"innerChanges":[[3,2,4,2,4,2,4,2]]}
+      ]
+    },
+    {
+      "options": {"ignoreTrimWhitespace":false,"extendToSubwords":false},
+      "hitTimeout": false,
+      "changes": [
+        {"original":[1,1],"modified":[1,2],"innerChanges":[[1,1,1,1,1,1,2,1]]},
+        {"original":[4,5],"modified":[5,5],"innerChanges":[[3,2,4,2,4,2,4,2]]}
+      ]
+    }
+  ]
+}

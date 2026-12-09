@@ -1,0 +1,47 @@
+{
+  "description": "U+2028・U+2029・U+0085・U+FEFF・U+3000・U+00A0。行の区切りにしない。JS の trim は U+0085 を除かず U+FEFF などを除く",
+  "input": {
+    "original": [
+      "a\u2028b",
+      "c\u2029d",
+      "e\u0085f",
+      "\ufeffg",
+      "h",
+      "\u0085i",
+      "j\u2028",
+      "\u3000k\u00a0",
+      "l\u0085",
+      "m"
+    ],
+    "modified": [
+      "a\u2029b",
+      "c d",
+      "e f",
+      "g",
+      "h\ufeff",
+      "i",
+      "j",
+      "k",
+      "l",
+      "\u2029m\u2028"
+    ]
+  },
+  "results": [
+    {
+      "options": {"ignoreTrimWhitespace":true,"extendToSubwords":false},
+      "hitTimeout": false,
+      "changes": [
+        {"original":[1,4],"modified":[1,4],"innerChanges":[[1,2,1,3,1,2,1,3],[2,2,2,3,2,2,2,3],[3,2,3,3,3,2,3,3]]},
+        {"original":[6,7],"modified":[6,7],"innerChanges":[[6,1,6,2,6,1,6,1]]},
+        {"original":[9,10],"modified":[9,10],"innerChanges":[[9,2,9,3,9,2,9,2]]}
+      ]
+    },
+    {
+      "options": {"ignoreTrimWhitespace":false,"extendToSubwords":false},
+      "hitTimeout": false,
+      "changes": [
+        {"original":[1,11],"modified":[1,11],"innerChanges":[[1,2,1,3,1,2,1,3],[2,2,2,3,2,2,2,3],[3,2,4,2,3,2,4,1],[5,2,6,2,5,2,6,1],[7,2,9,3,7,2,9,2],[10,1,10,2,10,1,10,4]]}
+      ]
+    }
+  ]
+}

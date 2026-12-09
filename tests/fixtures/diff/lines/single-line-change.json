@@ -1,0 +1,27 @@
+{
+  "description": "1 行の中の単語の置換",
+  "input": {
+    "original": [
+      "Hello World"
+    ],
+    "modified": [
+      "Hello Rust"
+    ]
+  },
+  "results": [
+    {
+      "options": {"ignoreTrimWhitespace":true,"extendToSubwords":false},
+      "hitTimeout": false,
+      "changes": [
+        {"original":[1,2],"modified":[1,2],"innerChanges":[[1,7,1,12,1,7,1,11]]}
+      ]
+    },
+    {
+      "options": {"ignoreTrimWhitespace":false,"extendToSubwords":false},
+      "hitTimeout": false,
+      "changes": [
+        {"original":[1,2],"modified":[1,2],"innerChanges":[[1,7,1,12,1,7,1,11]]}
+      ]
+    }
+  ]
+}

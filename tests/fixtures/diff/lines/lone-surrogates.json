@@ -1,0 +1,31 @@
+{
+  "description": "孤立したサロゲートを含む行（フィクスチャでは数の配列で書く）",
+  "input": {
+    "original": [
+      [97,55296,98],
+      [56320,120],
+      "ok 😀"
+    ],
+    "modified": [
+      [97,55297,98],
+      "x",
+      [111,107,32,55357]
+    ]
+  },
+  "results": [
+    {
+      "options": {"ignoreTrimWhitespace":true,"extendToSubwords":false},
+      "hitTimeout": false,
+      "changes": [
+        {"original":[1,4],"modified":[1,4],"innerChanges":[[1,2,2,2,1,2,2,1],[3,5,3,6,3,5,3,5]]}
+      ]
+    },
+    {
+      "options": {"ignoreTrimWhitespace":false,"extendToSubwords":false},
+      "hitTimeout": false,
+      "changes": [
+        {"original":[1,4],"modified":[1,4],"innerChanges":[[1,2,2,2,1,2,2,1],[3,5,3,6,3,5,3,5]]}
+      ]
+    }
+  ]
+}

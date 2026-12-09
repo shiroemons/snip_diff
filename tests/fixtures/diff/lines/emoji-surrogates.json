@@ -1,0 +1,39 @@
+{
+  "description": "絵文字（サロゲートペア）。上位サロゲートが同じ絵文字どうしの置換、異体字・肌色・国旗・ZWJ の並びを含む",
+  "input": {
+    "original": [
+      "😀 smile face",
+      "thumbs 👍 up",
+      "flag 🇯🇵 jp",
+      "family 👨\u200d👩\u200d👧 end",
+      "same-high 😀😁😂",
+      "heart ❤\ufe0f text",
+      "𠮷野家"
+    ],
+    "modified": [
+      "😃 smile face",
+      "thumbs 👍🏻 up",
+      "flag 🇺🇸 us",
+      "family 👨\u200d👩\u200d👦 end",
+      "same-high 😂😁😀",
+      "heart ❤ text",
+      "吉野家"
+    ]
+  },
+  "results": [
+    {
+      "options": {"ignoreTrimWhitespace":true,"extendToSubwords":false},
+      "hitTimeout": false,
+      "changes": [
+        {"original":[1,8],"modified":[1,8],"innerChanges":[[1,2,1,3,1,2,1,3],[2,10,2,10,2,10,2,12],[3,7,3,13,3,7,3,13],[4,15,4,16,4,15,4,16],[5,12,5,13,5,12,5,13],[5,16,5,17,5,16,5,17],[6,8,6,9,6,8,6,8],[7,1,7,3,7,1,7,2]]}
+      ]
+    },
+    {
+      "options": {"ignoreTrimWhitespace":false,"extendToSubwords":false},
+      "hitTimeout": false,
+      "changes": [
+        {"original":[1,8],"modified":[1,8],"innerChanges":[[1,2,1,3,1,2,1,3],[2,10,2,10,2,10,2,12],[3,7,3,13,3,7,3,13],[4,15,4,16,4,15,4,16],[5,12,5,13,5,12,5,13],[5,16,5,17,5,16,5,17],[6,8,6,9,6,8,6,8],[7,1,7,3,7,1,7,2]]}
+      ]
+    }
+  ]
+}

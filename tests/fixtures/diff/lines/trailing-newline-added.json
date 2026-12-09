@@ -1,0 +1,30 @@
+{
+  "description": "末尾に改行を足す（右の最後に空の行が増える）",
+  "input": {
+    "original": [
+      "a",
+      "b"
+    ],
+    "modified": [
+      "a",
+      "b",
+      ""
+    ]
+  },
+  "results": [
+    {
+      "options": {"ignoreTrimWhitespace":true,"extendToSubwords":false},
+      "hitTimeout": false,
+      "changes": [
+        {"original":[3,3],"modified":[3,4],"innerChanges":[[2,2,2,2,2,2,3,1]]}
+      ]
+    },
+    {
+      "options": {"ignoreTrimWhitespace":false,"extendToSubwords":false},
+      "hitTimeout": false,
+      "changes": [
+        {"original":[3,3],"modified":[3,4],"innerChanges":[[2,2,2,2,2,2,3,1]]}
+      ]
+    }
+  ]
+}

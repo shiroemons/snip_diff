@@ -1,0 +1,28 @@
+{
+  "description": "左が空で右に行がある（空の側の早期の戻り）",
+  "input": {
+    "original": [
+      ""
+    ],
+    "modified": [
+      "added 1",
+      "added 2"
+    ]
+  },
+  "results": [
+    {
+      "options": {"ignoreTrimWhitespace":true,"extendToSubwords":false},
+      "hitTimeout": false,
+      "changes": [
+        {"original":[1,2],"modified":[1,3],"innerChanges":[[1,1,1,1,1,1,2,8]]}
+      ]
+    },
+    {
+      "options": {"ignoreTrimWhitespace":false,"extendToSubwords":false},
+      "hitTimeout": false,
+      "changes": [
+        {"original":[1,2],"modified":[1,3],"innerChanges":[[1,1,1,1,1,1,2,8]]}
+      ]
+    }
+  ]
+}
