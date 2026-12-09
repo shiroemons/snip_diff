@@ -1,0 +1,5 @@
+# 安定版の rustfmt で使える設定だけを置く。CI とローカルで `cargo fmt --all --check` を通す。
+style_edition = "2024"
+newline_style = "Unix"
+use_field_init_shorthand = true
+use_try_shorthand = true

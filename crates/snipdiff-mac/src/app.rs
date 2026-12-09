@@ -14,14 +14,14 @@ use objc2_foundation::{MainThreadMarker, NSSize, NSString};
 use crate::ffi;
 use crate::updater;
 
-/// AppDelegate が持つ状態。踏み台（ffi/app_delegate.rs）から渡される。
-pub struct AppState {
-    pub started: Instant,
+/// `AppDelegate` が持つ状態。踏み台（`ffi/app_delegate.rs`）から渡される。
+pub(crate) struct AppState {
+    pub(crate) started: Instant,
     window: OnceCell<Retained<NSWindow>>,
 }
 
 impl AppState {
-    pub fn new(started: Instant) -> Self {
+    pub(crate) const fn new(started: Instant) -> Self {
         Self {
             started,
             window: OnceCell::new(),
@@ -29,7 +29,7 @@ impl AppState {
     }
 }
 
-pub fn run(mtm: MainThreadMarker, started: Instant) {
+pub(crate) fn run(mtm: MainThreadMarker, started: Instant) {
     let app = NSApplication::sharedApplication(mtm);
     // バンドルなしで実行ファイルを直接起動した場合も、Dock とメニューバーを持つ通常のアプリにする。
     app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
@@ -43,7 +43,7 @@ pub fn run(mtm: MainThreadMarker, started: Instant) {
 }
 
 /// applicationDidFinishLaunching: から呼ばれる。
-pub fn did_finish_launching(state: &AppState, delegate: &ffi::app_delegate::AppDelegate) {
+pub(crate) fn did_finish_launching(state: &AppState, delegate: &ffi::app_delegate::AppDelegate) {
     let mtm = MainThreadMarker::from(delegate);
     let window = ffi::appkit::new_window(mtm, NSSize::new(1400.0, 900.0));
     window.setTitle(&NSString::from_str("SnipDiff"));
@@ -56,19 +56,16 @@ pub fn did_finish_launching(state: &AppState, delegate: &ffi::app_delegate::AppD
     window.displayIfNeeded();
     if state.window.set(window).is_err() {
         // applicationDidFinishLaunching: は 1 回しか呼ばれないので、ここには来ない。
-        eprintln!("ウィンドウを 2 回作ろうとした");
+        crate::diag::log!("ウィンドウを 2 回作ろうとした");
     }
     // 遅延 0 の予約はランループのタイマーなので、最初のフレームのコミットの後に動く（設計書 12 章）。
     ffi::appkit::perform_after_delay(mtm, delegate, sel!(firstFrameCommitted:), 0.0);
 }
 
 /// 最初のフレームを描いた後に呼ばれる。起動の経路から外したい処理はここから始める。
-pub fn first_frame_committed(state: &AppState, mtm: MainThreadMarker) {
+pub(crate) fn first_frame_committed(state: &AppState, mtm: MainThreadMarker) {
     if std::env::var_os("SNIPDIFF_PRINT_READY").is_some() {
-        println!(
-            "READY_MS={:.1}",
-            state.started.elapsed().as_secs_f64() * 1000.0
-        );
+        crate::diag::metric("READY_MS", state.started.elapsed().as_secs_f64() * 1000.0);
     }
     updater::start_after_first_frame(mtm);
 }
@@ -78,8 +75,10 @@ fn activate(mtm: MainThreadMarker) {
     if objc2::available!(macos = 14.0) {
         app.activate();
     } else {
-        // macOS 13 には activate がないため、非推奨の旧 API を使う。
-        #[allow(deprecated)]
+        #[expect(
+            deprecated,
+            reason = "macOS 13 には activate がないため、非推奨の旧 API を使う"
+        )]
         app.activateIgnoringOtherApps(true);
     }
 }

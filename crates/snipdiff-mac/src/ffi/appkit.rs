@@ -9,7 +9,7 @@ use objc2_foundation::{
 };
 
 /// 標準のスタイル（タイトル・閉じる・しまう・拡大縮小）のウィンドウを作る。
-pub fn new_window(mtm: MainThreadMarker, size: NSSize) -> Retained<NSWindow> {
+pub(crate) fn new_window(mtm: MainThreadMarker, size: NSSize) -> Retained<NSWindow> {
     // SAFETY: 下で setReleasedWhenClosed(false) にし、解放は Retained に任せる。
     let window = unsafe {
         NSWindow::initWithContentRect_styleMask_backing_defer(
@@ -30,7 +30,7 @@ pub fn new_window(mtm: MainThreadMarker, size: NSSize) -> Retained<NSWindow> {
 }
 
 /// nil ターゲット（レスポンダチェーン）へ action を送るメニュー項目を作る。
-pub fn new_menu_item(
+pub(crate) fn new_menu_item(
     mtm: MainThreadMarker,
     title: &str,
     action: Sel,
@@ -51,7 +51,12 @@ pub fn new_menu_item(
 /// target の selector を、メインスレッドのランループのタイマーで delay 秒後に呼ぶ。
 ///
 /// 呼ばれる側は、id 1 つを受けて戻り値のないメソッドとして定義しておくこと。
-pub fn perform_after_delay(_mtm: MainThreadMarker, target: &NSObject, selector: Sel, delay: f64) {
+pub(crate) fn perform_after_delay(
+    _mtm: MainThreadMarker,
+    target: &NSObject,
+    selector: Sel,
+    delay: f64,
+) {
     // SAFETY: メインスレッドから予約するので、メインスレッドのランループで呼ばれる。
     // selector は id 1 つを受けて戻り値のないメソッド（呼び出し側の取り決め）。
     unsafe { target.performSelector_withObject_afterDelay(selector, None, delay) };

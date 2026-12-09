@@ -1,4 +1,4 @@
-//! 行と文字の差分。Monaco 0.54 の DefaultLinesDiffComputer を移植する（設計書 3 章）。
+//! 行と文字の差分。Monaco 0.54 の `DefaultLinesDiffComputer` を移植する（設計書 3 章）。
 
 mod types;
 

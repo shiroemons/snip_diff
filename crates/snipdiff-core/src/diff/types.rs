@@ -11,7 +11,8 @@ pub struct LineRange {
 }
 
 impl LineRange {
-    pub fn new(start: u32, end_exclusive: u32) -> Self {
+    #[must_use]
+    pub const fn new(start: u32, end_exclusive: u32) -> Self {
         debug_assert!(start <= end_exclusive, "LineRange の始まりが終わりより後ろ");
         Self {
             start,
@@ -19,11 +20,13 @@ impl LineRange {
         }
     }
 
-    pub fn len(&self) -> u32 {
+    #[must_use]
+    pub const fn len(&self) -> u32 {
         self.end_exclusive - self.start
     }
 
-    pub fn is_empty(&self) -> bool {
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
         self.start == self.end_exclusive
     }
 }

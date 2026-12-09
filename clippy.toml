@@ -1,0 +1,9 @@
+# テストの中では、失敗をその場で示す unwrap・expect・出力を許す。
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-print-in-tests = true
+allow-dbg-in-tests = true
+
+# ドキュメントでバッククォートなしで書いてよい固有名詞（".." は clippy の既定の一覧を残す指定）。
+# コードの識別子（NSString・DefaultLinesDiffComputer など）はバッククォートで囲む。
+doc-valid-idents = ["SnipDiff", "AppKit", "TextKit", "VoiceOver", "GitHub", "macOS", ".."]

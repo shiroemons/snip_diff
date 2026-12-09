@@ -1,4 +1,4 @@
-//! NSApplication のデリゲート。踏み台だけを置き、中身は crate::app に渡す。
+//! `NSApplication` のデリゲート。踏み台だけを置き、中身は `crate::app` に渡す。
 
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
@@ -16,7 +16,7 @@ define_class!(
     #[unsafe(super = NSObject)]
     #[thread_kind = MainThreadOnly]
     #[ivars = AppState]
-    pub struct AppDelegate;
+    pub(crate) struct AppDelegate;
 
     // SAFETY: NSObjectProtocol に追加の要件はない。
     unsafe impl NSObjectProtocol for AppDelegate {}
@@ -48,7 +48,7 @@ define_class!(
 );
 
 impl AppDelegate {
-    pub fn new(mtm: MainThreadMarker, state: AppState) -> Retained<Self> {
+    pub(crate) fn new(mtm: MainThreadMarker, state: AppState) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(state);
         // SAFETY: NSObject の init は引数なしで自身を返す。
         unsafe { msg_send![super(this), init] }

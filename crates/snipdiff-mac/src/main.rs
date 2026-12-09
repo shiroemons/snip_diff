@@ -1,12 +1,15 @@
 //! SnipDiff の macOS アプリ本体（純 AppKit）。
 //!
-//! unsafe は ffi/ だけに置く。define_class! のクラスは ffi/ の薄い踏み台にし、
-//! 中身は安全な側（app など）の関数に渡す（設計書 14 章）。
-
-#![deny(unsafe_code)]
+//! unsafe は `ffi/` だけに置く（ワークスペースの lint で `unsafe_code` を deny にしている）。
+//! `define_class!` のクラスは `ffi/` の薄い踏み台にし、中身は安全な側（app など）の関数に渡す
+//! （設計書 14 章）。
 
 mod app;
-#[allow(unsafe_code)]
+mod diag;
+#[expect(
+    unsafe_code,
+    reason = "objc2 の unsafe な呼び出しとクラス定義を ffi/ に閉じ込めるため"
+)]
 mod ffi;
 mod updater;
 
