@@ -68,8 +68,13 @@ impl TextPane {
         layout: &NSLayoutManager,
     ) -> Self {
         let storage = NSTextStorage::new();
-        // 表示範囲だけをレイアウトする。2 万行で全文のレイアウトを待たないため。
-        layout.setAllowsNonContiguousLayout(true);
+        // 入力ペインは表示範囲だけをレイアウトする（非連続レイアウト）。2 万行で全文の
+        // レイアウトを待たないため。
+        // 差分ペインは先頭から順にレイアウトする。非連続レイアウトでは、まだレイアウトして
+        // いない行の位置と文書の高さが推定値になり、すき間の多い差分では推定が数千 pt
+        // ずれて、スクロール同期で左右の行がそろわない。連続レイアウトにしても、2 万行の
+        // 末尾を表示したまま先頭近くを打鍵したときの遅れは変わらなかった。
+        layout.setAllowsNonContiguousLayout(editable);
         storage.addLayoutManager(layout);
         let container = NSTextContainer::initWithSize(
             NSTextContainer::alloc(),
@@ -249,10 +254,15 @@ impl DiffPane {
 
     /// 段（小数）が表示の上端に来るようにスクロールする。
     fn scroll_to_row(&self, row: f64, x: f64) {
-        let Some(chars) = self.with_geometry(|geometry| geometry.chars_at_row(row)) else {
+        let height = self.pane.scroll.contentView().bounds().size.height;
+        // 移動先で表示の下端に来る行までレイアウトしてから位置を読む。連続レイアウトでは
+        // 文書の高さがレイアウトした所までしかないので、上端の行だけをレイアウトすると、
+        // 末尾へ飛んだときに最後の 1 画面分が足りずにスクロールが止まる。
+        let Some(chars) = self
+            .with_geometry(|geometry| geometry.chars_at_row(row + height / geometry.line_height))
+        else {
             return;
         };
-        // 移動先の行をレイアウトしてから位置を読む（非連続レイアウトの推定の位置でずれないように）。
         self.layout.ensureLayoutForCharacterRange(chars);
         let Some(y) = self.with_geometry(|geometry| geometry.y_of_row(row)) else {
             return;

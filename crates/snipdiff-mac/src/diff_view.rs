@@ -182,7 +182,9 @@ impl Geometry<'_> {
     /// y の位置にある段（小数）。スクロール同期で、表示の上端の段を求めるのに使う。
     pub(crate) fn row_at_y(&self, y: f64) -> f64 {
         let render = self.render;
-        let line = if self.layout.numberOfGlyphs() == 0 {
+        // 空かどうかはテキストで見る。numberOfGlyphs は全文のグリフを作らせるので、連続
+        // レイアウトでは差し替えのたびに 2 万行で約 30ms かかる。
+        let line = if render.text.is_empty() {
             1
         } else {
             let point = NSPoint::new(0.0, y - self.origin.y);
