@@ -6,11 +6,13 @@
 //! |---|---|
 //! | `SNIPDIFF_BENCH_LEFT`・`SNIPDIFF_BENCH_RIGHT` | 最初のフレームの後に左右の入力に読み込み、差分が描かれるまでを `DIFF_MS` に出す |
 //! | `SNIPDIFF_E2E=typing` | 読み込みの後に 50 打鍵し、打鍵ごとの `KEY_MS`・`ECHO_MS` と p50・p95 を出して終了する |
+//! | `SNIPDIFF_TYPING_WAIT=echo` | `typing` で、差分を待たずに、入力ペインに文字が描かれたら次の打鍵へ進む（`ECHO_MS` だけを出す）。全面置換のデータと組み合わせると、差分の計算中に打ち続ける。打った時点で差分が計算中だった数を `ECHO_BUSY_COUNT` に出す |
+//! | `SNIPDIFF_E2E=scroll` | 読み込みの後に、差分ペインを先頭から 3 段ずつ 300 回、次に先頭から 1 画面ずつ末尾までスクロールし、1 回ごとの時間の p50・p95・最大を `SCROLL_LINE_*`・`SCROLL_PAGE_*` に出して終了する。1 回の時間は、スクロールの処理（新しく見えた行のレイアウトと右の同期）と、それで起きたテキストビューの `drawRect:` の時間の和（レイヤーの合成とウィンドウサーバーの時間は含まない）。動いたのに描画が起きなかった回の数を `SCROLL_UNDRAWN_COUNT` に出す |
 //! | `SNIPDIFF_E2E=align` | 読み込みの後に差分ビューの末尾へ飛び、左右の同じ段の y の差を `ALIGN_DY` に出して終了する |
 //! | `SNIPDIFF_E2E=snapshot` | 読み込みの後にウィンドウの中身をライトとダークで `SNIPDIFF_SNAPSHOT_DIR` に PNG で書き出して終了する |
 //! | `SNIPDIFF_E2E=highlight` | 読み込みの後に言語を JavaScript にし、表示範囲に色が付いて描かれるまでを `HL_VISIBLE_MS`、左右の全行を解析し終えるまでを `HL_FULL_MS`、結果を受け取ったときのメインスレッドの処理の最長を `HL_MAIN_MAX_MS` に出して終了する。`SNIPDIFF_HIGHLIGHT_AT=end` なら、先に入力と差分ペインを末尾までスクロールする |
 //! | `SNIPDIFF_E2E=crlf` | 読み込みの後に、左の入力の末尾へ CRLF の文字列を ⌘V と同じ道で貼り付け、1 文字打ってから ⌘Z を 2 回する。貼り付けが LF に直ったか（`CRLF_PASTED`）、1 回目の取り消しで打った文字だけが戻るか（`CRLF_UNDO_TYPING`）、2 回目で貼り付けの前に戻るか（`CRLF_UNDO_PASTE`）を 1 か 0 で出し、全部が 1 なら `CRLF_SCENARIO=1` を出して終了する |
-//! | `SNIPDIFF_LANGUAGE=javascript` | `snapshot` で、読み込みの後に言語を JavaScript にしてから書き出す |
+//! | `SNIPDIFF_LANGUAGE=javascript` | `highlight` 以外の台本で、読み込みの後に言語を JavaScript にしてから進める |
 //! | `SNIPDIFF_HIGHLIGHT_NEXT` | `highlight` で、全行を解析し終えるたびに右の入力をこのパスの並び（`:` 区切り）の次のファイルに差し替え、差し替えてから左右の全行を解析し終えるまで（差分の計算を含む）を `HL_NEXT_FULL_MS` に出す。同じプロセスで操作を続けた後のメモリを測るために使う |
 //! | `SNIPDIFF_HOLD_MS` | `highlight` で、最後の結果を出してから終了するまで待つ時間（ms）。待つ間に外から footprint を測る（待つときは `HL_HOLDING=1` を出す） |
 //!
@@ -58,6 +60,11 @@ const BURSTS: u32 = 2;
 const BURST_TEXT: &str = "abcde";
 /// 外観を切り替えてから画像を書き出すまでの待ち（描き直しが済むまで）。
 const SNAPSHOT_SETTLE: Duration = Duration::from_millis(300);
+/// 行ずつのスクロールの 1 回の量（段）と回数。量はマウスのホイールの 1 目盛り（3 行）。
+const SCROLL_LINE_ROWS: f64 = 3.0;
+const SCROLL_LINE_STEPS: u32 = 300;
+/// 1 回のスクロールの後、次を動かすまでの間。120Hz の 1 フレームより長くし、前の描画の後始末を済ませる。
+const SCROLL_INTERVAL: Duration = Duration::from_millis(10);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Scenario {
@@ -67,6 +74,26 @@ enum Scenario {
     Snapshot,
     Highlight,
     Crlf,
+    Scroll,
+}
+
+/// スクロールの台本の段階。
+#[derive(Clone, Copy, Debug)]
+enum ScrollPhase {
+    /// 行ずつ。残りの回数を持つ。
+    Lines(u32),
+    /// 1 画面ずつ、末尾まで。
+    Pages,
+}
+
+/// 計っている 1 回のスクロール。
+#[derive(Clone, Copy, Debug)]
+struct ScrollWait {
+    /// スクロールの処理（新しく見えた行のレイアウトと、右の同期）の時間。
+    handling: Duration,
+    /// その後に起きた描画（テキストビューの `drawRect:`）の時間の和と回数。
+    drawing: Duration,
+    draws: u32,
 }
 
 /// 打鍵の台本の 1 つ分。左の入力の `line` 行目の先頭で `text` を打つ。
@@ -114,6 +141,17 @@ struct Driver {
     echo: Option<(Instant, usize)>,
     keys: Vec<Duration>,
     echoes: Vec<Duration>,
+    /// 差分を待たずに、文字が描かれたら次の打鍵へ進む（`SNIPDIFF_TYPING_WAIT=echo`）。
+    echo_only: bool,
+    /// 打った時点で差分が計算中だった打鍵の数。
+    busy_strokes: u32,
+    /// スクロールの 1 回ごとの時間（行ずつ、1 画面ずつ）。
+    scroll_lines: Vec<Duration>,
+    scroll_pages: Vec<Duration>,
+    /// 計っている 1 回のスクロール。
+    scroll: Option<ScrollWait>,
+    /// 動いたのに描画が起きなかったスクロールの数（描画の時間を取れなかった回）。
+    scroll_undrawn: u32,
     /// ハイライトの計測（`highlight` の台本）。言語を選ぶまでは `None`。
     highlight: Option<HighlightRun>,
     /// 全行を解析し終えるたびに、右の入力を差し替えるファイル（`SNIPDIFF_HIGHLIGHT_NEXT`）。
@@ -140,6 +178,7 @@ pub(crate) fn start(mtm: MainThreadMarker) {
         Ok("snapshot") => Scenario::Snapshot,
         Ok("highlight") => Scenario::Highlight,
         Ok("crlf") => Scenario::Crlf,
+        Ok("scroll") => Scenario::Scroll,
         _ => Scenario::Load,
     };
     let (left, right) = match (
@@ -175,6 +214,12 @@ pub(crate) fn start(mtm: MainThreadMarker) {
         echo: None,
         keys: Vec::new(),
         echoes: Vec::new(),
+        echo_only: std::env::var("SNIPDIFF_TYPING_WAIT").as_deref() == Ok("echo"),
+        busy_strokes: 0,
+        scroll_lines: Vec::new(),
+        scroll_pages: Vec::new(),
+        scroll: None,
+        scroll_undrawn: 0,
         highlight: None,
         highlight_next: std::env::var_os("SNIPDIFF_HIGHLIGHT_NEXT")
             .map_or_else(VecDeque::new, |paths| {
@@ -315,16 +360,25 @@ fn finish_measurement(drawing: Drawing) {
         WaitingKind::Load => SETTLE,
         WaitingKind::Key => Duration::ZERO,
     };
+    // highlight の台本は、言語を選ぶ時刻を起点にするので自分で選ぶ。
+    if waiting.kind == WaitingKind::Load
+        && scenario != Some(Scenario::Highlight)
+        && std::env::var("SNIPDIFF_LANGUAGE").as_deref() == Ok("javascript")
+    {
+        with_current(|controller| controller.set_language(Some(Language::JavaScript)));
+    }
     match scenario {
         Some(Scenario::Typing) => after(delay, next_stroke),
         Some(Scenario::Align) if waiting.kind == WaitingKind::Load => {
             after(SETTLE, check_alignment);
         }
         Some(Scenario::Snapshot) if waiting.kind == WaitingKind::Load => {
-            if std::env::var("SNIPDIFF_LANGUAGE").as_deref() == Ok("javascript") {
-                with_current(|controller| controller.set_language(Some(Language::JavaScript)));
-            }
             after(SETTLE, || take_snapshot(false));
+        }
+        Some(Scenario::Scroll) if waiting.kind == WaitingKind::Load => {
+            after(SETTLE, || {
+                scroll_step(ScrollPhase::Lines(SCROLL_LINE_STEPS));
+            });
         }
         Some(Scenario::Highlight) if waiting.kind == WaitingKind::Load => {
             after(SETTLE, start_highlight);
@@ -446,8 +500,16 @@ fn report_check(name: &str, passed: bool) {
     metric(name, f64::from(u8::from(passed)));
 }
 
-/// 入力のテキストビューが描かれた直後に呼ばれる。打鍵の文字が入っていれば、描画までの時間を記録する。
-pub(crate) fn view_drawn(view: &SnipTextView) {
+/// テキストビュー（入力と差分のどちらも）が描かれた直後に呼ばれる。`drawing` はその `drawRect:` の時間。
+///
+/// スクロールを計っている間は、描画の時間を足す。打鍵の文字が入力に入っていれば、描画までの時間を記録する。
+pub(crate) fn view_drawn(view: &SnipTextView, drawing: Duration) {
+    DRIVER.with_borrow_mut(|driver| {
+        if let Some(wait) = driver.as_mut().and_then(|driver| driver.scroll.as_mut()) {
+            wait.drawing += drawing;
+            wait.draws += 1;
+        }
+    });
     let Some((started, before)) = DRIVER.with_borrow(|driver| driver.as_ref()?.echo) else {
         return;
     };
@@ -457,12 +519,15 @@ pub(crate) fn view_drawn(view: &SnipTextView) {
     }
     let echo = started.elapsed();
     metric("ECHO_MS", ms(echo));
-    DRIVER.with_borrow_mut(|driver| {
-        if let Some(driver) = driver.as_mut() {
-            driver.echo = None;
-            driver.echoes.push(echo);
-        }
+    let echo_only = DRIVER.with_borrow_mut(|driver| {
+        let driver = driver.as_mut()?;
+        driver.echo = None;
+        driver.echoes.push(echo);
+        Some(driver.echo_only)
     });
+    if echo_only == Some(true) {
+        after(Duration::ZERO, next_stroke);
+    }
 }
 
 /// 次の打鍵へ進む。台本が終わったら集計を出して終了する。
@@ -495,16 +560,20 @@ fn type_stroke(text: &'static str) {
     with_current(|controller| {
         if rest.is_empty() {
             let (left, right) = controller.input_lengths();
+            let busy = controller.diff_in_flight();
             let now = Instant::now();
             DRIVER.with_borrow_mut(|driver| {
                 if let Some(driver) = driver.as_mut() {
                     driver.echo = Some((now, left));
-                    driver.waiting = Some(Waiting {
-                        started: now,
-                        lengths: (left + character.len_utf16(), right),
-                        target: None,
-                        kind: WaitingKind::Key,
-                    });
+                    driver.busy_strokes += u32::from(busy);
+                    if !driver.echo_only {
+                        driver.waiting = Some(Waiting {
+                            started: now,
+                            lengths: (left + character.len_utf16(), right),
+                            target: None,
+                            kind: WaitingKind::Key,
+                        });
+                    }
                 }
             });
         }
@@ -575,6 +644,88 @@ fn check_alignment() {
             terminate(mtm);
         }
     });
+}
+
+/// 差分ペインを 1 回スクロールして描き終えるまでを測り、次の 1 回を予約する。
+fn scroll_step(phase: ScrollPhase) {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let mut rows = SCROLL_LINE_ROWS;
+    if matches!(phase, ScrollPhase::Pages) {
+        with_current(|controller| rows = controller.diff_visible_rows().unwrap_or(0.0));
+    }
+    let mut moved = false;
+    let started = Instant::now();
+    with_current(|controller| moved = controller.scroll_diff_by_rows(rows));
+    let handling = started.elapsed();
+    if !moved {
+        match phase {
+            ScrollPhase::Lines(_) => start_page_scroll(),
+            ScrollPhase::Pages => finish_scroll(mtm),
+        }
+        return;
+    }
+    // 描画はこの処理の後、ランループの表示の段階で起きる。間を置いてから、その間の描画の時間を足す。
+    DRIVER.with_borrow_mut(|driver| {
+        if let Some(driver) = driver.as_mut() {
+            driver.scroll = Some(ScrollWait {
+                handling,
+                drawing: Duration::ZERO,
+                draws: 0,
+            });
+        }
+    });
+    after(SCROLL_INTERVAL, move || finish_scroll_step(phase));
+}
+
+/// 1 回のスクロールの時間（スクロールの処理と、それで起きた描画の和）を記録し、次へ進む。
+fn finish_scroll_step(phase: ScrollPhase) {
+    DRIVER.with_borrow_mut(|driver| {
+        let Some(driver) = driver.as_mut() else {
+            return;
+        };
+        let Some(wait) = driver.scroll.take() else {
+            return;
+        };
+        if wait.draws == 0 {
+            driver.scroll_undrawn += 1;
+            return;
+        }
+        let total = wait.handling + wait.drawing;
+        match phase {
+            ScrollPhase::Lines(_) => driver.scroll_lines.push(total),
+            ScrollPhase::Pages => driver.scroll_pages.push(total),
+        }
+    });
+    match phase {
+        ScrollPhase::Lines(left) if left > 1 => scroll_step(ScrollPhase::Lines(left - 1)),
+        ScrollPhase::Lines(_) => start_page_scroll(),
+        ScrollPhase::Pages => scroll_step(ScrollPhase::Pages),
+    }
+}
+
+/// 先頭へ戻してから、1 画面ずつ末尾まで動かす。戻したときの描画は測らない。
+fn start_page_scroll() {
+    with_current(|controller| {
+        controller.scroll_diff_by_rows(f64::MIN);
+    });
+    after(SETTLE, || scroll_step(ScrollPhase::Pages));
+}
+
+fn finish_scroll(mtm: MainThreadMarker) {
+    metric(
+        "APP_ACTIVE",
+        f64::from(u8::from(NSApplication::sharedApplication(mtm).isActive())),
+    );
+    DRIVER.with_borrow_mut(|driver| {
+        if let Some(driver) = driver.as_mut() {
+            report_percentiles("SCROLL_LINE", &mut driver.scroll_lines);
+            report_percentiles("SCROLL_PAGE", &mut driver.scroll_pages);
+            metric("SCROLL_UNDRAWN_COUNT", f64::from(driver.scroll_undrawn));
+        }
+    });
+    terminate(mtm);
 }
 
 /// ハイライトの計測の途中経過。
@@ -794,6 +945,7 @@ fn finish(mtm: MainThreadMarker) {
         if let Some(driver) = driver.as_mut() {
             report_percentiles("KEY", &mut driver.keys);
             report_percentiles("ECHO", &mut driver.echoes);
+            metric("ECHO_BUSY_COUNT", f64::from(driver.busy_strokes));
         }
     });
     terminate(mtm);
@@ -805,7 +957,7 @@ fn report_percentiles(name: &str, samples: &mut [Duration]) {
         &format!("{name}_COUNT"),
         u32::try_from(samples.len()).map_or(f64::NAN, f64::from),
     );
-    for (label, percent) in [("P50", 50), ("P95", 95)] {
+    for (label, percent) in [("P50", 50), ("P95", 95), ("MAX", 100)] {
         if let Some(value) = nearest_rank(samples, percent) {
             metric(&format!("{name}_{label}_MS"), ms(value));
         }

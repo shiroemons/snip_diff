@@ -47,13 +47,16 @@ define_class!(
             })
         }
 
-        // 計測用。入力ペインに文字が描かれた時刻を取る（設計書 16 章の「入力ペインの描画」）。
+        // 計測用。入力ペインに文字が描かれた時刻と、描画の時間を取る（設計書 16 章の「入力ペインの描画」と
+        // 「スクロール」）。
         #[cfg(feature = "e2e-driver")]
         #[unsafe(method(drawRect:))]
         fn draw_rect(&self, dirty: NSRect) {
+            let started = std::time::Instant::now();
             // SAFETY: 親クラスの同じメソッドを、受け取った引数のまま呼ぶ。
             unsafe { msg_send![super(self), drawRect: dirty] }
-            guarded("drawRect:", || crate::e2e::view_drawn(self));
+            let drawing = started.elapsed();
+            guarded("drawRect:", || crate::e2e::view_drawn(self, drawing));
         }
     }
 );

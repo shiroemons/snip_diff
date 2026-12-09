@@ -275,8 +275,7 @@ impl DiffPane {
     }
 
     /// 新しい世代を表示する。変わった行だけを差し替え、すき間と装飾が変わった行を描き直す
-    /// （設計書 4 章の差し替えの取り決め）。
-    /// 新しい世代を表示する。描き直しを頼んだら真を返す。
+    /// （設計書 4 章の差し替えの取り決め）。描き直しを頼んだら真を返す。
     fn show(&self, new: PaneRender, style: &TextStyle) -> bool {
         let old = self.layout.render();
         let update = diff_pane(&old.model, old.pane_text(), &new.model, new.pane_text());
@@ -750,6 +749,33 @@ impl WindowController {
     pub(crate) fn scroll_diff_to_end(&self) {
         let view = &self.original.pane.view;
         view.scrollRangeToVisible(NSRange::new(self.original.pane.storage.length(), 0));
+    }
+
+    /// ワーカーに送った入力のうち、まだ表示していない世代があるか（差分の計算中か）。
+    pub(crate) fn diff_in_flight(&self) -> bool {
+        self.submitted.get() > self.displayed.get()
+    }
+
+    /// 差分ペインの表示の高さ（段の数）。
+    pub(crate) fn diff_visible_rows(&self) -> Option<f64> {
+        let height = self.original.pane.scroll.contentView().bounds().size.height;
+        self.original
+            .with_geometry(|geometry| height / geometry.line_height)
+    }
+
+    /// 左の差分ペインの上端を `rows` 段だけ動かす（右はスクロール同期で付いてくる）。上端が動いたら真を返す。
+    ///
+    /// 利用者のスクロールと同じく、左の境界の変化の通知で右を合わせる。描画はこの後、ランループの
+    /// 表示の段階で起きる（レイヤーを持つビューでは `displayIfNeeded` を呼んでもその場では描かれなかった）。
+    pub(crate) fn scroll_diff_by_rows(&self, rows: f64) -> bool {
+        let pane = &self.original;
+        let Some(top) = pane.top_row() else {
+            return false;
+        };
+        let x = pane.pane.scroll.contentView().bounds().origin.x;
+        pane.scroll_to_row((top + rows).max(0.0), x);
+        pane.top_row()
+            .is_some_and(|now| (now - top).abs() > f64::EPSILON)
     }
 
     /// 左右の入力ペインを末尾までスクロールする。
