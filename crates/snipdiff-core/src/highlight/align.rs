@@ -71,6 +71,8 @@ fn anchors(original: &[&[u16]], modified: &[&[u16]]) -> Vec<[usize; 2]> {
             entry.3 = at;
         }
     }
+    // HashMap を走査する順は決まらないが、残る組は右の位置がすべて違う（右に 1 回だけ出る行）ので、
+    // 右の位置で並べ直せば順は決まる。
     let mut pairs: Vec<[usize; 2]> = seen
         .into_values()
         .filter(|&(left, right, ..)| left == 1 && right == 1)
@@ -185,8 +187,8 @@ mod tests {
         assert_eq!(found.iter().map(|run| run.2).sum::<u32>(), 2);
         assert!(
             found
-                .windows(2)
-                .all(|pair| pair[0].0 < pair[1].0 && pair[0].1 < pair[1].1)
+                .array_windows::<2>()
+                .all(|[before, after]| before.0 < after.0 && before.1 < after.1)
         );
     }
 
