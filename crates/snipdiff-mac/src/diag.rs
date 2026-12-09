@@ -3,7 +3,7 @@
 //! 出力先をこの 1 か所に集め、clippy の `print_stdout` と `print_stderr` の例外もここだけにする。
 
 use std::fmt::Arguments;
-use std::io::Write as _;
+use std::io::{self, Write as _};
 
 /// 計測の値を `NAME=12.3` の形で標準出力に出す。
 #[expect(
@@ -13,15 +13,18 @@ use std::io::Write as _;
 pub(crate) fn metric(name: &str, ms: f64) {
     println!("{name}={ms:.1}");
     // ハーネスはパイプで読むので、行ごとに確実に届ける。
-    if let Err(error) = std::io::stdout().flush() {
+    if let Err(error) = io::stdout().flush() {
         write_log(format_args!("計測の値 {name} を書き出せなかった: {error}"));
     }
 }
 
 /// ログを標準エラーに出す。
-#[expect(clippy::print_stderr, reason = "ログの出力先をここに集めているため")]
+///
+/// 書けなくても panic しない。GCD の踏み台（ffi/apply.rs）など、C のフレームの上で panic を捕まえた
+/// 後にも呼ぶので、ここで panic すると libdispatch のフレームへ巻き戻しが抜けるため（`eprintln!` は
+/// 書けないと panic する）。書けなかったログは報告する先がないので捨てる。
 pub(crate) fn write_log(message: Arguments<'_>) {
-    eprintln!("{message}");
+    let _unreported = writeln!(io::stderr().lock(), "{message}");
 }
 
 /// `format!` と同じ書き方でログを出す。
