@@ -320,7 +320,10 @@ impl WindowController {
     /// ワーカーのスレッドを作れなかったときは、そのエラーを返す。
     pub(crate) fn new(mtm: MainThreadMarker, window: Retained<NSWindow>) -> io::Result<Rc<Self>> {
         let engine = Engine::spawn("snipdiff-diff", compute::compute, deliver)?;
-        let style = TextStyle::new(text_style::DEFAULT_FONT_SIZE);
+        let style = TextStyle::new(
+            text_style::DEFAULT_FONT_SIZE,
+            diff_view::DEFAULT_DRAW_OPTIONS.tab_size,
+        );
         let palette = Rc::new(Palette::new());
         let controller = Rc::new_cyclic(|this| {
             let before = InputPane::new(mtm, &style, Side::Original, Weak::clone(this));
