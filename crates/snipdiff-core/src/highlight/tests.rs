@@ -4,7 +4,8 @@ use std::sync::{Arc, LazyLock};
 
 use syntect::parsing::{SyntaxReference, SyntaxSet};
 
-use super::document::{Document, LineTokens, MAX_LINE_LEN, Tokenizer};
+use super::align::matching_runs;
+use super::document::{Document, LineTokens, MAX_LINE_LEN, Peer, Tokenizer};
 use super::session::load_syntaxes;
 use super::styles::{Highlighters, StyleResolver, Themes};
 use super::theme::Rgb;
@@ -76,7 +77,27 @@ impl Harness {
     fn advance_all(&mut self, document: &mut Document) {
         self.with(|tokenizer| {
             document
-                .advance(tokenizer, u32::MAX, &InfiniteTimeout)
+                .advance(tokenizer, u32::MAX, None, &InfiniteTimeout)
+                .expect("取り消さない");
+        });
+    }
+
+    /// `document` を、`source`（もう片側）の結果を借りながら最後まで解析する。`slot` は借りる側の添字。
+    fn advance_borrowing(&mut self, document: &mut Document, source: &Document, slot: usize) {
+        let (own, other) = (document.line_texts(), source.line_texts());
+        let runs = if slot == 0 {
+            matching_runs(&own, &other)
+        } else {
+            matching_runs(&other, &own)
+        };
+        let peer = Peer {
+            document: source,
+            runs: &runs,
+            slot,
+        };
+        self.with(|tokenizer| {
+            document
+                .advance(tokenizer, u32::MAX, Some(peer), &InfiniteTimeout)
                 .expect("取り消さない");
         });
     }
@@ -256,7 +277,7 @@ fn 行の中身だけを変えたら_収束した後の行は解析し直さな�
     let expected = harness.fresh(&after);
     assert_eq!(*document.lines(), expected, "最初から解析した結果と同じ");
     assert!(document.is_complete(), "最後まで解析済みに戻る");
-    // 手前の保存点（最大 32 行前）から、編集の後の次の保存点まで。全 361 行は解析し直さない。
+    // 手前の保存点（最大 16 行前）から、編集の後の次の保存点まで。全 361 行は解析し直さない。
     assert!(
         harness.tokenized - expected.len() <= 70,
         "解析し直した行: {}",
@@ -282,7 +303,7 @@ fn 行を足しても_ずれた保存点で収束して後ろの行は解析し�
         harness.fresh(&after),
         "最初から解析した結果と同じ"
     );
-    // 先頭の保存点から、1 行ずれた次の保存点（33 行目）まで。
+    // 先頭の保存点から、1 行ずれた次の保存点（17 行目）まで。
     assert!(reparsed <= 40, "解析し直した行: {reparsed}");
 }
 
@@ -344,7 +365,7 @@ fn 収束する前に次の編集が来ても_最初から解析した結果と�
     document.set_text(utf16(&first));
     harness.with(|tokenizer| {
         document
-            .advance(tokenizer, 5, &InfiniteTimeout)
+            .advance(tokenizer, 5, None, &InfiniteTimeout)
             .expect("取り消さない");
     });
     document.set_text(utf16(&second));
@@ -374,7 +395,7 @@ fn 取り消されたら行の切れ目で止まり_次は続きから解析す�
     let cancel = CancelAfter {
         remaining: Cell::new(50),
     };
-    let stopped = harness.with(|tokenizer| document.advance(tokenizer, u32::MAX, &cancel));
+    let stopped = harness.with(|tokenizer| document.advance(tokenizer, u32::MAX, None, &cancel));
     assert_eq!(stopped, Err(Cancelled), "取り消しで止まる");
     assert!(!document.is_complete(), "途中で止まっている");
     assert_eq!(harness.tokenized, 50, "取り消されるまでの行だけを解析した");
@@ -439,6 +460,134 @@ fn 範囲の結果は変わらなければ同じ_arc_を指す() {
     assert!(
         Arc::ptr_eq(&old[30], &new[30]),
         "編集より後ろの行も同じ Arc"
+    );
+}
+
+#[test]
+fn 左と同じ内容の行は左の結果を借り_変えた行の前後だけを解析する() {
+    let mut harness = Harness::new();
+    let original = sample(40);
+    let modified = replace_line(&original, 200, "    const s = \"右だけ\";");
+    let mut left = Document::new(utf16(&original), javascript());
+    harness.advance_all(&mut left);
+    harness.tokenized = 0;
+
+    let mut right = Document::new(utf16(&modified), javascript());
+    harness.advance_borrowing(&mut right, &left, 1);
+
+    let reparsed = harness.tokenized;
+    assert_eq!(
+        *right.lines(),
+        harness.fresh(&modified),
+        "最初から解析した結果と同じ"
+    );
+    assert!(right.is_complete(), "最後まで解析済み");
+    // 変えた行の手前の保存点から、変えた行の後の左の次の保存点まで。全 361 行は解析しない。
+    assert!(reparsed <= 40, "解析した行: {reparsed}");
+    assert!(
+        Arc::ptr_eq(&left.lines()[300], &right.lines()[300]),
+        "借りた行は左の結果を共有する"
+    );
+}
+
+#[test]
+fn 行がずれても借り_借りた後の編集も前の結果へ収束する() {
+    let mut harness = Harness::new();
+    let modified = sample(40);
+    let original = modified.replacen('\n', "\nconst added = 1;\nlet more = 2;\n", 3);
+    let mut right = Document::new(utf16(&modified), javascript());
+    harness.advance_all(&mut right);
+    harness.tokenized = 0;
+
+    // 左が後から入った（右の結果を左が借りる）。
+    let mut left = Document::new(utf16(&original), javascript());
+    harness.advance_borrowing(&mut left, &right, 0);
+    let borrowed = harness.tokenized;
+    assert_eq!(*left.lines(), harness.fresh(&original), "借りた結果");
+    assert!(borrowed < 60, "解析した行: {borrowed}");
+
+    // 借りて写した保存点から解析し直し、編集の後で前の結果へ収束する。
+    harness.tokenized = 0;
+    let edited = replace_line(&original, 250, "    let edited = 3;");
+    left.set_text(utf16(&edited));
+    harness.advance_all(&mut left);
+    let reparsed = harness.tokenized;
+    assert_eq!(*left.lines(), harness.fresh(&edited), "借りた後の編集");
+    assert!(reparsed <= 70, "解析し直した行: {reparsed}");
+}
+
+#[test]
+fn 状態が変わる編集の後は借りずに解析し_最初から解析した結果と同じになる() {
+    let mut harness = Harness::new();
+    let original = sample(10);
+    let modified = replace_line(&original, 3, "    /* 閉じない");
+    let mut left = Document::new(utf16(&original), javascript());
+    harness.advance_all(&mut left);
+
+    let mut right = Document::new(utf16(&modified), javascript());
+    harness.advance_borrowing(&mut right, &left, 1);
+    assert_eq!(*right.lines(), harness.fresh(&modified));
+}
+
+#[test]
+fn 相手の解析が届いていない行は借りない() {
+    let mut harness = Harness::new();
+    let text = sample(40);
+    let mut left = Document::new(utf16(&text), javascript());
+    harness.with(|tokenizer| {
+        left.advance(tokenizer, 100, None, &InfiniteTimeout)
+            .expect("取り消さない");
+    });
+    harness.tokenized = 0;
+
+    let mut right = Document::new(utf16(&text), javascript());
+    harness.advance_borrowing(&mut right, &left, 1);
+    let parsed = harness.tokenized;
+    assert_eq!(*right.lines(), harness.fresh(&text));
+    // 左が解析した 100 行は借り、残りは自分で解析する。
+    let lines = right.lines().len();
+    assert_eq!(parsed, lines - 100, "解析した行");
+}
+
+#[test]
+fn セッションは左右が同じ行で片側の結果を共有する() {
+    let text = sample(40);
+    let mut session = Session::new();
+    let head = 0..1;
+    let mut last: [Option<HighlightResult>; 2] = [None, None];
+    let request = |original: &str, modified: &str| HighlightRequest {
+        language: Some(Language::JavaScript),
+        original: utf16(original),
+        modified: utf16(modified),
+        visible: [vec![head.clone()], vec![head.clone()]],
+    };
+    let mut keep = |result: HighlightResult| {
+        let slot = usize::from(result.side == Side::Modified);
+        last[slot] = Some(result);
+    };
+    // 右を先に解析し終え、後から左に同じ内容を入れる。
+    session
+        .run(request("", &text), &InfiniteTimeout, &mut keep)
+        .expect("取り消さない");
+    session
+        .run(request(&text, &text), &InfiniteTimeout, &mut keep)
+        .expect("取り消さない");
+
+    let [Some(left), Some(right)] = last else {
+        panic!("左右とも結果を渡す");
+    };
+    assert!(left.complete && right.complete, "解析し終えている");
+    let shared = left
+        .lines
+        .iter()
+        .zip(right.lines.iter())
+        .filter(|(left, right)| Arc::ptr_eq(left, right))
+        .count();
+    // 表示範囲を仮に塗った先頭の行と、右の保存点に届くまでの行だけは左で解析する。
+    assert!(
+        shared + 40 >= left.lines.len(),
+        "共有した行: {shared} / {}",
+        left.lines.len()
     );
 }
 

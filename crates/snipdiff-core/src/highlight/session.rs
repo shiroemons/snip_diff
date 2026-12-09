@@ -2,13 +2,16 @@
 //!
 //! 左右の入力の解析状態をジョブの間で持ち続け、入力が変わるたびに変わった行から解析し直す。
 //! 表示範囲を先に仮に塗り、残りを先頭から左右交互に少しずつ進めて、そのたびに結果を渡す。
+//! 左右で同じ内容の行が続く範囲は、先に解析した側の結果を借りる。差分ツールの左右はほとんど同じ
+//! 内容なので、借りれば全行の解析は片側分に近づく。
 
 use std::ops::Range;
 use std::sync::Arc;
 
 use syntect::parsing::{SyntaxReference, SyntaxSet};
 
-use super::document::{Document, LineTokens, Tokenizer};
+use super::align::{self, Run};
+use super::document::{Document, LineTokens, Peer, Tokenizer};
 use super::styles::{StyleResolver, StyleTable, Themes};
 use super::{Language, theme_vs};
 use crate::diff::Timeout;
@@ -93,6 +96,41 @@ struct Active {
     resolver: StyleResolver,
     /// 最後に渡した結果の版（`Document::revision`）。
     sent: [Option<u64>; 2],
+    alignment: Option<Alignment>,
+}
+
+/// 左右で同じ内容の行が続く範囲と、それを求めたときのテキストの版（`Document::text_version`）。
+#[derive(Debug)]
+struct Alignment {
+    versions: [u64; 2],
+    runs: Vec<Run>,
+}
+
+impl Alignment {
+    /// 今のテキストの範囲。テキストが変わっていて、解析の残りが多ければ求め直す。
+    ///
+    /// 打鍵のたびには求め直さない（2 万行で最大約 3ms かかる）。打鍵の後は前の結果への収束で
+    /// 済むので、借りなくても解析はすぐ終わる。
+    fn current<'a>(slot: &'a mut Option<Self>, documents: &[Document; 2]) -> Option<&'a [Run]> {
+        let versions = documents.each_ref().map(Document::text_version);
+        let stale = slot
+            .as_ref()
+            .is_none_or(|alignment| alignment.versions != versions);
+        if stale
+            && documents
+                .iter()
+                .any(|document| document.backlog() > ADVANCE_LINES)
+        {
+            let [original, modified] = documents.each_ref().map(Document::line_texts);
+            *slot = Some(Self {
+                versions,
+                runs: align::matching_runs(&original, &modified),
+            });
+        }
+        slot.as_ref()
+            .filter(|alignment| alignment.versions == versions)
+            .map(|alignment| alignment.runs.as_slice())
+    }
 }
 
 /// ハイライトのワーカーが持ち続ける状態。`run` をジョブとして呼ぶ。
@@ -139,6 +177,7 @@ impl Session {
                     documents: texts.map(|text| Document::new(text, syntax)),
                     resolver: StyleResolver::new(grammar.themes.defaults()),
                     sent: [None; 2],
+                    alignment: None,
                 });
             }
         }
@@ -147,6 +186,7 @@ impl Session {
             documents,
             resolver,
             sent,
+            alignment,
         }) = &mut self.active
         else {
             return Ok(());
@@ -185,14 +225,25 @@ impl Session {
         for side in [Side::Original, Side::Modified] {
             send(documents, &tokenizer.resolver.table(), side);
         }
+        let runs = Alignment::current(alignment, documents);
         loop {
             let mut advanced = false;
             for side in [Side::Original, Side::Modified] {
-                let document = &mut documents[slot(side)];
+                let [original, modified] = &mut *documents;
+                let (document, other) = match side {
+                    Side::Original => (original, &*modified),
+                    Side::Modified => (modified, &*original),
+                };
                 if document.is_complete() {
                     continue;
                 }
-                document.advance(&mut tokenizer, ADVANCE_LINES, cancel)?;
+                // 左右交互に進めるので、先に進んだ側の結果を、遅れている側が借りる。
+                let peer = runs.map(|runs| Peer {
+                    document: other,
+                    runs,
+                    slot: slot(side),
+                });
+                document.advance(&mut tokenizer, ADVANCE_LINES, peer, cancel)?;
                 advanced = true;
                 send(documents, &tokenizer.resolver.table(), side);
             }

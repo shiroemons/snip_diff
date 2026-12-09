@@ -1,10 +1,12 @@
 //! 入力 1 つ分の解析状態と、行ごとの結果（設計書 7 章）。
 //!
-//! - 先頭から順に解析した行（`frontier` より前）の結果は正確。解析状態は 32 行ごとに保存する。
+//! - 先頭から順に解析した行（`frontier` より前）の結果は正確。解析状態は 16 行ごとに保存する。
 //! - 編集されたら、前後で一致する行を除いた範囲だけ結果を捨て、その手前の保存点から解析し直す。
 //!   編集より後ろの保存点で状態が元と一致したら、そこから先の結果はずらすだけで使える（収束）。
 //! - 先頭からの解析がまだ届いていない表示範囲は、Monaco と同じ推定で開始状態を作って仮に塗る
 //!   （textModelTokens.js の guessStartState）。仮の結果は、先頭からの解析が届いたときに上書きする。
+//! - もう片側の入力と同じ内容の行が続く範囲では、行頭の状態が相手の正確な状態と一致したら、相手の
+//!   結果を写して先へ飛ぶ（借用）。行の結果と行末の状態は、行頭の状態と行の中身だけで決まるため。
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
@@ -14,14 +16,17 @@ use std::sync::{Arc, LazyLock};
 
 use syntect::parsing::{ParseState, ScopeStack, SyntaxReference, SyntaxSet};
 
+use super::align::Run;
 use super::styles::{Highlighters, StyleId, StyleResolver};
 use crate::diff::Timeout;
 use crate::engine::Cancelled;
 use crate::text::LineIndex;
 
 /// 解析状態を保存する間隔（行）。保存点の数を抑えてメモリを節約し、編集の後は保存点 1 つ分の
-/// 範囲を余分に解析するだけで済む。
-const CHECKPOINT_INTERVAL: u32 = 32;
+/// 範囲を余分に解析するだけで済む。もう片側の結果を借りるときも、借りられるのは保存点の間だけ。
+/// 2 万行の JS で比べて決めた（100 行ごとに 1 行を変えた右の全行の解析が、32 で 3.4 秒、16 で
+/// 2.9 秒、8 で 2.7 秒。ピークのメモリは 32 と比べて 16 で約 1 MiB、8 で約 6 MiB 増える）。
+const CHECKPOINT_INTERVAL: u32 = 16;
 
 /// これより長い行（UTF-16 のコードユニット数）は解析しない。1 回の正規表現の照合は途中で
 /// 止められず、病的な長い行で解析のスレッドが長く止まるのを防ぐため（Sublime Text と同じ守り）。
@@ -142,10 +147,22 @@ struct Resync {
     resume: (u32, State),
 }
 
+/// 結果を借りられる、もう片側の入力。
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Peer<'a> {
+    pub(super) document: &'a Document,
+    /// 左右で同じ内容の行が続く範囲（`align::matching_runs`）。
+    pub(super) runs: &'a [Run],
+    /// 借りる側の、`Run::start` の添字。
+    pub(super) slot: usize,
+}
+
 /// 入力 1 つ分の解析状態と結果。
 #[derive(Debug)]
 pub struct Document {
     text: Arc<[u16]>,
+    /// テキストの中身が変わるたびに増える。左右の行の対応を作り直すかの判定に使う。
+    text_version: u64,
     /// 結果を渡すときに一緒に渡す（受け取る側が位置から行を引く）ので、`Arc` で共有する。
     index: Arc<LineIndex>,
     /// 行ごとの結果（添字は 0 始まりの行）。結果を渡すときは `Arc` ごと複製し、次に書き換えるときに
@@ -175,6 +192,7 @@ impl Document {
         };
         Self {
             text,
+            text_version: 0,
             index,
             lines: Arc::new(vec![plain(); count]),
             painted: vec![false; count],
@@ -222,6 +240,28 @@ impl Document {
         self.revision
     }
 
+    pub(super) const fn text_version(&self) -> u64 {
+        self.text_version
+    }
+
+    /// 行ごとのテキスト（LF を含まない）。添字は 0 始まりの行。
+    pub(super) fn line_texts(&self) -> Vec<&[u16]> {
+        (0..self.index.line_count())
+            .map(|line| self.line_text(line))
+            .collect()
+    }
+
+    /// これから解析する見込みの行の数。編集の後で前の結果への収束を待っている間は、収束できる最初の
+    /// 行までの数（打鍵の後なら数十行）。
+    pub(super) fn backlog(&self) -> u32 {
+        let until = self
+            .resync
+            .as_ref()
+            .and_then(|resync| resync.candidates.keys().next().copied())
+            .unwrap_or_else(|| self.index.line_count());
+        until.saturating_sub(self.frontier)
+    }
+
     /// テキストを新しい版にする。前後で一致する行の結果は残し、間の行の結果を捨てる。
     pub(super) fn set_text(&mut self, text: Arc<[u16]>) {
         if Arc::ptr_eq(&self.text, &text) {
@@ -233,6 +273,7 @@ impl Document {
             self.text = text;
             return;
         }
+        self.text_version += 1;
         let index = Arc::new(LineIndex::new(&text));
         let (prefix, suffix) = common_lines(&self.text, &self.index, &text, &index);
         let old_count = self.index.line_count();
@@ -309,25 +350,25 @@ impl Document {
         Ok(())
     }
 
-    /// 先頭からの解析を、最大 `max_lines` 行進める。行ごとに取り消しを確かめる。
+    /// 先頭からの解析を、解析する行が最大 `max_lines` 行になるまで進める（収束や借用で飛んだ行は
+    /// 数えない）。`peer` があれば、同じ内容の行が続く範囲で相手の結果を借りる。行ごとに取り消しを確かめる。
     pub(super) fn advance(
         &mut self,
         tokenizer: &mut Tokenizer<'_>,
         max_lines: u32,
+        peer: Option<Peer<'_>>,
         cancel: &dyn Timeout,
     ) -> Result<(), Cancelled> {
-        let end = self
-            .frontier
-            .saturating_add(max_lines)
-            .min(self.index.line_count());
-        while self.frontier < end {
+        let count = self.index.line_count();
+        let mut parsed = 0;
+        while self.frontier < count && parsed < max_lines {
             if !cancel.is_valid() {
                 return Err(Cancelled);
             }
             let line = self.frontier;
             // 収束の材料の保存点は、行数が変わる編集でずれて 32 の倍数の行に来ないので、
             // 保存点を置く行とは別に、材料の行ごとに確かめる。
-            if self.try_converge(line) {
+            if self.try_converge(line) || peer.is_some_and(|peer| self.borrow(peer)) {
                 continue;
             }
             if line.is_multiple_of(CHECKPOINT_INTERVAL) {
@@ -338,6 +379,7 @@ impl Document {
             let tokens = tokenizer.tokenize(&mut self.frontier_state, text);
             self.store(line, tokens);
             self.frontier += 1;
+            parsed += 1;
         }
         // 通り過ぎた保存点はもう収束の材料にならない。
         if let Some(resync) = &mut self.resync {
@@ -369,6 +411,51 @@ impl Document {
             .extend(candidates.into_iter().filter(|&(at, _)| at <= resume_line));
         self.frontier = resume_line;
         self.frontier_state = resume_state;
+        true
+    }
+
+    /// `frontier` の行が相手と同じ内容の行が続く範囲にあり、行頭の状態が相手の正確な状態と一致したら、
+    /// 相手の結果と保存点を写し、範囲の中で相手の行頭の正確な状態が分かっている最も先の行まで飛ぶ。
+    ///
+    /// 相手の正確な状態が分かるのは保存点と `frontier` の行だけなので、範囲に入ってから最初の相手の
+    /// 保存点までと、範囲の最後の保存点から先は、自分で解析する。
+    fn borrow(&mut self, peer: Peer<'_>) -> bool {
+        let line = self.frontier;
+        let (own, other) = (peer.slot, 1 - peer.slot);
+        let at = peer.runs.partition_point(|run| run.end(own) <= line);
+        let Some(run) = peer.runs.get(at).filter(|run| run.start[own] <= line) else {
+            return false;
+        };
+        let source = peer.document;
+        let from = run.start[other] + (line - run.start[own]);
+        if source.exact_state(from) != Some(&self.frontier_state) {
+            return false;
+        }
+        // 範囲の直後の行の行頭の状態も、範囲の中の行だけで決まるので使える。
+        let limit = run.end(other);
+        let (to, state) = if source.frontier <= limit {
+            (source.frontier, &source.frontier_state)
+        } else {
+            match source.checkpoints.range(from + 1..=limit).next_back() {
+                Some((&to, state)) => (to, state),
+                None => return false,
+            }
+        };
+        if to <= from {
+            return false;
+        }
+        let shift = |source_line: u32| source_line - from + line;
+        for (&at, state) in source.checkpoints.range(from..to) {
+            self.checkpoints.insert(shift(at), state.clone());
+        }
+        for source_line in from..to {
+            self.store(
+                shift(source_line),
+                Arc::clone(&source.lines[source_line as usize]),
+            );
+        }
+        self.frontier = shift(to);
+        self.frontier_state = state.clone();
         true
     }
 

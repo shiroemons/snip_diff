@@ -9,6 +9,7 @@
 //! - ワーカーは `Session::run` をジョブとして動かす。入力が変わると変わった行から解析し直し、
 //!   表示範囲を先に仮に塗ってから、先頭から正確な結果で置き換えていく。
 
+mod align;
 mod document;
 mod paint;
 mod session;
