@@ -12,12 +12,15 @@ use objc2_app_kit::{
 use objc2_foundation::{MainThreadMarker, NSSize, NSString};
 
 use crate::ffi;
+use crate::ffi::sparkle::Updater;
 use crate::updater;
 
 /// `AppDelegate` が持つ状態。踏み台（`ffi/app_delegate.rs`）から渡される。
 pub(crate) struct AppState {
     pub(crate) started: Instant,
     window: OnceCell<Retained<NSWindow>>,
+    /// アプリの終了まで持つ。drop すると更新のスケジュールが止まる。
+    updater: OnceCell<Updater>,
 }
 
 impl AppState {
@@ -25,6 +28,7 @@ impl AppState {
         Self {
             started,
             window: OnceCell::new(),
+            updater: OnceCell::new(),
         }
     }
 }
@@ -67,7 +71,10 @@ pub(crate) fn first_frame_committed(state: &AppState, mtm: MainThreadMarker) {
     if std::env::var_os("SNIPDIFF_PRINT_READY").is_some() {
         crate::diag::metric("READY_MS", state.started.elapsed().as_secs_f64() * 1000.0);
     }
-    updater::start_after_first_frame(mtm);
+    if let Some(started_updater) = updater::start_after_first_frame(mtm) {
+        // 最初のフレームの通知は 1 回しか来ないので、すでに入っていることはない。
+        drop(state.updater.set(started_updater));
+    }
 }
 
 fn activate(mtm: MainThreadMarker) {

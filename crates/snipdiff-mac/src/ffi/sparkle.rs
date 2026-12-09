@@ -14,6 +14,7 @@ extern_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
     #[name = "SPUStandardUpdaterController"]
+    #[derive(Debug)]
     struct SPUStandardUpdaterController;
 );
 
@@ -50,16 +51,26 @@ impl SPUUpdater {
     );
 }
 
+/// 動いている Sparkle の更新機能。アプリの終了まで持ち続ける。
+///
+/// 更新のスケジュールとウィンドウはコントローラーが持つので、drop すると更新が止まる。
+/// 持ち主を型で決めておくことで、うっかり手放すことを防ぐ。
+#[derive(Debug)]
+pub(crate) struct Updater(
+    #[expect(dead_code, reason = "保持するだけで、中身は読まない")]
+    Retained<SPUStandardUpdaterController>,
+);
+
 /// Sparkle.framework を読み込み、更新を始める。
 ///
 /// 手順は、読み込み → `startingUpdater:NO` で作る → 自動確認の設定 → startUpdater。
 /// 設定を先に反映してから始めるのは、自動確認を切っている利用者に起動直後の確認を走らせないため。
-/// 失敗は呼び出し側がログに残して起動を続ける。
+/// 失敗は呼び出し側がログに残して起動を続ける。成功したら、戻り値を終了まで持つこと。
 pub(crate) fn load_and_start(
     mtm: MainThreadMarker,
     framework_path: &str,
     automatically_checks: bool,
-) -> Result<(), String> {
+) -> Result<Updater, String> {
     let path = NSString::from_str(framework_path);
     let bundle = NSBundle::bundleWithPath(&path)
         .ok_or_else(|| format!("{framework_path} が見つからない"))?;
@@ -94,8 +105,5 @@ pub(crate) fn load_and_start(
     unsafe { updater.set_automatically_checks_for_updates(automatically_checks) };
     // SAFETY: startUpdater は SPUStandardUpdaterController.h の宣言と一致し、メインスレッドで呼ぶ。
     unsafe { controller.start_updater() };
-    // controller はアプリの終了まで生かす。更新のスケジュールとウィンドウを持つので、
-    // drop すると更新が止まる。意図して手放すため、保持カウントを残したまま生ポインタにする。
-    let _leaked = Retained::into_raw(controller);
-    Ok(())
+    Ok(Updater(controller))
 }
