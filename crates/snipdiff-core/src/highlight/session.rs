@@ -3,16 +3,20 @@
 //! 左右の入力の解析状態をジョブの間で持ち続け、入力が変わるたびに変わった行から解析し直す。
 //! 表示範囲を先に仮に塗り、残りを先頭から左右交互に少しずつ進めて、そのたびに結果を渡す。
 //! 左右で同じ内容の行が続く範囲は、先に解析した側の結果を借りる。差分ツールの左右はほとんど同じ
-//! 内容なので、借りれば全行の解析は片側分に近づく。
+//! 内容なので、借りれば全行の解析は片側分に近づく。借りられる行が少ないとき（全面置換など）は、
+//! 左右を並行して解析する。
 
 use std::ops::Range;
-use std::sync::Arc;
+use std::panic::{self, AssertUnwindSafe};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread;
 
 use syntect::parsing::{SyntaxReference, SyntaxSet};
 
 use super::align::{self, Run};
 use super::document::{Document, LineTokens, Peer, Tokenizer};
-use super::styles::{StyleResolver, StyleTable, Themes};
+use super::parallel::Parallel;
+use super::styles::{Highlighters, StylePalette, StyleResolver, StyleTable, Themes};
 use super::{Language, theme_vs};
 use crate::diff::Timeout;
 use crate::engine::Cancelled;
@@ -22,6 +26,8 @@ use crate::view::Side;
 /// 先頭からの解析を 1 回に進める行数。2 万行の JS で 1 行あたり約 0.14ms なので、1 回は数十 ms。
 /// 結果を渡す回数（受け取る側の作業）と、色が付くまでの待ちの釣り合いで決める。
 const ADVANCE_LINES: u32 = 256;
+
+const SIDES: [Side; 2] = [Side::Original, Side::Modified];
 
 /// ハイライトのワーカーへの入力。
 #[derive(Clone, Debug)]
@@ -47,7 +53,7 @@ pub struct HighlightResult {
     pub index: Arc<LineIndex>,
     /// 行ごとの結果（添字は 0 始まりの行）。前の結果から変わっていない行は、同じ `Arc` を指す。
     pub lines: Arc<Vec<LineTokens>>,
-    /// 結果の ID から文字色の組を引く表。
+    /// 結果の ID から文字色の組を引く表。左右で同じ表の、その時点までの分。
     pub styles: Arc<StyleTable>,
     /// 全行を先頭から正確に解析し終えたか（`false` なら仮の色や未解析の行がある）。
     pub complete: bool,
@@ -70,6 +76,17 @@ pub(super) fn load_syntaxes() -> SyntaxSet {
 #[derive(Debug)]
 struct Grammar {
     syntaxes: SyntaxSet,
+    /// 左右を並行して解析するときに、右側が使う構文の複製。初めて並行にしたときに作る。
+    ///
+    /// 正規表現（regex-automata）は照合の作業領域をプールで持ち、最初に使ったスレッドだけが速い道を
+    /// 通る。速い道でもプールの持ち主の欄を照合のたびに書くので、左右のスレッドが同じ正規表現を
+    /// 使うと、その欄を CPU のキャッシュの間で取り合い、両側とも遅くなる（2 万行の全面置換で、並行に
+    /// しても 7.4 秒かかり、CPU の時間が 15 秒から 19.5 秒に増えた）。複製の正規表現は未コンパイルから
+    /// 始まり、右側のスレッドがコンパイルして持ち主になる。
+    ///
+    /// 解析し終えても捨てない。捨てても malloc が解放した領域を OS に返さず、アプリの footprint は
+    /// 変わらなかった（残す 140〜144 MiB、捨てる 140〜142 MiB）。残せば次の全面置換でコンパイルし直さない。
+    split_syntaxes: Option<SyntaxSet>,
     themes: Themes,
 }
 
@@ -77,6 +94,7 @@ impl Grammar {
     fn load() -> Self {
         Self {
             syntaxes: load_syntaxes(),
+            split_syntaxes: None,
             themes: Themes::new(&theme_vs::LIGHT, &theme_vs::DARK),
         }
     }
@@ -92,11 +110,79 @@ impl Grammar {
 #[derive(Debug)]
 struct Active {
     language: Language,
-    documents: [Document; 2],
+    lanes: [Lane; 2],
+    palette: StylePalette,
+    alignment: Option<Alignment>,
+}
+
+/// 片側の解析状態。左右を並行して解析するときは、側ごとに別のスレッドで進める。
+#[derive(Debug)]
+struct Lane {
+    document: Document,
     resolver: StyleResolver,
     /// 最後に渡した結果の版（`Document::revision`）。
-    sent: [Option<u64>; 2],
-    alignment: Option<Alignment>,
+    sent: Option<u64>,
+}
+
+/// 1 回のジョブの間、左右で共有するもの。
+#[derive(Clone, Copy)]
+struct Job<'a> {
+    language: Language,
+    syntaxes: &'a SyntaxSet,
+    highlighters: &'a Highlighters<'a>,
+    palette: &'a StylePalette,
+    cancel: &'a (dyn Timeout + Sync),
+}
+
+impl Lane {
+    fn tokenizer<'a>(resolver: &'a mut StyleResolver, job: &'a Job<'_>) -> Tokenizer<'a> {
+        Tokenizer {
+            syntaxes: job.syntaxes,
+            highlighters: job.highlighters,
+            palette: job.palette,
+            resolver,
+            #[cfg(test)]
+            tokenized: 0,
+        }
+    }
+
+    fn paint_provisional(
+        &mut self,
+        visible: &[Range<usize>],
+        job: &Job<'_>,
+    ) -> Result<(), Cancelled> {
+        let mut tokenizer = Self::tokenizer(&mut self.resolver, job);
+        for chars in visible {
+            let lines = self.document.lines_of(chars);
+            self.document
+                .paint_provisional(&mut tokenizer, lines, job.cancel)?;
+        }
+        Ok(())
+    }
+
+    fn advance(&mut self, peer: Option<Peer<'_>>, job: &Job<'_>) -> Result<(), Cancelled> {
+        let mut tokenizer = Self::tokenizer(&mut self.resolver, job);
+        self.document
+            .advance(&mut tokenizer, ADVANCE_LINES, peer, job.cancel)
+    }
+
+    /// 結果が前に渡したときから変わっていれば渡す。
+    fn send(&mut self, side: Side, job: &Job<'_>, emit: &mut dyn FnMut(HighlightResult)) {
+        let revision = Some(self.document.revision());
+        if self.sent == revision {
+            return;
+        }
+        self.sent = revision;
+        emit(HighlightResult {
+            side,
+            language: job.language,
+            text: Arc::clone(self.document.text()),
+            index: Arc::clone(self.document.index()),
+            lines: self.document.lines(),
+            styles: job.palette.table(),
+            complete: self.document.is_complete(),
+        });
+    }
 }
 
 /// 左右で同じ内容の行が続く範囲と、それを求めたときのテキストの版（`Document::text_version`）。
@@ -111,17 +197,17 @@ impl Alignment {
     ///
     /// 打鍵のたびには求め直さない（2 万行で最大約 3ms かかる）。打鍵の後は前の結果への収束で
     /// 済むので、借りなくても解析はすぐ終わる。
-    fn current<'a>(slot: &'a mut Option<Self>, documents: &[Document; 2]) -> Option<&'a [Run]> {
-        let versions = documents.each_ref().map(Document::text_version);
+    fn current<'a>(slot: &'a mut Option<Self>, lanes: &[Lane; 2]) -> Option<&'a [Run]> {
+        let versions = lanes.each_ref().map(|lane| lane.document.text_version());
         let stale = slot
             .as_ref()
             .is_none_or(|alignment| alignment.versions != versions);
         if stale
-            && documents
+            && lanes
                 .iter()
-                .any(|document| document.backlog() > ADVANCE_LINES)
+                .any(|lane| lane.document.backlog() > ADVANCE_LINES)
         {
-            let [original, modified] = documents.each_ref().map(Document::line_texts);
+            let [original, modified] = lanes.each_ref().map(|lane| lane.document.line_texts());
             *slot = Some(Self {
                 versions,
                 runs: align::matching_runs(&original, &modified),
@@ -134,19 +220,26 @@ impl Alignment {
 }
 
 /// ハイライトのワーカーが持ち続ける状態。`run` をジョブとして呼ぶ。
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Session {
     grammar: Option<Grammar>,
     active: Option<Active>,
+    parallel: Box<dyn Parallel>,
 }
 
 impl Session {
+    /// `parallel` は、借りられる行が少ないときに左右を並行して解析するのに使う。
     #[must_use]
-    pub fn new() -> Self {
-        Self::default()
+    pub fn new(parallel: impl Parallel + 'static) -> Self {
+        Self {
+            grammar: None,
+            active: None,
+            parallel: Box::new(parallel),
+        }
     }
 
     /// 入力を反映して、全行を解析し終えるか取り消されるまで解析を進める。結果は変わるたびに `emit` に渡す。
+    /// 左右を並行して解析しているときは、`emit` を解析のスレッドから（同時には 1 つずつ）呼ぶ。
     ///
     /// # Errors
     ///
@@ -155,8 +248,8 @@ impl Session {
     pub fn run(
         &mut self,
         request: HighlightRequest,
-        cancel: &dyn Timeout,
-        emit: &mut dyn FnMut(HighlightResult),
+        cancel: &(dyn Timeout + Sync),
+        emit: &mut (dyn FnMut(HighlightResult) + Send),
     ) -> Result<(), Cancelled> {
         let Some(language) = request.language else {
             self.active = None;
@@ -166,92 +259,156 @@ impl Session {
         let texts = [request.original, request.modified];
         match &mut self.active {
             Some(active) if active.language == language => {
-                for (document, text) in active.documents.iter_mut().zip(texts) {
-                    document.set_text(text);
+                for (lane, text) in active.lanes.iter_mut().zip(texts) {
+                    lane.document.set_text(text);
                 }
             }
             _ => {
                 let syntax = grammar.syntax(language);
                 self.active = Some(Active {
                     language,
-                    documents: texts.map(|text| Document::new(text, syntax)),
-                    resolver: StyleResolver::new(grammar.themes.defaults()),
-                    sent: [None; 2],
+                    lanes: texts.map(|text| Lane {
+                        document: Document::new(text, syntax),
+                        resolver: StyleResolver::default(),
+                        sent: None,
+                    }),
+                    palette: StylePalette::new(grammar.themes.defaults()),
                     alignment: None,
                 });
             }
         }
         let Some(Active {
-            language,
-            documents,
-            resolver,
-            sent,
+            lanes,
+            palette,
             alignment,
+            ..
         }) = &mut self.active
         else {
             return Ok(());
         };
 
-        let highlighters = grammar.themes.highlighters();
-        let mut tokenizer = Tokenizer {
-            syntaxes: &grammar.syntaxes,
+        let Grammar {
+            syntaxes,
+            split_syntaxes,
+            themes,
+        } = grammar;
+        let syntaxes = &*syntaxes;
+        let highlighters = themes.highlighters();
+        let job = Job {
+            language,
+            syntaxes,
             highlighters: &highlighters,
-            resolver,
-            #[cfg(test)]
-            tokenized: 0,
+            palette,
+            cancel,
         };
-        let mut send = |documents: &[Document; 2], styles: &Arc<StyleTable>, side: Side| {
-            let document = &documents[slot(side)];
-            let revision = Some(document.revision());
-            if sent[slot(side)] != revision {
-                sent[slot(side)] = revision;
-                emit(HighlightResult {
-                    side,
-                    language: *language,
-                    text: Arc::clone(document.text()),
-                    index: Arc::clone(document.index()),
-                    lines: document.lines(),
-                    styles: Arc::clone(styles),
-                    complete: document.is_complete(),
-                });
-            }
-        };
-        for (document, visible) in documents.iter_mut().zip(&request.visible) {
-            for chars in visible {
-                let lines = document.lines_of(chars);
-                document.paint_provisional(&mut tokenizer, lines, cancel)?;
-            }
+        for (lane, visible) in lanes.iter_mut().zip(&request.visible) {
+            lane.paint_provisional(visible, &job)?;
         }
-        for side in [Side::Original, Side::Modified] {
-            send(documents, &tokenizer.resolver.table(), side);
+        for (lane, side) in lanes.iter_mut().zip(SIDES) {
+            lane.send(side, &job, emit);
         }
-        let runs = Alignment::current(alignment, documents);
-        loop {
-            let mut advanced = false;
-            for side in [Side::Original, Side::Modified] {
-                let [original, modified] = &mut *documents;
-                let (document, other) = match side {
-                    Side::Original => (original, &*modified),
-                    Side::Modified => (modified, &*original),
-                };
-                if document.is_complete() {
-                    continue;
-                }
-                // 左右交互に進めるので、先に進んだ側の結果を、遅れている側が借りる。
-                let peer = runs.map(|runs| Peer {
-                    document: other,
-                    runs,
-                    slot: slot(side),
-                });
-                document.advance(&mut tokenizer, ADVANCE_LINES, peer, cancel)?;
-                advanced = true;
-                send(documents, &tokenizer.resolver.table(), side);
-            }
-            if !advanced {
-                return Ok(());
-            }
+        let runs = Alignment::current(alignment, lanes);
+        if should_split(lanes, runs) {
+            let modified = Job {
+                syntaxes: split_syntaxes.get_or_insert_with(|| syntaxes.clone()),
+                ..job
+            };
+            split(lanes, &[job, modified], self.parallel.as_ref(), emit)
+        } else {
+            alternate(lanes, runs, &job, emit)
         }
     }
+}
+
+/// 左右を並行して解析するか。両側とも解析の残りが多く、借りられる行が少ないとき（全面置換など）だけ。
+///
+/// 並行にすると、待ち時間は借りずに交互に進めるより、短い側の解析の分だけ縮む。代わりに、借りられた
+/// 行も解析するので CPU の時間は借りられた行の分だけ増える。縮む時間が増える時間より大きいときに選ぶ。
+fn should_split(lanes: &[Lane; 2], runs: Option<&[Run]>) -> bool {
+    let shorter = lanes
+        .iter()
+        .map(|lane| lane.document.backlog())
+        .min()
+        .unwrap_or(0);
+    let shared: u32 = runs.map_or(0, |runs| runs.iter().map(|run| run.len).sum());
+    shorter > ADVANCE_LINES && shared.saturating_mul(2) < shorter
+}
+
+/// 左右交互に少しずつ進める。先に進んだ側の結果を、遅れている側が借りる。
+fn alternate(
+    lanes: &mut [Lane; 2],
+    runs: Option<&[Run]>,
+    job: &Job<'_>,
+    emit: &mut dyn FnMut(HighlightResult),
+) -> Result<(), Cancelled> {
+    loop {
+        let mut advanced = false;
+        for side in SIDES {
+            let [original, modified] = &mut *lanes;
+            let (lane, other) = match side {
+                Side::Original => (original, &*modified),
+                Side::Modified => (modified, &*original),
+            };
+            if lane.document.is_complete() {
+                continue;
+            }
+            let peer = runs.map(|runs| Peer {
+                document: &other.document,
+                runs,
+                slot: slot(side),
+            });
+            lane.advance(peer, job)?;
+            advanced = true;
+            lane.send(side, job, emit);
+        }
+        if !advanced {
+            return Ok(());
+        }
+    }
+}
+
+/// 片側の解析の終わり方。`None` は、並行して動かす口がその側を動かさなかった。
+type Outcome = Option<thread::Result<Result<(), Cancelled>>>;
+
+/// 左右を `parallel` で並行して最後まで解析する。借りずに、側ごとに `jobs` の同じ位置のもので進めて
+/// 結果を渡す。
+fn split(
+    lanes: &mut [Lane; 2],
+    jobs: &[Job<'_>; 2],
+    parallel: &dyn Parallel,
+    emit: &mut (dyn FnMut(HighlightResult) + Send),
+) -> Result<(), Cancelled> {
+    let emit = Mutex::new(emit);
+    let [original, modified] = lanes;
+    let lanes = [Mutex::new(original), Mutex::new(modified)];
+    let outcomes: [Mutex<Outcome>; 2] = Default::default();
+    parallel.join(&|index| {
+        // panic は C の関数（dispatch_apply）をまたがせず、ここで捕まえてジョブのスレッドで投げ直す。
+        let outcome = panic::catch_unwind(AssertUnwindSafe(|| {
+            let mut lane = lock(&lanes[index]);
+            let job = &jobs[index];
+            while !lane.document.is_complete() {
+                lane.advance(None, job)?;
+                lane.send(SIDES[index], job, &mut **lock(&emit));
+            }
+            Ok(())
+        }));
+        *lock(&outcomes[index]) = Some(outcome);
+    });
+    let mut result = Ok(());
+    for outcome in outcomes {
+        match outcome.into_inner().unwrap_or_else(PoisonError::into_inner) {
+            Some(Ok(done)) => result = result.and(done),
+            Some(Err(payload)) => panic::resume_unwind(payload),
+            None => panic!("並行して動かす口が、片側の解析を動かさなかった"),
+        }
+    }
+    result
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    // panic は catch_unwind で捕まえて投げ直すので、毒が残っていても中身は使わずに終わる。
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 const fn slot(side: Side) -> usize {

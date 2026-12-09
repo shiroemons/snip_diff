@@ -6,6 +6,7 @@
 
 pub(crate) mod app_delegate;
 pub(crate) mod appkit;
+pub(crate) mod apply;
 pub(crate) mod color;
 pub(crate) mod diff_layout;
 pub(crate) mod input_delegate;

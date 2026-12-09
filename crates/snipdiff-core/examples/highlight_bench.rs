@@ -12,6 +12,7 @@
 //! - `edit-top`: 全行を解析した後、左の先頭近くに 1 行足してから、解析し終えるまで（収束の速さ）。
 //!
 //! 構文の読み込み（Session ごとに初回だけ）は `visible-*` と `full` に入る。読み込みの時間は `load` に別に出す。
+//! 左右を並行して解析するとき（全面置換）は、アプリの GCD の代わりに `std::thread` で動かす。
 
 use std::env;
 use std::fs;
@@ -21,7 +22,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use snipdiff_core::diff::InfiniteTimeout;
-use snipdiff_core::highlight::{HighlightRequest, HighlightResult, Language, Session};
+use snipdiff_core::highlight::{
+    HighlightRequest, HighlightResult, Language, ScopedThreads, Session,
+};
 use snipdiff_core::text::LineIndex;
 use snipdiff_core::view::Side;
 
@@ -79,11 +82,15 @@ fn main() {
     // 構文の読み込みは Session ごとに 1 回。1 行だけの入力で、読み込みにかかる時間を見る。
     let tiny: Arc<[u16]> = "const a = 1;".encode_utf16().collect();
     let started = Instant::now();
-    run(&mut Session::new(), [&tiny, &tiny], [0..1, 0..1]);
+    run(
+        &mut Session::new(ScopedThreads),
+        [&tiny, &tiny],
+        [0..1, 0..1],
+    );
     println!("load_ms={:.1}", ms(started.elapsed()));
 
     for (name, at_end) in [("visible-top", false), ("visible-end", true)] {
-        let mut session = Session::new();
+        let mut session = Session::new(ScopedThreads);
         let [(left_lines, left_chars), (right_lines, right_chars)] =
             inputs.each_ref().map(|input| input.visible(at_end));
         let started = Instant::now();

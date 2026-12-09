@@ -22,7 +22,8 @@ use objc2::runtime::AnyObject;
 use objc2_foundation::{NSAttributedStringKey, NSDictionary};
 use snipdiff_core::engine::{CancelToken, Generation, JobPanic};
 use snipdiff_core::highlight::{
-    HighlightRequest, HighlightResult, PaneStyles, Rgb, Session, StyleId, StylePair, StyleTable,
+    HighlightRequest, HighlightResult, PaneStyles, Parallel, Rgb, Session, StyleId, StylePair,
+    StyleTable,
 };
 
 use crate::colors::Rgba;
@@ -77,7 +78,7 @@ impl HighlightWorker {
             shared: Arc::new(Shared {
                 latest: AtomicU64::new(0),
                 slot: Mutex::new(None),
-                session: Mutex::new(Session::new()),
+                session: Mutex::new(Session::new(UtilityQueue)),
                 deliver,
             }),
             queue,
@@ -113,12 +114,23 @@ fn run(shared: &Shared) {
     // 取り消し（Err(Cancelled)）は、次の入力のブロックが続きから進めるので何もしない。
     if let Err(payload) = outcome {
         // 解析状態が中途半端かもしれないので捨て、次の入力で作り直す。
-        *session = Session::new();
+        *session = Session::new(UtilityQueue);
         crate::diag::log!(
             "ハイライトの解析で panic が起きた（世代 {}）: {}",
             generation.0,
             JobPanic::from_payload(payload.as_ref())
         );
+    }
+}
+
+/// 借りられる行が少ないとき（全面置換など）に、左右の解析を `QOS_CLASS_UTILITY` の global queue で
+/// 並行して動かす。ハイライトのキューと同じ優先度で、差分の計算より低い。
+#[derive(Debug)]
+struct UtilityQueue;
+
+impl Parallel for UtilityQueue {
+    fn join(&self, work: &(dyn Fn(usize) + Sync)) {
+        ffi::apply::on_utility_queue(2, work);
     }
 }
 

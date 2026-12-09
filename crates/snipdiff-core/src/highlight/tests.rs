@@ -1,5 +1,6 @@
 use std::cell::Cell;
 use std::fmt::Write as _;
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock};
 
 use syntect::parsing::{SyntaxReference, SyntaxSet};
@@ -7,9 +8,12 @@ use syntect::parsing::{SyntaxReference, SyntaxSet};
 use super::align::matching_runs;
 use super::document::{Document, LineTokens, MAX_LINE_LEN, Peer, Tokenizer};
 use super::session::load_syntaxes;
-use super::styles::{Highlighters, StyleResolver, Themes};
+use super::styles::{Highlighters, StylePalette, StyleResolver, Themes};
 use super::theme::Rgb;
-use super::{HighlightRequest, HighlightResult, Language, Session, StyleTable, theme_vs};
+use super::{
+    HighlightRequest, HighlightResult, Language, Parallel, ScopedThreads, Session, StyleTable,
+    theme_vs,
+};
 use crate::diff::{InfiniteTimeout, Timeout};
 use crate::engine::Cancelled;
 use crate::text::LineIndex;
@@ -43,6 +47,7 @@ fn javascript_in(syntaxes: &SyntaxSet) -> &SyntaxReference {
 struct Harness {
     syntaxes: &'static SyntaxSet,
     highlighters: Highlighters<'static>,
+    palette: StylePalette,
     resolver: StyleResolver,
     tokenized: usize,
 }
@@ -56,7 +61,8 @@ impl Harness {
         Self {
             syntaxes,
             highlighters: FIXTURE.themes.highlighters(),
-            resolver: StyleResolver::new(FIXTURE.themes.defaults()),
+            palette: StylePalette::new(FIXTURE.themes.defaults()),
+            resolver: StyleResolver::default(),
             tokenized: 0,
         }
     }
@@ -66,6 +72,7 @@ impl Harness {
         let mut tokenizer = Tokenizer {
             syntaxes: self.syntaxes,
             highlighters: &self.highlighters,
+            palette: &self.palette,
             resolver: &mut self.resolver,
             tokenized: 0,
         };
@@ -110,8 +117,24 @@ impl Harness {
     }
 
     fn table(&self) -> Arc<StyleTable> {
-        self.resolver.table()
+        self.palette.table()
     }
+
+    /// `text` を最初から全部解析した結果を、行ごとの（文字列, 色の組）の並びにする。
+    fn fresh_spans(&mut self, text: &str) -> Vec<Spans> {
+        let lines = self.fresh(text);
+        colored(text, &lines, &self.table())
+    }
+}
+
+type Spans = Vec<(String, Option<(u32, u32)>)>;
+
+/// 結果を行ごとの（文字列, 色の組）の並びにする。ID の振り方が違う結果どうしを比べるため。
+fn colored(text: &str, lines: &[LineTokens], table: &StyleTable) -> Vec<Spans> {
+    text.split('\n')
+        .zip(lines)
+        .map(|(line, tokens)| spans(line, tokens, table))
+        .collect()
 }
 
 fn utf16(text: &str) -> Arc<[u16]> {
@@ -552,7 +575,7 @@ fn 相手の解析が届いていない行は借りない() {
 #[test]
 fn セッションは左右が同じ行で片側の結果を共有する() {
     let text = sample(40);
-    let mut session = Session::new();
+    let mut session = Session::new(ScopedThreads);
     let head = 0..1;
     let mut last: [Option<HighlightResult>; 2] = [None, None];
     let request = |original: &str, modified: &str| HighlightRequest {
@@ -596,7 +619,7 @@ fn セッションは結果が変わるたびに左右の結果を渡し_最後�
     let mut harness = Harness::new();
     let original = sample(30);
     let modified = replace_line(&original, 100, "    let changed = true;");
-    let mut session = Session::new();
+    let mut session = Session::new(ScopedThreads);
     let mut results: Vec<HighlightResult> = Vec::new();
     // 左は先頭、右は途中を表示している。
     let top = 0..100;
@@ -634,7 +657,7 @@ fn セッションは結果が変わるたびに左右の結果を渡し_最後�
 
 #[test]
 fn plain_text_を選ぶと解析状態を捨てる() {
-    let mut session = Session::new();
+    let mut session = Session::new(ScopedThreads);
     let head = 0..1;
     let request = HighlightRequest {
         language: None,
@@ -647,4 +670,143 @@ fn plain_text_を選ぶと解析状態を捨てる() {
         .run(request, &InfiniteTimeout, &mut |_| emitted += 1)
         .expect("取り消さない");
     assert_eq!(emitted, 0, "Plain Text では結果を渡さない");
+}
+
+/// `ScopedThreads` で動かし、呼ばれた回数を数える。
+#[derive(Debug, Default)]
+struct Counted {
+    calls: Arc<AtomicUsize>,
+}
+
+impl Parallel for Counted {
+    fn join(&self, work: &(dyn Fn(usize) + Sync)) {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        ScopedThreads.join(work);
+    }
+}
+
+/// `remaining` 回だけ有効を返し、その後は取り消す（左右のスレッドから呼べる版）。
+struct CancelAfterShared {
+    remaining: AtomicU32,
+}
+
+impl Timeout for CancelAfterShared {
+    fn is_valid(&self) -> bool {
+        self.remaining
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
+                left.checked_sub(1)
+            })
+            .is_ok()
+    }
+}
+
+/// sample と共通の行がない JS（`rows` 行）。
+fn other_sample(rows: usize) -> String {
+    (0..rows).fold(String::new(), |mut text, i| {
+        writeln!(text, "let v{i} = [{i}, \"値 {i}\"]; // 行 {i}")
+            .expect("String への書き込みは失敗しない");
+        text
+    })
+}
+
+fn full_request(original: &str, modified: &str) -> HighlightRequest {
+    let head = 0..1;
+    HighlightRequest {
+        language: Some(Language::JavaScript),
+        original: utf16(original),
+        modified: utf16(modified),
+        visible: [vec![head.clone()], vec![head]],
+    }
+}
+
+/// 左右それぞれの最後の結果。
+fn last_results(results: &[HighlightResult]) -> [&HighlightResult; 2] {
+    [Side::Original, Side::Modified].map(|side| {
+        results
+            .iter()
+            .rfind(|result| result.side == side)
+            .expect("左右とも結果を渡す")
+    })
+}
+
+#[test]
+fn 全面置換では左右を並行して解析し_最初から解析した結果と同じ色になる() {
+    let mut harness = Harness::new();
+    let (original, modified) = (sample(40), other_sample(400));
+    let counted = Counted::default();
+    let calls = Arc::clone(&counted.calls);
+    let mut session = Session::new(counted);
+    let mut results = Vec::new();
+    session
+        .run(
+            full_request(&original, &modified),
+            &InfiniteTimeout,
+            &mut |result| results.push(result),
+        )
+        .expect("取り消さない");
+
+    assert_eq!(calls.load(Ordering::Relaxed), 1, "並行して解析した");
+    for (last, text) in last_results(&results)
+        .into_iter()
+        .zip([&original, &modified])
+    {
+        assert!(last.complete, "{:?} は解析し終えている", last.side);
+        // 左右のスレッドが ID を振る順は決まらないので、ID でなく色の組で比べる。
+        assert_eq!(
+            colored(text, &last.lines, &last.styles),
+            harness.fresh_spans(text),
+            "{:?} の結果",
+            last.side
+        );
+    }
+}
+
+#[test]
+fn 左右がほとんど同じなら並行にせず借りる() {
+    let original = sample(40);
+    let modified = replace_line(&original, 100, "    let changed = true;");
+    let counted = Counted::default();
+    let calls = Arc::clone(&counted.calls);
+    let mut session = Session::new(counted);
+    session
+        .run(
+            full_request(&original, &modified),
+            &InfiniteTimeout,
+            &mut |_| {},
+        )
+        .expect("取り消さない");
+    assert_eq!(calls.load(Ordering::Relaxed), 0, "並行にしない");
+}
+
+#[test]
+fn 並行して解析している途中で取り消されても_次は続きから最後まで解析する() {
+    let mut harness = Harness::new();
+    let (original, modified) = (sample(40), other_sample(400));
+    let mut session = Session::new(ScopedThreads);
+    let cancel = CancelAfterShared {
+        remaining: AtomicU32::new(400),
+    };
+    let stopped = session.run(full_request(&original, &modified), &cancel, &mut |_| {});
+    assert_eq!(stopped, Err(Cancelled), "取り消しで止まる");
+
+    let mut results = Vec::new();
+    session
+        .run(
+            full_request(&original, &modified),
+            &InfiniteTimeout,
+            &mut |result| results.push(result),
+        )
+        .expect("取り消さない");
+    for (last, text) in last_results(&results)
+        .into_iter()
+        .zip([&original, &modified])
+    {
+        assert!(last.complete, "{:?} は解析し終えている", last.side);
+        assert_eq!(
+            colored(text, &last.lines, &last.styles),
+            harness.fresh_spans(text),
+            "{:?} の結果",
+            last.side
+        );
+    }
 }

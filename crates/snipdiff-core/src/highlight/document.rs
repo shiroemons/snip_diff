@@ -17,7 +17,7 @@ use std::sync::{Arc, LazyLock};
 use syntect::parsing::{ParseState, ScopeStack, SyntaxReference, SyntaxSet};
 
 use super::align::Run;
-use super::styles::{Highlighters, StyleId, StyleResolver};
+use super::styles::{Highlighters, StyleId, StylePalette, StyleResolver};
 use crate::diff::Timeout;
 use crate::engine::Cancelled;
 use crate::text::LineIndex;
@@ -60,12 +60,18 @@ pub(super) struct State {
 pub(super) struct Tokenizer<'a> {
     pub(super) syntaxes: &'a SyntaxSet,
     pub(super) highlighters: &'a Highlighters<'a>,
+    pub(super) palette: &'a StylePalette,
     pub(super) resolver: &'a mut StyleResolver,
     #[cfg(test)]
     pub(super) tokenized: usize,
 }
 
 impl Tokenizer<'_> {
+    fn resolve(&mut self, scopes: &ScopeStack) -> StyleId {
+        self.resolver
+            .resolve(self.palette, self.highlighters, scopes.as_slice())
+    }
+
     /// `line`（LF を含まない）を `state` から解析し、`state` を行末の状態に進める。
     fn tokenize(&mut self, state: &mut State, line: &[u16]) -> LineTokens {
         #[cfg(test)]
@@ -88,9 +94,7 @@ impl Tokenizer<'_> {
         for (at, op) in &ops {
             let at = (*at).min(body);
             if at > done {
-                let style = self
-                    .resolver
-                    .resolve(self.highlighters, state.scopes.as_slice());
+                let style = self.resolve(&state.scopes);
                 tokens.push(&source[done..at], style);
                 done = at;
             }
@@ -98,9 +102,7 @@ impl Tokenizer<'_> {
             state.scopes.apply(op).unwrap_or_default();
         }
         if body > done {
-            let style = self
-                .resolver
-                .resolve(self.highlighters, state.scopes.as_slice());
+            let style = self.resolve(&state.scopes);
             tokens.push(&source[done..body], style);
         }
         tokens.finish()

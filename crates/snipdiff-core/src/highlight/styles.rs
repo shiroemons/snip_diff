@@ -5,7 +5,7 @@
 //! 片方のテーマで色の区別が消えるため。組で持てば区別は消えず、ID の数も数十で済む。
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use syntect::highlighting::Highlighter;
 use syntect::parsing::Scope;
@@ -112,34 +112,76 @@ pub(super) struct Highlighters<'a> {
     defaults: StylePair,
 }
 
-/// スコープの並びから ID を引く。解析のスレッドだけが持つ。
+/// 文字色の組に ID を振る。左右の解析で 1 つを共有し、同じ ID が左右で同じ組を指すようにする
+/// （受け取る側は ID ごとの色を左右のペインで共有し、片側の結果をもう片側が借りることもあるため）。
 ///
-/// 同じ並びは何度も現れるので、並びごとに ID を覚えておき、テーマの規則との照合は初めての
-/// 並びのときだけにする。
+/// 左右を並行して解析するときは 2 つのスレッドから使うので `Mutex` に入れる。使うのは
+/// `StyleResolver` が初めて見たスコープの並びのときだけなので、取り合いはほとんどない。
 #[derive(Debug)]
-pub(super) struct StyleResolver {
-    table: Arc<StyleTable>,
-    by_pair: HashMap<StylePair, StyleId>,
-    by_stack: HashMap<Box<[Scope]>, StyleId>,
+pub(super) struct StylePalette {
+    inner: Mutex<Palette>,
 }
 
-impl StyleResolver {
+#[derive(Debug)]
+struct Palette {
+    table: Arc<StyleTable>,
+    by_pair: HashMap<StylePair, StyleId>,
+}
+
+impl StylePalette {
     pub(super) fn new(defaults: StylePair) -> Self {
         Self {
-            table: Arc::new(StyleTable {
-                pairs: vec![defaults],
+            inner: Mutex::new(Palette {
+                table: Arc::new(StyleTable {
+                    pairs: vec![defaults],
+                }),
+                by_pair: HashMap::from([(defaults, StyleId::DEFAULT)]),
             }),
-            by_pair: HashMap::from([(defaults, StyleId::DEFAULT)]),
-            by_stack: HashMap::new(),
         }
     }
 
     /// 今までに振った ID の表。解析の結果と一緒に渡す。
     pub(super) fn table(&self) -> Arc<StyleTable> {
-        Arc::clone(&self.table)
+        Arc::clone(&self.lock().table)
     }
 
-    pub(super) fn resolve(&mut self, highlighters: &Highlighters<'_>, stack: &[Scope]) -> StyleId {
+    fn intern(&self, pair: StylePair) -> StyleId {
+        let mut palette = self.lock();
+        if let Some(&id) = palette.by_pair.get(&pair) {
+            return id;
+        }
+        // ID が u16 に収まらないほど組が増えることは、テーマの規則の数（数十）からはない。
+        // 万一あふれたら、色を付けずに既定の文字色にする。
+        let Ok(id) = u16::try_from(palette.table.pairs.len()).map(StyleId) else {
+            return StyleId::DEFAULT;
+        };
+        Arc::make_mut(&mut palette.table).pairs.push(pair);
+        palette.by_pair.insert(pair, id);
+        id
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Palette> {
+        // 中で panic する処理はないので毒は残らないが、残っていても表は振った分だけ正しい。
+        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// スコープの並びから ID を引く。解析する側（左右）ごとに持つ。
+///
+/// 同じ並びは何度も現れるので、並びごとに ID を覚えておき、テーマの規則との照合と、共有の
+/// `StylePalette` での ID の振り付けは、初めての並びのときだけにする。
+#[derive(Debug, Default)]
+pub(super) struct StyleResolver {
+    by_stack: HashMap<Box<[Scope]>, StyleId>,
+}
+
+impl StyleResolver {
+    pub(super) fn resolve(
+        &mut self,
+        palette: &StylePalette,
+        highlighters: &Highlighters<'_>,
+        stack: &[Scope],
+    ) -> StyleId {
         if let Some(&id) = self.by_stack.get(stack) {
             return id;
         }
@@ -147,25 +189,12 @@ impl StyleResolver {
             light: Rgb::from_syntect(highlighters.light.style_for_stack(stack).foreground),
             dark: Rgb::from_syntect(highlighters.dark.style_for_stack(stack).foreground),
         };
-        let id = self.intern(pair, highlighters.defaults);
-        self.by_stack.insert(stack.into(), id);
-        id
-    }
-
-    fn intern(&mut self, pair: StylePair, defaults: StylePair) -> StyleId {
-        if pair == defaults {
-            return StyleId::DEFAULT;
-        }
-        if let Some(&id) = self.by_pair.get(&pair) {
-            return id;
-        }
-        // ID が u16 に収まらないほど組が増えることは、テーマの規則の数（数十）からはない。
-        // 万一あふれたら、色を付けずに既定の文字色にする。
-        let Ok(id) = u16::try_from(self.table.pairs.len()).map(StyleId) else {
-            return StyleId::DEFAULT;
+        let id = if pair == highlighters.defaults {
+            StyleId::DEFAULT
+        } else {
+            palette.intern(pair)
         };
-        Arc::make_mut(&mut self.table).pairs.push(pair);
-        self.by_pair.insert(pair, id);
+        self.by_stack.insert(stack.into(), id);
         id
     }
 }

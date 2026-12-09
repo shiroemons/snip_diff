@@ -12,6 +12,7 @@
 mod align;
 mod document;
 mod paint;
+mod parallel;
 mod session;
 mod styles;
 mod theme;
@@ -27,6 +28,7 @@ mod unicode_classes;
 
 pub use document::{Document, LineTokens, MAX_LINE_LEN, Token};
 pub use paint::{EditWindow, PaneStyles};
+pub use parallel::{Parallel, ScopedThreads};
 pub use session::{HighlightRequest, HighlightResult, Session};
 pub use styles::{StyleId, StylePair, StyleTable};
 pub use theme::Rgb;
