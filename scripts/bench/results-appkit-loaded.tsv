@@ -1,0 +1,4 @@
+run	window_ms	ready_ms	diff_ms	procs	footprint_mib_t10	cpu_sec_t10_t40
+1	265.7	242.4	73.2	1	68.4	0.01
+2	276.2	246.0	73.6	1	68.1	0.01
+3	260.9	246.3	74.9	1	67.5	0.01

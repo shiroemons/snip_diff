@@ -1,0 +1,9 @@
+# gen-data.sh が作る入力データ（生成物）
+data/
+# swiftc でビルドした winwatch のバイナリ
+winwatch
+# Electron 版の既定の --user-data-dir と、measure.sh の一時ログ
+ud-electron/
+stdout.*
+# Playwright の依存（node_modules へのリンクなど）
+pw/node_modules
