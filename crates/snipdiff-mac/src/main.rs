@@ -5,13 +5,22 @@
 //! （設計書 14 章）。
 
 mod app;
+mod colors;
+mod compute;
 mod diag;
+mod diff_view;
+#[cfg(feature = "e2e-driver")]
+mod e2e;
+mod eol;
 #[expect(
     unsafe_code,
     reason = "objc2 の unsafe な呼び出しとクラス定義を ffi/ に閉じ込めるため"
 )]
 mod ffi;
+mod input;
+mod text_style;
 mod updater;
+mod window;
 
 use std::time::Instant;
 

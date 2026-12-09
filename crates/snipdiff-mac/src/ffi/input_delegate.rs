@@ -1,0 +1,150 @@
+//! 入力ペインのデリゲート（`NSTextViewDelegate` と `NSTextStorageDelegate`）。
+//!
+//! 踏み台だけを置き、中身は `crate::input` に渡す（設計書 6 章の 1・7）。
+
+use std::cell::Cell;
+use std::rc::Weak;
+
+use objc2::rc::Retained;
+use objc2::runtime::AnyObject;
+use objc2::{DefinedClass as _, MainThreadOnly, define_class, msg_send, sel};
+use objc2_app_kit::{
+    NSTextDelegate, NSTextStorage, NSTextStorageDelegate, NSTextStorageEditActions, NSTextView,
+    NSTextViewDelegate,
+};
+use objc2_foundation::{
+    MainThreadMarker, NSArray, NSAttributedStringKey, NSDictionary, NSInteger, NSObject,
+    NSObjectProtocol, NSRange, NSString, NSValue,
+};
+
+use snipdiff_core::view::Side;
+
+use super::text_view::SnipTextView;
+use super::{appkit, guarded, guarded_or};
+use crate::input;
+use crate::window::WindowController;
+
+#[derive(Debug)]
+pub(crate) struct InputIvars {
+    pub(crate) side: Side,
+    pub(crate) view: Retained<SnipTextView>,
+    pub(crate) storage: Retained<NSTextStorage>,
+    /// 入力の文字に常に付ける属性（等幅フォント・固定の行の高さ・外観に追従する色）。
+    pub(crate) typing_attributes: Retained<NSDictionary<NSAttributedStringKey, AnyObject>>,
+    /// 編集を知らせる先。ウィンドウがデリゲートを持つので、循環しないよう弱参照にする。
+    pub(crate) controller: Weak<WindowController>,
+    /// 同じランループの中の編集をまとめて、次のランループで 1 回だけ扱うための印。
+    flush_scheduled: Cell<bool>,
+}
+
+impl InputIvars {
+    pub(crate) fn new(
+        side: Side,
+        view: Retained<SnipTextView>,
+        storage: Retained<NSTextStorage>,
+        typing_attributes: Retained<NSDictionary<NSAttributedStringKey, AnyObject>>,
+        controller: Weak<WindowController>,
+    ) -> Self {
+        Self {
+            side,
+            view,
+            storage,
+            typing_attributes,
+            controller,
+            flush_scheduled: Cell::new(false),
+        }
+    }
+}
+
+define_class!(
+    // SAFETY:
+    // - 親クラスの NSObject にサブクラス化の制約はない。
+    // - Drop を実装していない。
+    #[unsafe(super = NSObject)]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = InputIvars]
+    #[derive(Debug)]
+    pub(crate) struct InputDelegate;
+
+    // SAFETY: NSObjectProtocol に追加の要件はない。
+    unsafe impl NSObjectProtocol for InputDelegate {}
+
+    // SAFETY: 必須のメソッドはない。
+    unsafe impl NSTextDelegate for InputDelegate {}
+
+    // SAFETY: 実装したメソッドのシグネチャは AppKit の宣言と一致している。
+    unsafe impl NSTextViewDelegate for InputDelegate {
+        #[unsafe(method(textView:shouldChangeTextInRanges:replacementStrings:))]
+        fn should_change_text(
+            &self,
+            view: &NSTextView,
+            ranges: &NSArray<NSValue>,
+            strings: Option<&NSArray<NSString>>,
+        ) -> bool {
+            // panic したときは変更を通す。false を返すと打鍵が止まるため。
+            guarded_or(
+                "textView:shouldChangeTextInRanges:replacementStrings:",
+                true,
+                || input::should_change_text(view, &self.ivars().storage, ranges, strings),
+            )
+        }
+
+        #[unsafe(method_id(textView:shouldChangeTypingAttributes:toAttributes:))]
+        fn should_change_typing_attributes(
+            &self,
+            _view: &NSTextView,
+            _old: &NSDictionary<NSString, AnyObject>,
+            _new: &NSDictionary<NSAttributedStringKey, AnyObject>,
+        ) -> Retained<NSDictionary<NSAttributedStringKey, AnyObject>> {
+            // NSTextView は選択が動くたびに直前の文字の属性を写すので、常に固定の属性を返す。
+            // 写すだけで panic しないので、guarded は通さない。
+            self.ivars().typing_attributes.clone()
+        }
+    }
+
+    // SAFETY: 実装したメソッドのシグネチャは AppKit の宣言と一致している。
+    unsafe impl NSTextStorageDelegate for InputDelegate {
+        #[unsafe(method(textStorage:didProcessEditing:range:changeInLength:))]
+        fn did_process_editing(
+            &self,
+            _storage: &NSTextStorage,
+            mask: NSTextStorageEditActions,
+            _range: NSRange,
+            _delta: NSInteger,
+        ) {
+            // 属性だけの変更（ハイライトなど）は無視し、再計算の繰り返しを防ぐ。
+            if mask.contains(NSTextStorageEditActions::EditedCharacters) {
+                self.schedule_flush();
+            }
+        }
+    }
+
+    impl InputDelegate {
+        #[unsafe(method(flushEdits:))]
+        fn flush_edits(&self, _sender: Option<&AnyObject>) {
+            guarded("flushEdits:", || {
+                let ivars = self.ivars();
+                ivars.flush_scheduled.set(false);
+                input::edits_settled(ivars);
+            });
+        }
+    }
+);
+
+impl InputDelegate {
+    pub(crate) fn new(mtm: MainThreadMarker, ivars: InputIvars) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(ivars);
+        // SAFETY: NSObject の init は引数なしで自身を返す。
+        unsafe { msg_send![super(this), init] }
+    }
+
+    /// 次のランループで `flushEdits:` を 1 回だけ呼ぶ。
+    ///
+    /// 変換中かどうか（`hasMarkedText`）は、いま処理中の編集が終わるまで確定しないため、
+    /// その場では扱わない（設計書 6 章の 1）。
+    fn schedule_flush(&self) {
+        if !self.ivars().flush_scheduled.replace(true) {
+            appkit::perform_after_delay(self.mtm(), self, sel!(flushEdits:), 0.0);
+        }
+    }
+}

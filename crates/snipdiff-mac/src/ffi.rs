@@ -6,7 +6,12 @@
 
 pub(crate) mod app_delegate;
 pub(crate) mod appkit;
+pub(crate) mod color;
+pub(crate) mod diff_layout;
+pub(crate) mod input_delegate;
+pub(crate) mod notify;
 pub(crate) mod sparkle;
+pub(crate) mod text_view;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -15,6 +20,13 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 /// `define_class!` のメソッドは `extern "C-unwind"` なので、捕まえないと panic が
 /// AppKit のフレームを突き抜ける（設計書 14 章）。
 pub(crate) fn guarded<R: Default>(what: &str, f: impl FnOnce() -> R) -> R {
+    guarded_or(what, R::default(), f)
+}
+
+/// `guarded` と同じだが、panic したときに AppKit へ返す値を指定する。
+///
+/// 既定値では困るもの（`false` を返すと打鍵が止まる `shouldChange` 系など）に使う。
+pub(crate) fn guarded_or<R>(what: &str, fallback: R, f: impl FnOnce() -> R) -> R {
     match catch_unwind(AssertUnwindSafe(f)) {
         Ok(value) => value,
         Err(payload) => {
@@ -24,7 +36,7 @@ pub(crate) fn guarded<R: Default>(what: &str, f: impl FnOnce() -> R) -> R {
                 .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
                 .unwrap_or("（文字列でない panic）");
             crate::diag::log!("{what} で panic を捕まえた: {message}");
-            R::default()
+            fallback
         }
     }
 }

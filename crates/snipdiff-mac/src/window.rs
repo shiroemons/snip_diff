@@ -1,0 +1,586 @@
+//! メインウィンドウ（入力 2 枚と差分ビュー）の組み立てと、各部の持ち主（設計書 4・6・9 章）。
+
+use std::cell::{Cell, RefCell};
+use std::io;
+use std::mem::DropGuard;
+use std::rc::{Rc, Weak};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use dispatch2::DispatchQueue;
+use objc2::rc::Retained;
+use objc2::runtime::ProtocolObject;
+use objc2::{AnyThread as _, MainThreadOnly as _};
+use objc2_app_kit::{
+    NSAutoresizingMaskOptions, NSBorderType, NSLayoutManager, NSScrollView, NSSplitView,
+    NSSplitViewDividerStyle, NSTextContainer, NSTextStorage, NSView, NSWindow,
+};
+use objc2_foundation::{MainThreadMarker, NSPoint, NSRange, NSRect, NSSize};
+use snipdiff_core::engine::{Delivery, Engine, Generation};
+use snipdiff_core::text::Eol;
+use snipdiff_core::view::{Side, diff_pane};
+
+use crate::colors::Palette;
+use crate::compute::{self, CoreTimings, DiffInput, DiffOutput};
+use crate::diff_view::{self, Geometry, PaneRender};
+use crate::ffi;
+use crate::ffi::diff_layout::{DiffLayoutIvars, DiffLayoutManager};
+use crate::ffi::input_delegate::{InputDelegate, InputIvars};
+use crate::ffi::notify::BoundsObserver;
+use crate::ffi::text_view::SnipTextView;
+use crate::text_style::{self, TextStyle};
+
+/// 差分パネルの初期の高さ（現行の `usePanelResize` と同じ）。
+const DIFF_PANEL_HEIGHT: f64 = 350.0;
+
+thread_local! {
+    /// メインスレッドのウィンドウ。ワーカーの結果（メインキューで届く）とスクロールの通知（ブロック）は、
+    /// Send でない `WindowController` を持てないので、ここから引く。
+    static CURRENT: RefCell<Weak<WindowController>> = const { RefCell::new(Weak::new()) };
+}
+
+/// メインスレッドのウィンドウがあれば `action` を呼ぶ。
+pub(crate) fn with_current(action: impl FnOnce(&WindowController)) {
+    // 借用はここで手放してから呼ぶ（呼んだ先で AppKit が再入しても、借用が残らないように）。
+    if let Some(controller) = CURRENT.with_borrow(Weak::upgrade) {
+        action(&controller);
+    }
+}
+
+/// テキストビュー 1 枚と、それを支える TextKit 1 の部品。
+///
+/// `initWithFrame:textContainer:` で作ったテキストビューは `NSTextStorage` を持たないので、
+/// ここで持ち続ける（レイアウトマネージャーとコンテナは storage の側が持つ）。
+#[derive(Debug)]
+pub(crate) struct TextPane {
+    pub(crate) scroll: Retained<NSScrollView>,
+    pub(crate) view: Retained<SnipTextView>,
+    pub(crate) storage: Retained<NSTextStorage>,
+}
+
+impl TextPane {
+    fn new(
+        mtm: MainThreadMarker,
+        style: &TextStyle,
+        editable: bool,
+        eol: Eol,
+        layout: &NSLayoutManager,
+    ) -> Self {
+        let storage = NSTextStorage::new();
+        // 表示範囲だけをレイアウトする。2 万行で全文のレイアウトを待たないため。
+        layout.setAllowsNonContiguousLayout(true);
+        storage.addLayoutManager(layout);
+        let container = NSTextContainer::initWithSize(
+            NSTextContainer::alloc(),
+            NSSize::new(f64::MAX, f64::MAX),
+        );
+        // 折り返さない（現行の wordWrap の既定は off）。
+        container.setWidthTracksTextView(false);
+        layout.addTextContainer(&container);
+
+        let view = SnipTextView::new(mtm, NSRect::ZERO, &container, eol);
+        configure_text_view(&view, style, editable);
+
+        let scroll = NSScrollView::initWithFrame(NSScrollView::alloc(mtm), NSRect::ZERO);
+        scroll.setHasVerticalScroller(true);
+        scroll.setHasHorizontalScroller(true);
+        scroll.setBorderType(NSBorderType::NoBorder);
+        scroll.setDocumentView(Some(&view));
+        Self {
+            scroll,
+            view,
+            storage,
+        }
+    }
+}
+
+fn configure_text_view(view: &SnipTextView, style: &TextStyle, editable: bool) {
+    // 書式なしにする。ほかのアプリから書式付きの文字列を貼ると、固定した行の高さと
+    // 外観に追従する色が壊れるため（設計書 6 章の 1）。
+    view.setRichText(false);
+    view.setImportsGraphics(false);
+    view.setEditable(editable);
+    view.setSelectable(true);
+    view.setAllowsUndo(editable);
+    view.setUsesFindBar(true);
+    view.setIncrementalSearchingEnabled(true);
+    // 差分を取る文字列を書き換えないよう、入力の自動修正をすべて止める。
+    view.setAutomaticQuoteSubstitutionEnabled(false);
+    view.setAutomaticDashSubstitutionEnabled(false);
+    view.setAutomaticTextReplacementEnabled(false);
+    view.setAutomaticSpellingCorrectionEnabled(false);
+    view.setContinuousSpellCheckingEnabled(false);
+    view.setGrammarCheckingEnabled(false);
+    view.setAutomaticLinkDetectionEnabled(false);
+    view.setAutomaticDataDetectionEnabled(false);
+    view.setSmartInsertDeleteEnabled(false);
+    // 横にスクロールさせる（Apple の Text System の「横にスクロールするテキストビュー」の設定）。
+    view.setHorizontallyResizable(true);
+    view.setVerticallyResizable(true);
+    view.setMaxSize(NSSize::new(f64::MAX, f64::MAX));
+    view.setAutoresizingMask(
+        NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable,
+    );
+    view.setFont(Some(&style.font));
+    view.setDefaultParagraphStyle(Some(&style.paragraph));
+    ffi::appkit::set_typing_attributes(view, &style.attributes);
+}
+
+/// 入力ペイン 1 枚。
+#[derive(Debug)]
+pub(crate) struct InputPane {
+    pub(crate) pane: TextPane,
+    /// AppKit のデリゲートは弱参照なので、ここで持つ。
+    _delegate: Retained<InputDelegate>,
+}
+
+impl InputPane {
+    fn new(
+        mtm: MainThreadMarker,
+        style: &TextStyle,
+        side: Side,
+        controller: Weak<WindowController>,
+    ) -> Self {
+        let pane = TextPane::new(mtm, style, true, Eol::Lf, &NSLayoutManager::new());
+        let ivars = InputIvars::new(
+            side,
+            pane.view.clone(),
+            pane.storage.clone(),
+            style.attributes.clone(),
+            controller,
+        );
+        let delegate = InputDelegate::new(mtm, ivars);
+        pane.view
+            .setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+        pane.storage
+            .setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+        Self {
+            pane,
+            _delegate: delegate,
+        }
+    }
+}
+
+/// 差分ペイン 1 枚（Side by Side の片側）。
+#[derive(Debug)]
+struct DiffPane {
+    pane: TextPane,
+    layout: Retained<DiffLayoutManager>,
+    /// スクロールの通知の受け取り。捨てると受け取りをやめるので、ペインと同じだけ持つ。
+    _scroll_observer: BoundsObserver,
+}
+
+impl DiffPane {
+    fn new(mtm: MainThreadMarker, style: &TextStyle, palette: &Rc<Palette>, side: Side) -> Self {
+        let layout = DiffLayoutManager::new(
+            mtm,
+            DiffLayoutIvars::new(
+                Rc::new(PaneRender::empty(side)),
+                Rc::clone(palette),
+                style.line_height,
+                diff_view::DEFAULT_DRAW_OPTIONS,
+            ),
+        );
+        let pane = TextPane::new(mtm, style, false, Eol::Lf, &layout);
+        let scroll_observer = BoundsObserver::new(&pane.scroll.contentView(), move || {
+            with_current(|controller| controller.sync_scroll(side));
+        });
+        Self {
+            pane,
+            layout,
+            _scroll_observer: scroll_observer,
+        }
+    }
+
+    fn with_geometry<R>(&self, compute: impl FnOnce(Geometry<'_>) -> R) -> Option<R> {
+        self.layout
+            .with_geometry(self.pane.view.textContainerOrigin(), compute)
+    }
+
+    /// 新しい世代を表示する。変わった行だけを差し替え、すき間と装飾が変わった行を描き直す
+    /// （設計書 4 章の差し替えの取り決め）。
+    /// 新しい世代を表示する。描き直しを頼んだら真を返す。
+    fn show(&self, new: PaneRender, style: &TextStyle) -> bool {
+        let old = self.layout.render();
+        let update = diff_pane(&old.model, old.pane_text(), &new.model, new.pane_text());
+        let new = Rc::new(new);
+        // 差し替えの途中で AppKit がすき間を問い合わせても新しい世代を読むよう、先に入れ替える。
+        self.layout.set_render(Rc::clone(&new));
+        if let Some(edit) = &update.text_edit {
+            let replacement = ffi::appkit::attributed_string(
+                &new.text[edit.new_range.clone()],
+                &style.attributes,
+            );
+            let storage = &self.pane.storage;
+            storage.beginEditing();
+            storage.replaceCharactersInRange_withAttributedString(
+                NSRange::from(edit.old_range.clone()),
+                &replacement,
+            );
+            storage.endEditing();
+        }
+        for lines in &update.gap_changed {
+            ffi::diff_layout::invalidate_layout(&self.layout, new.chars_of_lines(lines));
+        }
+        // 装飾は描画のときに表示モデルから読むので、見えている範囲を描き直すだけでよい。
+        // 画面外の行の矩形は求めない（その範囲のレイアウトが走るため。設計書 4 章）。
+        // テキストだけが変わったときも頼む。編集より下の行がずれ、その装飾も描き直しになるため。
+        let changed = update.text_edit.is_some()
+            || !update.gap_changed.is_empty()
+            || !update.decoration_changed.is_empty();
+        if changed {
+            let view = &self.pane.view;
+            view.setNeedsDisplayInRect(view.visibleRect());
+        }
+        changed
+    }
+
+    /// 表示の上端の段（小数）。
+    fn top_row(&self) -> Option<f64> {
+        let top = self.pane.scroll.contentView().bounds().origin.y;
+        self.with_geometry(|geometry| geometry.row_at_y(top))
+    }
+
+    /// 段（小数）が表示の上端に来るようにスクロールする。
+    fn scroll_to_row(&self, row: f64, x: f64) {
+        let Some(chars) = self.with_geometry(|geometry| geometry.chars_at_row(row)) else {
+            return;
+        };
+        // 移動先の行をレイアウトしてから位置を読む（非連続レイアウトの推定の位置でずれないように）。
+        self.layout.ensureLayoutForCharacterRange(chars);
+        let Some(y) = self.with_geometry(|geometry| geometry.y_of_row(row)) else {
+            return;
+        };
+        self.pane.view.scrollPoint(NSPoint::new(x, y));
+    }
+}
+
+/// 差分に渡した左右の入力の写し。変わっていない側は写し直さない。
+#[derive(Debug)]
+struct InputTexts {
+    original: Arc<[u16]>,
+    modified: Arc<[u16]>,
+}
+
+/// 1 つの世代を差し替えたときの内訳（設計書 6 章の 3）。
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(
+    not(feature = "e2e-driver"),
+    expect(dead_code, reason = "内訳は e2e-driver の計測でだけ読む")
+)]
+pub(crate) struct ApplyReport {
+    pub(crate) generation: Generation,
+    pub(crate) core: CoreTimings,
+    /// 差し替え（テキストの置換・レイアウトと再描画の無効化）にかかった時間。
+    pub(crate) replace: Duration,
+    /// 描き直しを頼んだ差分ペイン（左・右の順）。
+    pub(crate) redrawn: [bool; 2],
+    pub(crate) hit_timeout: bool,
+}
+
+/// メインウィンドウと、その中の部品の持ち主。
+#[derive(Debug)]
+pub(crate) struct WindowController {
+    window: Retained<NSWindow>,
+    style: TextStyle,
+    // 入力のデリゲートは AppKit からは弱参照なので、ペインごと持ち続ける。中を読むのは今は計測だけ。
+    #[cfg_attr(
+        not(feature = "e2e-driver"),
+        expect(
+            dead_code,
+            reason = "デリゲートを持ち続けるために置き、今は計測だけが読む"
+        )
+    )]
+    before: InputPane,
+    #[cfg_attr(
+        not(feature = "e2e-driver"),
+        expect(
+            dead_code,
+            reason = "デリゲートを持ち続けるために置き、今は計測だけが読む"
+        )
+    )]
+    after: InputPane,
+    original: DiffPane,
+    modified: DiffPane,
+    texts: RefCell<InputTexts>,
+    engine: Engine<DiffInput>,
+    /// 最後に送った入力の世代。
+    submitted: Cell<Generation>,
+    /// 表示中の世代。
+    displayed: Cell<Generation>,
+    /// スクロール同期で相手を動かしている間は真。相手の通知で戻ってきたときに止める。
+    syncing: Cell<bool>,
+}
+
+impl WindowController {
+    /// ウィンドウの中身を組み立て、差分のワーカーを起動する。
+    ///
+    /// # Errors
+    ///
+    /// ワーカーのスレッドを作れなかったときは、そのエラーを返す。
+    pub(crate) fn new(mtm: MainThreadMarker, window: Retained<NSWindow>) -> io::Result<Rc<Self>> {
+        let engine = Engine::spawn("snipdiff-diff", compute::compute, deliver)?;
+        let style = TextStyle::new(text_style::DEFAULT_FONT_SIZE);
+        let palette = Rc::new(Palette::new());
+        let controller = Rc::new_cyclic(|this| {
+            let before = InputPane::new(mtm, &style, Side::Original, Weak::clone(this));
+            let after = InputPane::new(mtm, &style, Side::Modified, Weak::clone(this));
+            let original = DiffPane::new(mtm, &style, &palette, Side::Original);
+            let modified = DiffPane::new(mtm, &style, &palette, Side::Modified);
+            let content = layout(
+                mtm,
+                &window,
+                &before.pane,
+                &after.pane,
+                &original,
+                &modified,
+            );
+            window.setContentView(Some(&content));
+            window.makeFirstResponder(Some(&before.pane.view));
+            Self {
+                window,
+                style,
+                before,
+                after,
+                original,
+                modified,
+                texts: RefCell::new(InputTexts {
+                    original: Arc::from([]),
+                    modified: Arc::from([]),
+                }),
+                engine,
+                submitted: Cell::new(Generation(0)),
+                displayed: Cell::new(Generation(0)),
+                syncing: Cell::new(false),
+            }
+        });
+        CURRENT.set(Rc::downgrade(&controller));
+        Ok(controller)
+    }
+
+    pub(crate) fn window(&self) -> &NSWindow {
+        &self.window
+    }
+
+    /// 入力が変わったとき（変換中でないとき）に呼ばれる。左右の写しをワーカーに送る。
+    pub(crate) fn input_changed(&self, side: Side, units: Vec<u16>) {
+        let input = {
+            let mut texts = self.texts.borrow_mut();
+            let slot = match side {
+                Side::Original => &mut texts.original,
+                Side::Modified => &mut texts.modified,
+            };
+            *slot = Arc::from(units);
+            DiffInput {
+                original: Arc::clone(&texts.original),
+                modified: Arc::clone(&texts.modified),
+                options: compute::DEFAULT_DIFF_OPTIONS,
+            }
+        };
+        self.submitted.set(self.engine.submit(input));
+        cfg_select! {
+            feature = "e2e-driver" => { crate::e2e::submitted(self); }
+            _ => {}
+        }
+    }
+
+    /// ワーカーの結果をメインスレッドで受け取る。
+    fn receive(&self, delivery: Delivery<DiffOutput>) {
+        let Delivery { generation, result } = delivery;
+        // 結果は世代の順に届くが、表示中より古い結果では差し替えない（設計書 6 章の 3）。
+        if generation <= self.displayed.get() {
+            return;
+        }
+        self.displayed.set(generation);
+        match result {
+            Ok(output) => {
+                let report = self.apply(generation, output);
+                if report.hit_timeout {
+                    crate::diag::log!("差分の計算が時間の上限に当たった（世代 {}）", generation.0);
+                }
+                cfg_select! {
+                    feature = "e2e-driver" => { crate::e2e::applied(&report); }
+                    _ => {}
+                }
+            }
+            Err(panic) => {
+                crate::diag::log!(
+                    "差分の計算で panic が起きた（世代 {}）: {panic}",
+                    generation.0
+                );
+            }
+        }
+    }
+
+    fn apply(&self, generation: Generation, output: DiffOutput) -> ApplyReport {
+        let started = Instant::now();
+        let DiffOutput {
+            original,
+            modified,
+            model,
+            hit_timeout,
+            timings,
+        } = output;
+        let (original_model, modified_model) = model.into_panes();
+        let redrawn = [
+            self.original.show(
+                PaneRender {
+                    model: original_model,
+                    text: original.text,
+                    index: original.index,
+                },
+                &self.style,
+            ),
+            self.modified.show(
+                PaneRender {
+                    model: modified_model,
+                    text: modified.text,
+                    index: modified.index,
+                },
+                &self.style,
+            ),
+        ];
+        // 行数やすき間が変わると、同じ y に来る段が左右でずれるので、左に合わせ直す。
+        self.sync_scroll(Side::Original);
+        ApplyReport {
+            generation,
+            core: timings,
+            replace: started.elapsed(),
+            redrawn,
+            hit_timeout,
+        }
+    }
+
+    /// 動かした側の表示の上端の段を、相手側の同じ段に合わせる（設計書 4 章）。
+    ///
+    /// 左右の y の値をそのまま合わせると、非連続レイアウトの推定の高さが左右で違うときにずれる。
+    /// 左右の段はそろっているので、段で合わせる。
+    fn sync_scroll(&self, from: Side) {
+        // 相手をスクロールすると、相手の通知でここに戻ってくる。
+        if self.syncing.replace(true) {
+            return;
+        }
+        let _reset = DropGuard::new(&self.syncing, |syncing| syncing.set(false));
+        let (source, target) = match from {
+            Side::Original => (&self.original, &self.modified),
+            Side::Modified => (&self.modified, &self.original),
+        };
+        let Some(row) = source.top_row() else {
+            return;
+        };
+        let x = source.pane.scroll.contentView().bounds().origin.x;
+        target.scroll_to_row(row, x);
+    }
+}
+
+/// 計測の台本（`crate::e2e`）だけが使う操作。
+#[cfg(feature = "e2e-driver")]
+impl WindowController {
+    pub(crate) const fn input(&self, side: Side) -> &InputPane {
+        match side {
+            Side::Original => &self.before,
+            Side::Modified => &self.after,
+        }
+    }
+
+    pub(crate) fn submitted(&self) -> Generation {
+        self.submitted.get()
+    }
+
+    /// 最後にワーカーへ送った入力の長さ（左, 右）。
+    pub(crate) fn input_lengths(&self) -> (usize, usize) {
+        let texts = self.texts.borrow();
+        (texts.original.len(), texts.modified.len())
+    }
+
+    /// 左の差分ペインを末尾までスクロールする（右はスクロール同期で付いてくる）。
+    pub(crate) fn scroll_diff_to_end(&self) {
+        let view = &self.original.pane.view;
+        view.scrollRangeToVisible(NSRange::new(self.original.pane.storage.length(), 0));
+    }
+
+    /// 左右の差分ペインで、同じ段が表示の上端から何 pt 下に描かれるかの差の最大。
+    /// 見えている最初の段と最後の段で比べる。
+    pub(crate) fn alignment_error(&self) -> Option<f64> {
+        let first = self.original.top_row()?.ceil();
+        let last = f64::from(
+            self.original
+                .layout
+                .render()
+                .model
+                .total_rows()
+                .checked_sub(1)?,
+        );
+        [first, last].into_iter().try_fold(0.0_f64, |worst, row| {
+            let left = self.original.row_offset(row)?;
+            let right = self.modified.row_offset(row)?;
+            Some(worst.max((left - right).abs()))
+        })
+    }
+}
+
+#[cfg(feature = "e2e-driver")]
+impl DiffPane {
+    /// 段の上端が、表示の上端から何 pt 下にあるか。
+    fn row_offset(&self, row: f64) -> Option<f64> {
+        let top = self.pane.scroll.contentView().bounds().origin.y;
+        self.with_geometry(|geometry| geometry.y_of_row(row) - top)
+    }
+}
+
+/// ワーカーのスレッドから呼ばれる。メインキューに回し、メインスレッドで差し替える。
+fn deliver(delivery: Delivery<DiffOutput>) {
+    DispatchQueue::main().exec_async(move || {
+        ffi::guarded("差分の結果の差し替え", || {
+            with_current(|controller| controller.receive(delivery));
+        });
+    });
+}
+
+/// 上下に入力と差分パネル、それぞれの中は左右に Before と After を並べる。
+fn layout(
+    mtm: MainThreadMarker,
+    window: &NSWindow,
+    before: &TextPane,
+    after: &TextPane,
+    original: &DiffPane,
+    modified: &DiffPane,
+) -> Retained<NSView> {
+    let bounds = window
+        .contentView()
+        .map_or(NSRect::ZERO, |content| content.bounds());
+
+    let inputs = side_by_side(mtm, bounds, &before.scroll, &after.scroll);
+    let diffs = side_by_side(mtm, bounds, &original.pane.scroll, &modified.pane.scroll);
+
+    let root = NSSplitView::initWithFrame(NSSplitView::alloc(mtm), bounds);
+    root.setVertical(false);
+    root.setDividerStyle(NSSplitViewDividerStyle::Thin);
+    root.setAutoresizingMask(
+        NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable,
+    );
+    root.addSubview(&inputs);
+    root.addSubview(&diffs);
+    root.adjustSubviews();
+    // NSSplitView は上から測るので、差分パネルが初期の高さになる位置に仕切りを置く。
+    let position = bounds.size.height - DIFF_PANEL_HEIGHT - root.dividerThickness();
+    root.setPosition_ofDividerAtIndex(position, 0);
+    Retained::into_super(root)
+}
+
+/// 2 つのビューを左右に半分ずつ並べる。
+fn side_by_side(
+    mtm: MainThreadMarker,
+    bounds: NSRect,
+    left: &NSView,
+    right: &NSView,
+) -> Retained<NSSplitView> {
+    let split = NSSplitView::initWithFrame(NSSplitView::alloc(mtm), bounds);
+    split.setVertical(true);
+    split.setDividerStyle(NSSplitViewDividerStyle::Thin);
+    split.addSubview(left);
+    split.addSubview(right);
+    split.adjustSubviews();
+    split.setPosition_ofDividerAtIndex(bounds.size.width / 2.0, 0);
+    split
+}

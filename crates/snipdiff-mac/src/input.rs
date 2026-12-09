@@ -1,0 +1,127 @@
+//! 入力ペインの編集の扱い（設計書 6 章の 1・7）。
+
+use objc2::rc::Retained;
+use objc2_app_kit::{NSTextInputClient as _, NSTextStorage, NSTextView};
+use objc2_foundation::{NSArray, NSRange, NSString, NSValue};
+use snipdiff_core::text::{self, LF};
+
+use crate::eol;
+use crate::ffi;
+use crate::ffi::input_delegate::InputIvars;
+
+/// 置き換えの直前に呼ばれる。CR を含む置き換えは LF に直して自分で書き込み、`false` を返す。
+///
+/// 複数形の `textView:shouldChangeTextInRanges:replacementStrings:` を実装すると、AppKit は
+/// 単数形の代わりにこちらを呼ぶので、貼り付け・ドロップ・IME の確定がすべてここを通る。
+pub(crate) fn should_change_text(
+    view: &NSTextView,
+    storage: &NSTextStorage,
+    ranges: &NSArray<NSValue>,
+    strings: Option<&NSArray<NSString>>,
+) -> bool {
+    // 置き換え文字列がないのは属性だけの変更。変換中の文字列は確定した後の挿入で直す。
+    let Some(strings) = strings else {
+        return true;
+    };
+    if view.hasMarkedText() {
+        return true;
+    }
+    let replacements: Vec<_> = strings
+        .iter()
+        .map(|string| ffi::appkit::copy_utf16(&string))
+        .collect();
+    if !replacements.iter().any(|units| text::contains_cr(units)) {
+        return true;
+    }
+    let affected = ffi::appkit::ranges_from_values(ranges);
+    let current = storage.string();
+    let normalized: Vec<_> = affected
+        .iter()
+        .zip(&replacements)
+        .map(|(range, units)| {
+            let next = ffi::appkit::copy_utf16_range(&current, NSRange::new(range.end(), 1));
+            eol::normalize_insertion(units, next == [LF]).into_owned()
+        })
+        .collect();
+    replace_with_normalized(view, storage, ranges, &affected, &normalized);
+    false
+}
+
+/// 正規化した文字列で置き換える。取り消しは 1 回で戻る単位にし、操作名は「ペースト」にする。
+fn replace_with_normalized(
+    view: &NSTextView,
+    storage: &NSTextStorage,
+    ranges: &NSArray<NSValue>,
+    affected: &[NSRange],
+    normalized: &[Vec<u16>],
+) {
+    let strings: Vec<Retained<NSString>> = normalized
+        .iter()
+        .map(|units| ffi::appkit::ns_string_from_utf16(units))
+        .collect();
+    view.breakUndoCoalescing();
+    // 取り消しの登録は shouldChangeTextInRanges が行う。ここでデリゲートがもう一度呼ばれるが、
+    // CR はもうないのでそのまま通る。
+    let replacement_strings = NSArray::from_retained_slice(&strings);
+    if !view.shouldChangeTextInRanges_replacementStrings(ranges, Some(&replacement_strings)) {
+        return;
+    }
+    storage.beginEditing();
+    // 後ろから置き換えると、前の範囲の位置がずれない（AppKit が渡す範囲は昇順で重ならない）。
+    for (range, string) in affected.iter().zip(&strings).rev() {
+        storage.replaceCharactersInRange_withString(*range, string);
+    }
+    storage.endEditing();
+    view.didChangeText();
+    view.breakUndoCoalescing();
+    if let Some(undo) = view.undoManager() {
+        undo.setActionName(&NSString::from_str("ペースト"));
+    }
+    // 自分で置き換えると選択が挿入した文字列の後ろに移らないので、末尾に置く。
+    if let Some(caret) = caret_after(affected, normalized) {
+        let at = NSRange::new(caret, 0);
+        view.setSelectedRange(at);
+        view.scrollRangeToVisible(at);
+    }
+}
+
+/// 置き換えた後の、最後に挿入した文字列の末尾の位置。
+fn caret_after(affected: &[NSRange], inserted: &[Vec<u16>]) -> Option<usize> {
+    let ((last, earlier), (last_inserted, earlier_inserted)) =
+        affected.split_last().zip(inserted.split_last())?;
+    // 前の範囲はすべて last より前にあるので、削った長さの合計は last.location を超えない。
+    let removed: usize = earlier.iter().map(|range| range.length).sum();
+    let added: usize = earlier_inserted.iter().map(Vec::len).sum();
+    Some(last.location - removed + added + last_inserted.len())
+}
+
+/// 編集が落ち着いたとき（次のランループ）に呼ばれる。変換中でなければ全文を写して知らせる。
+pub(crate) fn edits_settled(ivars: &InputIvars) {
+    // 変換中は送らない。確定すると文字の変更として届くので、そのときに送る。
+    if ivars.view.hasMarkedText() {
+        return;
+    }
+    let Some(controller) = ivars.controller.upgrade() else {
+        return;
+    };
+    let units = ffi::appkit::copy_utf16(&ivars.storage.string());
+    controller.input_changed(ivars.side, units);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn 置き換えた後のカーソルは最後に挿入した文字列の末尾() {
+        // [0, 1) を 3 文字に、[5, 7) を 1 文字に置き換える。後ろの範囲は 5 - 1 + 3 = 7 から始まる。
+        let affected = [NSRange::new(0, 1), NSRange::new(5, 2)];
+        let inserted = [vec![1, 2, 3], vec![4]];
+        assert_eq!(caret_after(&affected, &inserted), Some(8));
+    }
+
+    #[test]
+    fn 置き換えがなければカーソルは動かさない() {
+        assert_eq!(caret_after(&[], &[]), None);
+    }
+}

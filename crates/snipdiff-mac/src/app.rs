@@ -1,24 +1,24 @@
 //! アプリの起動と、ウィンドウ・メニューの組み立て。
 
 use std::cell::OnceCell;
+use std::rc::Rc;
 use std::time::Instant;
 
 use objc2::rc::Retained;
 use objc2::runtime::{ProtocolObject, Sel};
 use objc2::{MainThreadOnly as _, sel};
-use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSColor, NSMenu, NSMenuItem, NSWindow,
-};
+use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy, NSColor, NSMenu, NSMenuItem};
 use objc2_foundation::{MainThreadMarker, NSSize, NSString};
 
 use crate::ffi;
 use crate::ffi::sparkle::Updater;
 use crate::updater;
+use crate::window::WindowController;
 
 /// `AppDelegate` が持つ状態。踏み台（`ffi/app_delegate.rs`）から渡される。
 pub(crate) struct AppState {
     pub(crate) started: Instant,
-    window: OnceCell<Retained<NSWindow>>,
+    window: OnceCell<Rc<WindowController>>,
     /// アプリの終了まで持つ。drop すると更新のスケジュールが止まる。
     updater: OnceCell<Updater>,
 }
@@ -55,10 +55,19 @@ pub(crate) fn did_finish_launching(state: &AppState, delegate: &ffi::app_delegat
     // 起動時の白い一瞬を避けるため、外観に合わせた背景色を先に設定する（設計書 5 章）。
     window.setBackgroundColor(Some(&NSColor::windowBackgroundColor()));
     window.center();
-    window.makeKeyAndOrderFront(None);
+    let controller = match WindowController::new(mtm, window) {
+        Ok(controller) => controller,
+        Err(error) => {
+            // ワーカーがないと差分を出せないので、起動をやめる。
+            crate::diag::log!("差分のワーカーを起動できなかった: {error}");
+            NSApplication::sharedApplication(mtm).terminate(None);
+            return;
+        }
+    };
+    controller.window().makeKeyAndOrderFront(None);
     activate(mtm);
-    window.displayIfNeeded();
-    if state.window.set(window).is_err() {
+    controller.window().displayIfNeeded();
+    if state.window.set(controller).is_err() {
         // applicationDidFinishLaunching: は 1 回しか呼ばれないので、ここには来ない。
         crate::diag::log!("ウィンドウを 2 回作ろうとした");
     }
@@ -71,9 +80,15 @@ pub(crate) fn first_frame_committed(state: &AppState, mtm: MainThreadMarker) {
     if std::env::var_os("SNIPDIFF_PRINT_READY").is_some() {
         crate::diag::metric("READY_MS", state.started.elapsed().as_secs_f64() * 1000.0);
     }
-    if let Some(started_updater) = updater::start_after_first_frame(mtm) {
-        // 最初のフレームの通知は 1 回しか来ないので、すでに入っていることはない。
-        drop(state.updater.set(started_updater));
+    if let Some(started_updater) = updater::start_after_first_frame(mtm)
+        && state.updater.set(started_updater).is_err()
+    {
+        // 最初のフレームの通知は 1 回しか来ないので、ここには来ない。
+        crate::diag::log!("更新の確認を 2 回始めようとした");
+    }
+    cfg_select! {
+        feature = "e2e-driver" => { crate::e2e::start(mtm); }
+        _ => {}
     }
 }
 

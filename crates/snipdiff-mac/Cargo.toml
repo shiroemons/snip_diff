@@ -14,13 +14,20 @@ path = "src/main.rs"
 
 [features]
 # シナリオテストと計測のための台本実行機能。製品ビルドには入れない（設計書 15 章）。
-e2e-driver = []
+e2e-driver = [
+    "objc2-app-kit/NSEvent",
+    "objc2-foundation/NSProcessInfo",
+]
 # Monaco の移植が揃うまでの仮の差分（段階 1 の GUI の判定用）。製品には入れない。
 provisional-similar = ["snipdiff-core/provisional-similar"]
 
 [dependencies]
 snipdiff-core = { path = "../snipdiff-core" }
 objc2 = "0.6.5"
+# NSColor の dynamicProvider など、ブロックを渡す API に使う（objc2 と同じ作者・同じライセンス）。
+block2 = "0.6.2"
+# ワーカーの結果をメインキューで受け取る（設計書 6 章の 1。objc2 と同じ作者・同じライセンス）。
+dispatch2 = "0.3.1"
 
 # 既定では全クラスの feature が有効になり、ビルドが遅くなる。使うクラスだけに絞る。
 [dependencies.objc2-foundation]
@@ -28,20 +35,24 @@ version = "0.3.2"
 default-features = false
 features = [
     "std",
+    "block2",
     "NSArray",
     "NSAttributedString",
     "NSBundle",
     "NSData",
     "NSDate",
     "NSDictionary",
+    "NSEnumerator",
     "NSGeometry",
     "NSNotification",
     "NSObjCRuntime",
     "NSObject",
+    "NSOperation",
     "NSRange",
     "NSRunLoop",
     "NSString",
     "NSUndoManager",
+    "NSValue",
 ]
 
 [dependencies.objc2-app-kit]
@@ -50,17 +61,24 @@ default-features = false
 features = [
     "std",
     "objc2-core-foundation",
+    "block2",
+    "NSAppearance",
     "NSApplication",
     "NSAttributedString",
+    "NSBezierPath",
     "NSClipView",
     "NSColor",
+    "NSColorList",
     "NSControl",
     "NSFont",
     "NSFontDescriptor",
     "NSGraphics",
+    "NSGraphicsContext",
     "NSLayoutManager",
     "NSMenu",
     "NSMenuItem",
+    "NSParagraphStyle",
+    "NSPasteboard",
     "NSResponder",
     "NSRunningApplication",
     "NSScrollView",

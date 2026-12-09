@@ -1,0 +1,502 @@
+//! 計測とシナリオのための台本実行（feature `e2e-driver`。製品には入れない。設計書 15・16 章）。
+//!
+//! 環境変数で台本を選び、結果は `NAME=値` の行で標準出力に出す（scripts/bench が読む）。
+//!
+//! | 環境変数 | 内容 |
+//! |---|---|
+//! | `SNIPDIFF_BENCH_LEFT`・`SNIPDIFF_BENCH_RIGHT` | 最初のフレームの後に左右の入力に読み込み、差分が描かれるまでを `DIFF_MS` に出す |
+//! | `SNIPDIFF_E2E=typing` | 読み込みの後に 50 打鍵し、打鍵ごとの `KEY_MS`・`ECHO_MS` と p50・p95 を出して終了する |
+//! | `SNIPDIFF_E2E=align` | 読み込みの後に差分ビューの末尾へ飛び、左右の同じ段の y の差を `ALIGN_DY` に出して終了する |
+//!
+//! 終点は「その入力を含む世代を差し替え、変わった差分ペインを描き終えた時点」（16 章）。描画は製品と
+//! 同じく AppKit に任せ（強制しない）、差分ペインの `drawGlyphsForGlyphRange:atPoint:` で終点を取る。
+//!
+//! 打鍵の計測は、アプリが前面にある状態で行う（終了時の `APP_ACTIVE=1`）。前面にないアプリは計算も
+//! 描画も遅くなり、2 万行の打鍵で差分の計算が 3ms から 11ms に延びた。実行ファイルを端末から直接
+//! 起動すると前面に来ないことがあるので、.app に入れて `open` で起動する。キーはウィンドウに直接渡す
+//! ので、計測の間に利用者が打った文字は入らない。
+
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::time::{Duration, Instant};
+
+use dispatch2::{DispatchQueue, DispatchTime};
+use objc2::rc::Retained;
+use objc2::runtime::ProtocolObject;
+use objc2_app_kit::{NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSWindow};
+use objc2_foundation::{
+    MainThreadMarker, NSActivityOptions, NSObjectProtocol, NSPoint, NSProcessInfo, NSRange,
+    NSString, ns_string,
+};
+use snipdiff_core::engine::Generation;
+use snipdiff_core::text::LineIndex;
+use snipdiff_core::view::Side;
+
+use crate::compute::CoreTimings;
+use crate::diag::metric;
+use crate::ffi;
+use crate::ffi::text_view::SnipTextView;
+use crate::window::{ApplyReport, WindowController, with_current};
+
+/// 読み込んでから打ち始めるまでの待ち（Electron 版の計測は 5 秒待つが、差分の再計算の待ちがないので短くする）。
+const SETTLE: Duration = Duration::from_secs(1);
+/// 単打の間隔（16 章）。
+const KEY_INTERVAL: Duration = Duration::from_millis(500);
+/// 連打の 1 文字ごとの間隔。
+const BURST_INTERVAL: Duration = Duration::from_millis(20);
+/// 単打の回数と、連打の回数・文字数（16 章の 50 打鍵）。
+const SINGLE_KEYS: u32 = 40;
+const BURSTS: u32 = 2;
+const BURST_TEXT: &str = "abcde";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Scenario {
+    Load,
+    Typing,
+    Align,
+}
+
+/// 打鍵の台本の 1 つ分。左の入力の `line` 行目の先頭で `text` を打つ。
+#[derive(Clone, Copy, Debug)]
+struct Stroke {
+    line: u32,
+    text: &'static str,
+}
+
+/// 差し替えを待っている操作。
+#[derive(Clone, Copy, Debug)]
+struct Waiting {
+    started: Instant,
+    /// この長さの入力（左, 右）を送った世代から後を待つ。
+    lengths: (usize, usize),
+    /// 上の長さの入力を最初に送った世代と、送った時刻。送るまでは `None`。
+    target: Option<(Generation, Instant)>,
+    kind: WaitingKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WaitingKind {
+    Load,
+    Key,
+}
+
+/// 差し替えが済み、差分ペインの描画を待っている操作。
+#[derive(Clone, Copy, Debug)]
+struct Drawing {
+    waiting: Waiting,
+    core: CoreTimings,
+    replace: Duration,
+    applied: Instant,
+    /// まだ描かれていない差分ペイン（左・右の順）。
+    pending: [bool; 2],
+}
+
+#[derive(Debug)]
+struct Driver {
+    scenario: Scenario,
+    waiting: Option<Waiting>,
+    drawing: Option<Drawing>,
+    strokes: VecDeque<Stroke>,
+    /// 入力ペインの描画を待っている打鍵（打った時刻と、打つ前の左の長さ）。
+    echo: Option<(Instant, usize)>,
+    keys: Vec<Duration>,
+    echoes: Vec<Duration>,
+    /// App Nap を止める宣言。持っている間だけ効く。
+    _activity: Retained<ProtocolObject<dyn NSObjectProtocol>>,
+}
+
+thread_local! {
+    static DRIVER: RefCell<Option<Driver>> = const { RefCell::new(None) };
+}
+
+/// 最初のフレームの後に呼ばれる。読み込むデータがなければ何もしない。
+pub(crate) fn start(mtm: MainThreadMarker) {
+    let (Some(left), Some(right)) = (
+        std::env::var_os("SNIPDIFF_BENCH_LEFT"),
+        std::env::var_os("SNIPDIFF_BENCH_RIGHT"),
+    ) else {
+        return;
+    };
+    let scenario = match std::env::var("SNIPDIFF_E2E").as_deref() {
+        Ok("typing") => Scenario::Typing,
+        Ok("align") => Scenario::Align,
+        _ => Scenario::Load,
+    };
+    let (left, right) = match (
+        std::fs::read_to_string(&left),
+        std::fs::read_to_string(&right),
+    ) {
+        (Ok(left), Ok(right)) => (left, right),
+        (Err(error), _) | (_, Err(error)) => {
+            crate::diag::log!("計測のデータを読めなかった: {error}");
+            terminate(mtm);
+            return;
+        }
+    };
+    let lengths = (left.encode_utf16().count(), right.encode_utf16().count());
+    // 文字列の変換は起点の前に済ませる（Electron 版の計測で、クリップボードへの書き込みを外したのと同じ）。
+    let (left, right) = (NSString::from_str(&left), NSString::from_str(&right));
+    // 端末から起動するとアプリが前面に来ないことがあり、背後のアプリは App Nap でタイマーや
+    // 起床がまとめられて遅れる。利用者が打鍵するときアプリは前面にあるので、その状態に揃える。
+    let activity = NSProcessInfo::processInfo().beginActivityWithOptions_reason(
+        NSActivityOptions::UserInitiated | NSActivityOptions::LatencyCritical,
+        ns_string!("SnipDiff の計測"),
+    );
+    DRIVER.set(Some(Driver {
+        scenario,
+        waiting: Some(Waiting {
+            started: Instant::now(),
+            lengths,
+            target: None,
+            kind: WaitingKind::Load,
+        }),
+        drawing: None,
+        strokes: plan(),
+        echo: None,
+        keys: Vec::new(),
+        echoes: Vec::new(),
+        _activity: activity,
+    }));
+    with_current(|controller| {
+        // 貼り付けボタン（全文の置き換え）と同じく、入力の全文を差し替える。
+        controller.input(Side::Original).pane.view.setString(&left);
+        controller.input(Side::Modified).pane.view.setString(&right);
+    });
+}
+
+/// 打鍵の台本。左の入力の 2 行目から、行ごとに行頭で打つ。
+fn plan() -> VecDeque<Stroke> {
+    let singles = (2..2 + SINGLE_KEYS).map(|line| Stroke { line, text: "Y" });
+    let bursts = (2 + SINGLE_KEYS..2 + SINGLE_KEYS + BURSTS).map(|line| Stroke {
+        line,
+        text: BURST_TEXT,
+    });
+    singles.chain(bursts).collect()
+}
+
+/// 入力をワーカーに送った直後に呼ばれる。待っている長さの入力なら、その世代を覚える。
+pub(crate) fn submitted(controller: &WindowController) {
+    let lengths = controller.input_lengths();
+    let generation = controller.submitted();
+    DRIVER.with_borrow_mut(|driver| {
+        if let Some(waiting) = driver.as_mut().and_then(|driver| driver.waiting.as_mut())
+            && waiting.target.is_none()
+            && waiting.lengths == lengths
+        {
+            waiting.target = Some((generation, Instant::now()));
+        }
+    });
+}
+
+/// 世代を差し替えた直後に呼ばれる。待っている世代なら、差分ペインの描画を待つ。
+pub(crate) fn applied(report: &ApplyReport) {
+    let drawing = DRIVER.with_borrow_mut(|driver| {
+        let driver = driver.as_mut()?;
+        let waiting = driver.waiting.take_if(|waiting| {
+            waiting
+                .target
+                .is_some_and(|(target, _)| report.generation >= target)
+        })?;
+        let drawing = Drawing {
+            waiting,
+            core: report.core,
+            replace: report.replace,
+            applied: Instant::now(),
+            pending: report.redrawn,
+        };
+        driver.drawing = Some(drawing);
+        Some(drawing)
+    });
+    // どのペインも変わらなかったら描画は来ないので、ここで終える。
+    if let Some(drawing) = drawing
+        && drawing.pending == [false; 2]
+    {
+        DRIVER.with_borrow_mut(|driver| driver.as_mut().map(|driver| driver.drawing.take()));
+        finish_measurement(drawing);
+    }
+}
+
+/// 差分ペインが描かれた直後に呼ばれる。変わったペインを描き終えたら時間を記録する。
+pub(crate) fn diff_drawn(side: Side) {
+    let slot = match side {
+        Side::Original => 0,
+        Side::Modified => 1,
+    };
+    let finished = DRIVER.with_borrow_mut(|driver| {
+        let driver = driver.as_mut()?;
+        let drawing = driver.drawing.as_mut()?;
+        drawing.pending[slot] = false;
+        driver
+            .drawing
+            .take_if(|drawing| drawing.pending == [false; 2])
+    });
+    if let Some(drawing) = finished {
+        finish_measurement(drawing);
+    }
+}
+
+fn finish_measurement(drawing: Drawing) {
+    let finished = Instant::now();
+    let Drawing {
+        waiting,
+        core,
+        replace,
+        applied,
+        ..
+    } = drawing;
+    let total = finished - waiting.started;
+    let prefix = match waiting.kind {
+        WaitingKind::Load => "DIFF",
+        WaitingKind::Key => "KEY",
+    };
+    metric(&format!("{prefix}_MS"), ms(total));
+    // 内訳は時系列の順: 入力から送るまで → 差分の計算 → 結果がメインスレッドで扱われるまでの待ち
+    // → 差し替え → 描画。
+    if let Some((_, submitted)) = waiting.target {
+        metric(
+            &format!("{prefix}_SUBMIT_MS"),
+            ms(submitted.saturating_duration_since(waiting.started)),
+        );
+        let apply_started = applied.checked_sub(replace).unwrap_or(applied);
+        let wait = apply_started
+            .saturating_duration_since(submitted)
+            .saturating_sub(core.total());
+        metric(&format!("{prefix}_WAIT_MS"), ms(wait));
+    }
+    metric(&format!("{prefix}_CORE_MS"), ms(core.total()));
+    metric(&format!("{prefix}_CORE_INDEX_MS"), ms(core.index));
+    metric(&format!("{prefix}_CORE_DIFF_MS"), ms(core.diff));
+    metric(&format!("{prefix}_CORE_PROJECT_MS"), ms(core.project));
+    metric(&format!("{prefix}_REPLACE_MS"), ms(replace));
+    metric(&format!("{prefix}_DRAW_MS"), ms(finished - applied));
+    let scenario = DRIVER.with_borrow_mut(|driver| {
+        let driver = driver.as_mut()?;
+        if waiting.kind == WaitingKind::Key {
+            driver.keys.push(total);
+        }
+        Some(driver.scenario)
+    });
+    // 打鍵の後は、次の行頭へ移ってから KEY_INTERVAL 待って打つ（next_stroke）。
+    let delay = match waiting.kind {
+        WaitingKind::Load => SETTLE,
+        WaitingKind::Key => Duration::ZERO,
+    };
+    match scenario {
+        Some(Scenario::Typing) => after(delay, next_stroke),
+        Some(Scenario::Align) if waiting.kind == WaitingKind::Load => {
+            after(SETTLE, check_alignment);
+        }
+        _ => {}
+    }
+}
+
+/// 入力のテキストビューが描かれた直後に呼ばれる。打鍵の文字が入っていれば、描画までの時間を記録する。
+pub(crate) fn view_drawn(view: &SnipTextView) {
+    let Some((started, before)) = DRIVER.with_borrow(|driver| driver.as_ref()?.echo) else {
+        return;
+    };
+    // キャレットの点滅などの描画を数えないよう、打鍵の文字が入ってからの描画だけを数える。
+    if view.string().length() <= before {
+        return;
+    }
+    let echo = started.elapsed();
+    metric("ECHO_MS", ms(echo));
+    DRIVER.with_borrow_mut(|driver| {
+        if let Some(driver) = driver.as_mut() {
+            driver.echo = None;
+            driver.echoes.push(echo);
+        }
+    });
+}
+
+/// 次の打鍵へ進む。台本が終わったら集計を出して終了する。
+fn next_stroke() {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let Some(stroke) = DRIVER.with_borrow_mut(|driver| driver.as_mut()?.strokes.pop_front()) else {
+        finish(mtm);
+        return;
+    };
+    with_current(|controller| {
+        let view = &controller.input(Side::Original).pane.view;
+        let units = ffi::appkit::copy_utf16(&view.string());
+        let offset = LineIndex::new(&units).line_start(stroke.line);
+        controller.window().makeFirstResponder(Some(view));
+        view.setSelectedRange(NSRange::new(offset, 0));
+    });
+    // 行頭へ移ってから打つまで待つ（Electron 版の計測と同じ 500ms）。
+    after(KEY_INTERVAL, move || type_stroke(stroke.text));
+}
+
+/// 文字列を 1 文字ずつ打つ。連打は最後の 1 文字を打った時刻から測る。
+fn type_stroke(text: &'static str) {
+    let mut chars = text.chars();
+    let Some(character) = chars.next() else {
+        return;
+    };
+    let rest = chars.as_str();
+    with_current(|controller| {
+        if rest.is_empty() {
+            let (left, right) = controller.input_lengths();
+            let now = Instant::now();
+            DRIVER.with_borrow_mut(|driver| {
+                if let Some(driver) = driver.as_mut() {
+                    driver.echo = Some((now, left));
+                    driver.waiting = Some(Waiting {
+                        started: now,
+                        lengths: (left + character.len_utf16(), right),
+                        target: None,
+                        kind: WaitingKind::Key,
+                    });
+                }
+            });
+        }
+        send_key(controller.window(), character);
+    });
+    if !rest.is_empty() {
+        after(BURST_INTERVAL, move || type_stroke(rest));
+    }
+}
+
+/// キーを押して離すイベントを、計測するウィンドウに直接渡す。
+///
+/// アプリのイベントキューに入れると、キーウィンドウにしか届かない。端末から起動した計測ではアプリが
+/// 前面に来ないことがあり、前面に出すと利用者の操作からフォーカスを奪うので、ウィンドウに渡す。
+/// ウィンドウから先（ファーストレスポンダーの keyDown: から文字の挿入まで）は実際の打鍵と同じ経路を通る。
+fn send_key(window: &NSWindow, character: char) {
+    let text = NSString::from_str(character.encode_utf8(&mut [0; 4]));
+    for kind in [NSEventType::KeyDown, NSEventType::KeyUp] {
+        match key_event(window, kind, &text, key_code(character)) {
+            Some(event) => window.sendEvent(&event),
+            None => crate::diag::log!("キーのイベントを作れなかった: {character:?}"),
+        }
+    }
+}
+
+fn key_event(
+    window: &NSWindow,
+    kind: NSEventType,
+    text: &NSString,
+    code: u16,
+) -> Option<Retained<NSEvent>> {
+    NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
+        kind,
+        NSPoint::ZERO,
+        NSEventModifierFlags::empty(),
+        0.0,
+        window.windowNumber(),
+        None,
+        text,
+        text,
+        false,
+        code,
+    )
+}
+
+/// US 配列のキーコード（台本で打つ文字だけ）。
+const fn key_code(character: char) -> u16 {
+    match character {
+        'a' => 0,
+        'd' => 2,
+        'c' => 8,
+        'b' => 11,
+        'e' => 14,
+        _ => 16, // Y
+    }
+}
+
+/// 差分ビューの末尾へ飛び、左右の同じ段の y の差を出して終了する（17 章の段階 1 の完了条件）。
+fn check_alignment() {
+    with_current(WindowController::scroll_diff_to_end);
+    // MainThreadMarker は Send でないので、予約した処理の中で取り直す。
+    after(SETTLE, || {
+        with_current(|controller| match controller.alignment_error() {
+            Some(error) => metric("ALIGN_DY", error),
+            None => crate::diag::log!("左右の段の位置を求められなかった"),
+        });
+        if let Some(mtm) = MainThreadMarker::new() {
+            terminate(mtm);
+        }
+    });
+}
+
+/// 打鍵の集計を出して終了する。
+fn finish(mtm: MainThreadMarker) {
+    // 前面にないアプリは効率コアに回されて遅くなることがあるので、計測の条件として出す。
+    metric(
+        "APP_ACTIVE",
+        f64::from(u8::from(NSApplication::sharedApplication(mtm).isActive())),
+    );
+    DRIVER.with_borrow_mut(|driver| {
+        if let Some(driver) = driver.as_mut() {
+            report_percentiles("KEY", &mut driver.keys);
+            report_percentiles("ECHO", &mut driver.echoes);
+        }
+    });
+    terminate(mtm);
+}
+
+fn report_percentiles(name: &str, samples: &mut [Duration]) {
+    samples.sort_unstable();
+    metric(
+        &format!("{name}_COUNT"),
+        u32::try_from(samples.len()).map_or(f64::NAN, f64::from),
+    );
+    for (label, percent) in [("P50", 50), ("P95", 95)] {
+        if let Some(value) = nearest_rank(samples, percent) {
+            metric(&format!("{name}_{label}_MS"), ms(value));
+        }
+    }
+}
+
+/// 最近接順位法の百分位数（`samples` は昇順）。
+fn nearest_rank<T: Copy>(samples: &[T], percent: usize) -> Option<T> {
+    let rank = (percent * samples.len()).div_ceil(100);
+    samples.get(rank.checked_sub(1)?).copied()
+}
+
+/// 標準出力に出す単位（ms）にする。
+fn ms(duration: Duration) -> f64 {
+    duration.as_secs_f64() * 1_000.0
+}
+
+fn after(delay: Duration, work: impl FnOnce() + Send + 'static) {
+    let Ok(when) = DispatchTime::try_from(delay) else {
+        return;
+    };
+    let scheduled = DispatchQueue::main().after(when, move || {
+        ffi::guarded("e2e の台本", work);
+    });
+    if let Err(error) = scheduled {
+        crate::diag::log!("台本の次の手順を予約できなかった: {error:?}");
+    }
+}
+
+fn terminate(mtm: MainThreadMarker) {
+    NSApplication::sharedApplication(mtm).terminate(None);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn 百分位数は最近接順位法で求める() {
+        let samples: Vec<u32> = (1..=20).collect();
+        assert_eq!(nearest_rank(&samples, 50), Some(10));
+        assert_eq!(nearest_rank(&samples, 95), Some(19));
+        assert_eq!(nearest_rank::<u32>(&[], 50), None);
+    }
+
+    #[test]
+    fn 台本は単打_40_回と連打_2_回() {
+        let strokes = plan();
+        assert_eq!(strokes.len(), 42);
+        let typed: usize = strokes
+            .iter()
+            .map(|stroke| stroke.text.chars().count())
+            .sum();
+        assert_eq!(typed, 50);
+    }
+}

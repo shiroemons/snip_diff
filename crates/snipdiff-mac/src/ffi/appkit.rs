@@ -1,11 +1,19 @@
 //! objc2 で unsafe になっている AppKit の呼び出しを、安全な関数に包む。
 
-use objc2::MainThreadOnly as _;
+use std::ptr::NonNull;
+
 use objc2::rc::Retained;
-use objc2::runtime::Sel;
-use objc2_app_kit::{NSBackingStoreType, NSMenuItem, NSWindow, NSWindowStyleMask};
+use objc2::runtime::{AnyObject, Sel};
+use objc2::{AnyThread as _, MainThreadOnly as _};
+use objc2_app_kit::{
+    NSBackingStoreType, NSBaselineOffsetAttributeName, NSColor, NSFont, NSFontAttributeName,
+    NSFontWeightRegular, NSForegroundColorAttributeName, NSMenuItem, NSParagraphStyle,
+    NSParagraphStyleAttributeName, NSTextView, NSWindow, NSWindowStyleMask,
+};
 use objc2_foundation::{
-    MainThreadMarker, NSObject, NSObjectNSDelayedPerforming as _, NSPoint, NSRect, NSSize, NSString,
+    MainThreadMarker, NSArray, NSAttributedString, NSAttributedStringKey, NSDictionary, NSNumber,
+    NSObject, NSObjectNSDelayedPerforming as _, NSPoint, NSRange, NSRect, NSSize, NSString,
+    NSValue,
 };
 
 /// 標準のスタイル（タイトル・閉じる・しまう・拡大縮小）のウィンドウを作る。
@@ -46,6 +54,115 @@ pub(crate) fn new_menu_item(
             &NSString::from_str(key),
         )
     }
+}
+
+/// `NSString` の中身を UTF-16 のまま写す（memcpy 相当。`to_string` は 2 万行で 9〜13ms かかった）。
+///
+/// ワーカーは Objective-C のオブジェクトに触らないので、渡す前にここで写す（設計書 6 章の 1）。
+pub(crate) fn copy_utf16(string: &NSString) -> Vec<u16> {
+    copy_utf16_range(string, NSRange::new(0, string.length()))
+}
+
+/// `NSString` の範囲を UTF-16 のまま写す。範囲が文字列の外に出るときは、内側に切り詰める。
+pub(crate) fn copy_utf16_range(string: &NSString, range: NSRange) -> Vec<u16> {
+    let total = string.length();
+    let location = range.location.min(total);
+    let len = range.length.min(total - location);
+    let mut buffer = Vec::<u16>::with_capacity(len);
+    let dest = NonNull::from_mut(buffer.spare_capacity_mut()).cast::<u16>();
+    // SAFETY: dest は len 個以上の u16 を書ける領域の先頭で、範囲は上で文字列の内側に切り詰めた。
+    // len が 0 のときは何も書かない。
+    unsafe { string.getCharacters_range(dest, NSRange::new(location, len)) };
+    // SAFETY: 直前の getCharacters:range: が、先頭から len 個のコードユニットをすべて書いた。
+    unsafe { buffer.set_len(len) };
+    buffer
+}
+
+/// 等幅のシステムフォント（SF Mono）。
+pub(crate) fn monospaced_font(size: f64) -> Retained<NSFont> {
+    // SAFETY: 読み取るだけの extern static で、AppKit の読み込み後は常に有効。
+    let regular = unsafe { NSFontWeightRegular };
+    NSFont::monospacedSystemFontOfSize_weight(size, regular)
+}
+
+/// 入力と差分ビューの文字に付ける属性（フォント・段落スタイル・文字の色・ベースラインの補正）。
+///
+/// 文字の色は外観に追従する `textColor` にする。属性を付け直さずにライト / ダークが切り替わる。
+pub(crate) fn text_attributes(
+    font: &NSFont,
+    paragraph: &NSParagraphStyle,
+    baseline_offset: f64,
+) -> Retained<NSDictionary<NSAttributedStringKey, AnyObject>> {
+    // SAFETY: 4 つとも読み取るだけの extern static で、AppKit の読み込み後は常に有効。
+    let keys = unsafe {
+        [
+            NSFontAttributeName,
+            NSParagraphStyleAttributeName,
+            NSForegroundColorAttributeName,
+            NSBaselineOffsetAttributeName,
+        ]
+    };
+    let color = NSColor::textColor();
+    let offset = NSNumber::new_f64(baseline_offset);
+    let values: [&AnyObject; 4] = [
+        font.as_ref(),
+        paragraph.as_ref(),
+        color.as_ref(),
+        offset.as_ref(),
+    ];
+    NSDictionary::from_slices(&keys, &values)
+}
+
+/// 入力の属性を固定する（`typingAttributes` の設定）。
+pub(crate) fn set_typing_attributes(
+    view: &NSTextView,
+    attributes: &NSDictionary<NSAttributedStringKey, AnyObject>,
+) {
+    // SAFETY: 値の型は属性名ごとに AppKit が期待するもの（text_attributes で組み立てた）。
+    unsafe { view.setTypingAttributes(attributes) };
+}
+
+/// UTF-16 の列から `NSString` を作る。
+pub(crate) fn ns_string_from_utf16(units: &[u16]) -> Retained<NSString> {
+    // SAFETY: ポインタは units の先頭で、units.len() 個のコードユニットを読める。
+    // initWithCharacters:length: は読むだけで、中身を複製するので units の寿命に依存しない。
+    unsafe {
+        NSString::initWithCharacters_length(
+            NSString::alloc(),
+            NonNull::from_ref(units).cast::<u16>(),
+            units.len(),
+        )
+    }
+}
+
+/// UTF-16 の文字列に、`text_attributes` で作った属性を付ける。
+pub(crate) fn attributed_string(
+    units: &[u16],
+    attributes: &NSDictionary<NSAttributedStringKey, AnyObject>,
+) -> Retained<NSAttributedString> {
+    let string = ns_string_from_utf16(units);
+    // SAFETY: 属性は text_attributes で作ったもので、各キーの値はそのキーが求める型のオブジェクト。
+    unsafe {
+        NSAttributedString::initWithString_attributes(
+            NSAttributedString::alloc(),
+            &string,
+            Some(attributes),
+        )
+    }
+}
+
+/// `NSValue` の配列を `NSRange` の列にする。
+pub(crate) fn ranges_from_values(values: &NSArray<NSValue>) -> Vec<NSRange> {
+    values
+        .iter()
+        // SAFETY: AppKit が NSRange を包んだ NSValue だけを渡す配列（選択範囲・変更範囲）にだけ使う。
+        .map(|value| unsafe { value.rangeValue() })
+        .collect()
+}
+
+/// テキストビューの選択範囲（複数のことがある）。
+pub(crate) fn selected_ranges(view: &NSTextView) -> Vec<NSRange> {
+    ranges_from_values(&view.selectedRanges())
 }
 
 /// target の selector を、メインスレッドのランループのタイマーで delay 秒後に呼ぶ。
