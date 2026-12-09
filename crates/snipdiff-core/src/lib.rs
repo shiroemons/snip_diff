@@ -6,6 +6,13 @@
 
 #![forbid(unsafe_code)]
 
+// 行番号・列（u32）を添字（usize）にするとき、std に From がないので `as usize` を使う
+// （docs/rust-style.md）。値が欠けないことをここで保証する。
+const _: () = assert!(
+    usize::BITS >= u32::BITS,
+    "u32 を usize に欠けずに変換できる環境だけを対象にする"
+);
+
 pub mod diff;
 pub mod engine;
 #[cfg(feature = "provisional-similar")]

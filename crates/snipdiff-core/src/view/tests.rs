@@ -137,7 +137,8 @@ fn snapshot(model: &SideBySideModel, texts: &Texts) -> Vec<String> {
                 cell(left, texts.pane_text(Side::Original), row),
                 cell(right, texts.pane_text(Side::Modified), row)
             );
-            line.trim_end().to_owned()
+            // 右のセルが空のときに書式が足した行末のスペースだけを落とす。
+            line.trim_end_matches(' ').to_owned()
         })
         .collect()
 }

@@ -77,10 +77,18 @@ rest_pat_in_fully_bound_structs = "warn"
 string_lit_chars_any = "warn"
 try_err = "warn"
 unused_result_ok = "warn"
-# テストは `#[cfg(test)] mod tests` の中に置き、結果の確認は中身まで比べる。
+# 結果の確認は `is_ok()` で済ませず、中身まで比べる。
 assertions_on_result_states = "warn"
-tests_outside_test_module = "warn"
+# HashMap・HashSet を for で回さない。差分・射影・スナップショットの出力を決定的にするため。
+iter_over_hash_type = "warn"
+# 64KiB（clippy.toml の stack-size-threshold）を超えるスタックフレームを見張る。
+# 既定のしきい値（約 500KB）は GCD のスレッドのスタック（512KiB）とほぼ同じで、見張りにならない。
+large_stack_frames = "warn"
 # 外すもの。
+# map_or_else のクロージャに寄せる指摘で、規約が勧める let-else・let チェーンと逆向きになる。
+option_if_let_else = "allow"
+# アプリでは const fn にして得るものがなく、直すたびに次の候補が出る（提案が誤ることもある）。
+missing_const_for_fn = "allow"
 # rustc の unreachable_pub と逆のことを求めるので、unreachable_pub の方に従う。
 redundant_pub_crate = "allow"
 # ロックの保持範囲を縮めよという指摘に誤検出が多く、従うと読みにくくなる。

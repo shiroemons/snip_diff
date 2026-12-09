@@ -13,7 +13,9 @@ use std::io::Write as _;
 pub(crate) fn metric(name: &str, ms: f64) {
     println!("{name}={ms:.1}");
     // ハーネスはパイプで読むので、行ごとに確実に届ける。
-    let _flushed = std::io::stdout().flush();
+    if let Err(error) = std::io::stdout().flush() {
+        write_log(format_args!("計測の値 {name} を書き出せなかった: {error}"));
+    }
 }
 
 /// ログを標準エラーに出す。
