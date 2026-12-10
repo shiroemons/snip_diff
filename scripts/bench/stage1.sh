@@ -41,7 +41,11 @@
 #   FOOTPRINT_NOW_MIB  台本を終えた直後の footprint。前面では描画用のメモリが乗ったり外れたりするので、
 #                      測る瞬間によって大きくぶれる
 #   FOOTPRINT_MIB      前面のモードで、footprint の予算があるケース（hl-top・hl-end・hl-replace）だけ、
-#                      台本を終えた 10 秒後に測る。予算はこの値で判定する
+#                      台本を終えた 10 秒後に測る
+#   IOSURFACE_MIB      FOOTPRINT_MIB と同じ時点の、テキストのビューの表示用のバッファー（vmmap の IOSurface の
+#                      DIRTY）。量はデータではなくウィンドウの大きさで決まる（前面で 38.7 MiB）
+#   FOOTPRINT_DATA_MIB FOOTPRINT_MIB から IOSURFACE_MIB を引いた値。footprint の予算はこの値で判定する
+#                      （設計書 16 章）
 #   PEAK_MIB           プロセスの生涯のピーク（phys_footprint_peak）。予算は透明なウィンドウのモードの値で判定する
 #
 # 出力（<出力ディレクトリ> の下）:
@@ -149,6 +153,20 @@ footprint_rows() {
     }'
 }
 
+# vmmap -summary（$1）から表示用のバッファー（IOSurface の DIRTY）を読み、IOSURFACE_MIB と、ログ（$2）の
+# FOOTPRINT_MIB から引いた FOOTPRINT_DATA_MIB の行を出す。vmmap が取れなかったときは引かない（安全側）
+surface_rows() {
+  awk -v footprint="$(sed -n 's/^FOOTPRINT_MIB=//p' "$2" | tail -n 1)" '
+    function mib(s) {
+      if (s ~ /K$/) return s / 1024
+      if (s ~ /M$/) return s + 0
+      if (s ~ /G$/) return s * 1024
+      return s / 1048576
+    }
+    $1 == "IOSurface" && $4 ~ /^[0-9.]+[KMG]?$/ { surface += mib($4) }
+    END { printf "IOSURFACE_MIB=%.1f\nFOOTPRINT_DATA_MIB=%.1f\n", surface, footprint - surface }' "$1"
+}
+
 # Rust 版を open で起動する（前面のモードでは LaunchServices が前面に出す。利用者が使うときと同じ）。
 # $1: ログ、残り: アプリに渡す環境変数（NAME=値）
 run_rust() {
@@ -191,6 +209,7 @@ run_rust() {
         footprint_rows "$pid" FOOTPRINT_NOW_MIB 1 >> "$log"
       fi
       vmmap -summary "$pid" > "${log%.log}.vmmap" 2>/dev/null
+      [ "$settle" -gt 0 ] && surface_rows "${log%.log}.vmmap" "$log" >> "$log"
     fi
   elif kill -0 "$opener" 2>/dev/null; then
     echo "TIMED_OUT=1" >> "$log"
