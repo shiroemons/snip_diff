@@ -65,6 +65,7 @@ pub(super) fn start() {
             expect_texts(controller, [LEFT, RIGHT])?;
             expect_eols(controller, [Eol::Crlf, Eol::Lf])?;
             expect_status(controller, None)?;
+            expect_initial_window(controller)?;
             expect_stats(controller)
         }),
         ("CHROME_EOL_SELECT", Action::SelectLeftLf, |controller| {
@@ -275,6 +276,25 @@ fn core_stats(controller: &WindowController, options: &DiffOptions) -> Result<Di
 }
 
 /// ステータスバーの統計が、今の入力と設定で core が数えた値と同じか。
+/// 起動した直後のウィンドウのタイトルと、ツールバーの切り替えのボタン（空白無視・折り返し）が
+/// どちらも押されていないこと。
+fn expect_initial_window(controller: &WindowController) -> Result<(), String> {
+    let title = controller.window().title().to_string();
+    let toolbar = controller.toolbar();
+    let pressed = [
+        toolbar.ignore_whitespace_button(),
+        toolbar.word_wrap_button(),
+    ]
+    .map(|button| button.state() == objc2_app_kit::NSControlStateValueOn);
+    if title == "SnipDiff" && pressed == [false, false] {
+        Ok(())
+    } else {
+        Err(format!(
+            "起動した直後のウィンドウが違う: タイトル {title:?}、空白無視と折り返しのボタン {pressed:?}"
+        ))
+    }
+}
+
 fn expect_stats(controller: &WindowController) -> Result<(), String> {
     let stats = core_stats(controller, &controller.diff_options())?;
     let expected = [

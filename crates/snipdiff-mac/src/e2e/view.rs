@@ -423,6 +423,14 @@ pub(super) enum MenuKey {
     CommandZero,
     /// ⌥⌘1〜⌥⌘3（ウィンドウメニューの移動）。値は数字。
     OptionCommandDigit(u8),
+    /// ⌘1〜⌘3（表示メニューの Unified・Side by Side・Compact）。値は数字。
+    CommandDigit(u8),
+    /// 修飾キーのない 1〜3。メニューが受けないことを確かめる。値は数字。
+    Digit(u8),
+    /// ⌘K（クリア）。
+    CommandK,
+    /// ⇧⌘K（左右を入れ替え）。
+    ShiftCommandK,
 }
 
 impl MenuKey {
@@ -436,6 +444,7 @@ impl MenuKey {
         const EQUAL: u16 = 0x18;
         const MINUS: u16 = 0x1B;
         const ZERO: u16 = 0x1D;
+        const K: u16 = 0x28;
         let command = NSEventModifierFlags::Command;
         let function = NSEventModifierFlags::Function;
         let arrow = NSEventModifierFlags::Option
@@ -454,21 +463,31 @@ impl MenuKey {
             }
             Self::CommandMinus => (u32::from('-'), MINUS, command),
             Self::CommandZero => (u32::from('0'), ZERO, command),
-            Self::OptionCommandDigit(digit) => {
-                // US 配列の 1〜3 のキーコード（kVK_ANSI_1〜kVK_ANSI_3）。
-                const DIGIT_CODES: [u16; 3] = [0x12, 0x13, 0x14];
-                let code = DIGIT_CODES
-                    .get(usize::from(digit.saturating_sub(1)))
-                    .copied()
-                    .unwrap_or(0x12);
-                (
-                    u32::from(b'0' + digit),
-                    code,
-                    NSEventModifierFlags::Option | command,
-                )
-            }
+            Self::OptionCommandDigit(digit) => (
+                u32::from(b'0' + digit),
+                digit_code(digit),
+                NSEventModifierFlags::Option | command,
+            ),
+            Self::CommandDigit(digit) => (u32::from(b'0' + digit), digit_code(digit), command),
+            Self::Digit(digit) => (
+                u32::from(b'0' + digit),
+                digit_code(digit),
+                NSEventModifierFlags::empty(),
+            ),
+            Self::CommandK => (u32::from('k'), K, command),
+            // 大文字のキーの項目は ⇧ を含めて照合する。実際の打鍵と同じく、文字も大文字で渡す。
+            Self::ShiftCommandK => (u32::from('K'), K, command | NSEventModifierFlags::Shift),
         }
     }
+}
+
+/// US 配列の 1〜3 のキーコード（`kVK_ANSI_1`〜`kVK_ANSI_3`）。
+fn digit_code(digit: u8) -> u16 {
+    const DIGIT_CODES: [u16; 3] = [0x12, 0x13, 0x14];
+    DIGIT_CODES
+        .get(usize::from(digit.saturating_sub(1)))
+        .copied()
+        .unwrap_or(0x12)
 }
 
 /// ⇧ なしの + のキーの文字とキーコード。AppKit はキーボードの配列に合わせて項目のキーを置き換える
@@ -600,8 +619,17 @@ pub(super) fn expect_key_handled() -> Result<(), String> {
     }
 }
 
+/// メインメニューがキーを受けなかったか（修飾キーのない打鍵が、メニューの操作にならないこと）。
+pub(super) fn expect_key_unhandled() -> Result<(), String> {
+    if KEY_HANDLED.get() == Some(false) {
+        Ok(())
+    } else {
+        Err("メインメニューが修飾キーのないキーを受けた".to_owned())
+    }
+}
+
 /// 左右の入力の文字列。
-fn read_inputs(controller: &WindowController) -> [String; 2] {
+pub(super) fn read_inputs(controller: &WindowController) -> [String; 2] {
     SIDES.map(|side| controller.input_pane(side).pane.view.string().to_string())
 }
 

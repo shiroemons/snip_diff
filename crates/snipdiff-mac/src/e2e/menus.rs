@@ -2,8 +2,9 @@
 //!
 //! ウィンドウメニューのキー（⌥⌘1〜⌥⌘3）で入力が移ること（畳んだペインは戻してから移ること）、表示
 //! メニューのテーマとツールバーのポップアップが互いに合うこと、キーボードショートカット一覧がメニューの
-//! キーを載せることを確かめる。メニューの登録（ウィンドウ・ヘルプ・サービス）と、AppKit の文言（テキスト
-//! ビューの右クリックのメニュー）が日本語になることも見る。
+//! キーを載せることを確かめる。表示と編集のメニューのキー（⌘1〜⌘3・⌘K・⇧⌘K）を実際の打鍵と同じ経路で
+//! 押し、⌘ のない数字はメニューの操作にならないことも見る。メニューの登録（ウィンドウ・ヘルプ・
+//! サービス）と、AppKit の文言（テキストビューの右クリックのメニュー）が日本語になることも見る。
 
 use std::collections::VecDeque;
 
@@ -19,7 +20,8 @@ use snipdiff_core::session::ViewMode;
 use snipdiff_core::view::Side;
 
 use super::view::{
-    MenuKey, click_menu_item, expect_key_handled, find_menu_item, paste, press, read,
+    MenuKey, click_menu_item, expect_key_handled, expect_key_unhandled, find_menu_item, paste,
+    press, read, read_inputs,
 };
 use super::{SETTLE, after, metric, report_check, terminate};
 use crate::chrome::THEMES;
@@ -55,6 +57,12 @@ enum Action {
 enum Expect {
     Registered,
     Focus(Focus),
+    /// 表示の形と Compact。
+    View(ViewMode, bool),
+    /// メニューがキーを受けず、表示の形も入力も変わらない。
+    Unhandled,
+    /// 左右の入力の文字列。
+    Texts([&'static str; 2]),
     Theme(isize),
     Shortcuts,
 }
@@ -110,6 +118,42 @@ pub(super) fn start() {
             "MENUS_FOCUS_RESTORES_INPUT",
             Action::ClickThenPress(sel!(toggleDiffMaximized:), digit(2)),
             Expect::Focus(Focus::Input(Side::Modified)),
+        ),
+        step(
+            "MENUS_KEY_UNIFIED",
+            Action::Press(MenuKey::CommandDigit(1)),
+            Expect::View(ViewMode::Unified, false),
+        ),
+        step(
+            "MENUS_KEY_SIDE_BY_SIDE",
+            Action::Press(MenuKey::CommandDigit(2)),
+            Expect::View(ViewMode::SideBySide, false),
+        ),
+        step(
+            "MENUS_KEY_COMPACT",
+            Action::Press(MenuKey::CommandDigit(3)),
+            Expect::View(ViewMode::SideBySide, true),
+        ),
+        step(
+            "MENUS_KEY_COMPACT_OFF",
+            Action::Press(MenuKey::CommandDigit(3)),
+            Expect::View(ViewMode::SideBySide, false),
+        ),
+        // ⌘ のない 1 は、メニューの操作にならない（入力の文字になる）。
+        step(
+            "MENUS_KEY_WITHOUT_COMMAND",
+            Action::Press(MenuKey::Digit(1)),
+            Expect::Unhandled,
+        ),
+        step(
+            "MENUS_KEY_SWAP",
+            Action::Press(MenuKey::ShiftCommandK),
+            Expect::Texts([RIGHT, LEFT]),
+        ),
+        step(
+            "MENUS_KEY_CLEAR",
+            Action::Press(MenuKey::CommandK),
+            Expect::Texts(["", ""]),
         ),
         step("MENUS_THEME_DARK", Action::ThemeMenu(2), Expect::Theme(2)),
         step("MENUS_THEME_POPUP", Action::ThemePopup(1), Expect::Theme(1)),
@@ -177,12 +221,46 @@ fn check(controller: &WindowController, expect: Expect) -> Result<(), String> {
     match expect {
         Expect::Registered => expect_registered(controller),
         Expect::Focus(focus) => expect_focus(controller, focus),
+        Expect::View(mode, compact) => {
+            expect_key_handled()?;
+            expect_view(controller, mode, compact)
+        }
+        Expect::Unhandled => {
+            expect_key_unhandled()?;
+            expect_view(controller, ViewMode::SideBySide, false)?;
+            expect_texts(controller, [LEFT, RIGHT])
+        }
+        Expect::Texts(texts) => {
+            expect_key_handled()?;
+            expect_texts(controller, texts)
+        }
         Expect::Theme(tag) => expect_theme(controller, tag),
         Expect::Shortcuts => {
             let result = expect_shortcuts();
             shortcuts::close();
             result
         }
+    }
+}
+
+fn expect_view(controller: &WindowController, mode: ViewMode, compact: bool) -> Result<(), String> {
+    let options = controller.session_options();
+    if options.view_mode == mode && options.compact == compact {
+        Ok(())
+    } else {
+        Err(format!(
+            "表示が違う: 期待 {mode:?}・Compact {compact}、実際 {:?}・Compact {}",
+            options.view_mode, options.compact
+        ))
+    }
+}
+
+fn expect_texts(controller: &WindowController, expected: [&str; 2]) -> Result<(), String> {
+    let texts = read_inputs(controller);
+    if texts == expected {
+        Ok(())
+    } else {
+        Err(format!("入力が違う: 期待 {expected:?}、実際 {texts:?}"))
     }
 }
 

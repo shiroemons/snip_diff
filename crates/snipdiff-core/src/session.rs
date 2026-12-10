@@ -430,6 +430,34 @@ mod tests {
         );
     }
 
+    /// 初めて起動したときの設定は、現行版の `INITIAL_DEFAULT_OPTIONS` と同じ。空白はすべて見せ、
+    /// 左右に並べ、Tab は 4 桁の空白を入れる。
+    #[test]
+    fn the_initial_options_match_the_current_app() {
+        assert_eq!(
+            Options::default(),
+            Options {
+                ignore_whitespace: false,
+                view_mode: ViewMode::SideBySide,
+                compact: false,
+                word_wrap: false,
+                tab_size: 4,
+                font_size: 14,
+                insert_spaces: true,
+                hide_unchanged_regions: false,
+                render_whitespace: RenderWhitespace::All,
+                render_control_characters: true,
+                unicode_highlight: UnicodeHighlight {
+                    invisible_characters: true,
+                    ambiguous_characters: true,
+                    non_basic_ascii: false,
+                    include_comments: true,
+                    include_strings: true,
+                },
+            }
+        );
+    }
+
     #[test]
     fn paste_replace_takes_the_majority_eol_of_the_pasted_text() {
         let mut session = session();
