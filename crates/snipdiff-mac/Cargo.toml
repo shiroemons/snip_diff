@@ -115,6 +115,8 @@ features = [
     "NSTextContainer",
     # バーの見出しとステータスバーの文字。
     "NSTextField",
+    # 編集メニューの検索（find bar の操作の種類）。
+    "NSTextFinder",
     "NSTextInputClient",
     # 全文を置き換える前に、変換中の文字をインプットメソッドに確定させる（discardMarkedText）。
     "NSTextInputContext",

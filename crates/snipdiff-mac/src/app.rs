@@ -9,7 +9,8 @@ use objc2::runtime::{ProtocolObject, Sel};
 use objc2::{MainThreadOnly as _, sel};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSColor, NSDownArrowFunctionKey,
-    NSEventModifierFlags, NSF7FunctionKey, NSMenu, NSMenuItem, NSPasteboard, NSUpArrowFunctionKey,
+    NSEventModifierFlags, NSF7FunctionKey, NSMenu, NSMenuItem, NSPasteboard, NSTextFinderAction,
+    NSUpArrowFunctionKey,
 };
 use objc2_foundation::{MainThreadMarker, NSSize, NSString};
 use snipdiff_core::highlight::Language;
@@ -141,6 +142,8 @@ fn build_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
     edit_menu.addItem(&menu_item(mtm, "コピー", sel!(copy:), "c"));
     edit_menu.addItem(&menu_item(mtm, "ペースト", sel!(paste:), "v"));
     edit_menu.addItem(&menu_item(mtm, "すべてを選択", sel!(selectAll:), "a"));
+    edit_menu.addItem(&NSMenuItem::separatorItem(mtm));
+    add_find(mtm, &edit_menu);
     // 以下はアプリのデリゲートが受ける（設計書 9 章）。
     edit_menu.addItem(&NSMenuItem::separatorItem(mtm));
     let paste_replace = menu_item(mtm, "貼り付けて置換", sel!(pasteReplace:), "v");
@@ -492,6 +495,31 @@ pub(crate) fn item_enabled(state: &AppState, action: Sel) -> bool {
 
 fn menu_item(mtm: MainThreadMarker, title: &str, action: Sel, key: &str) -> Retained<NSMenuItem> {
     ffi::appkit::new_menu_item(mtm, title, action, key)
+}
+
+/// 編集 > 検索（設計書 9 章・10 章）。キーボードの入力を受けているテキストビューが、スクロールビューの
+/// find bar で受ける。入力ペインでも差分ペインでも選べる。項目のタグは `NSTextFinderAction` の値。
+fn add_find(mtm: MainThreadMarker, menu: &NSMenu) {
+    let find_menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str("検索"));
+    for (title, key, action) in [
+        ("検索…", "f", NSTextFinderAction::ShowFindInterface),
+        ("次を検索", "g", NSTextFinderAction::NextMatch),
+        // 大文字の G は Shift 付きの ⌘G として扱われる。
+        ("前を検索", "G", NSTextFinderAction::PreviousMatch),
+        (
+            "選択部分を検索に使用",
+            "e",
+            NSTextFinderAction::SetSearchString,
+        ),
+    ] {
+        let item = menu_item(mtm, title, sel!(performTextFinderAction:), key);
+        item.setTag(action.0);
+        find_menu.addItem(&item);
+    }
+    let item = NSMenuItem::new(mtm);
+    item.setTitle(&NSString::from_str("検索"));
+    item.setSubmenu(Some(&find_menu));
+    menu.addItem(&item);
 }
 
 fn add_submenu(mtm: MainThreadMarker, parent: &NSMenu, submenu: &NSMenu) {
