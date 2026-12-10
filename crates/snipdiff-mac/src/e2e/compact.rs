@@ -3,7 +3,8 @@
 //! Compact の文字範囲の求め方は core のフィクスチャと乱択の試験で確かめる。ここでは、ヘッダーと
 //! メニューから切り替えが届くか、差分ペインが Compact の描き方に変わるか（行の背景・すき間の斜線・
 //! +/- の印を描かず、文字の範囲だけを Compact の色で塗る）、折りたたむか、切り替えで行の差分を計算し
-//! 直さずに使い回すか、Compact のまま表示の形を変えたり編集したりしても Compact で描くかを確かめる。
+//! 直さずに使い回すか、Compact のまま表示の形を変えたり編集したりしても Compact で描くか、上限で文字の
+//! 強調を粗く塗ったらステータスバーに簡易表示と理由を出すかを確かめる。
 
 use std::cell::Cell;
 use std::collections::VecDeque;
@@ -21,7 +22,7 @@ use snipdiff_core::view::{
 use super::fold::{SIDE_BY_SIDE_TAG, UNIFIED_TAG, click_view_mode};
 use super::view::{click_menu_item, find_menu_item, paste, read, when_settled};
 use super::{SETTLE, after, metric, post_event_boundary, report_check, terminate};
-use crate::chrome::SIDES;
+use crate::chrome::{COMPACT_SIMPLIFIED_TOOLTIP, SIDES};
 use crate::diff_view::DEFAULT_DRAW_OPTIONS;
 use crate::ffi;
 use crate::window::{WindowController, with_current};
@@ -36,6 +37,9 @@ const BLANK_AFTER: u32 = 20;
 const REMOVED: u32 = 25;
 /// 編集の手で、右の末尾に " y" を足す行。
 const EDITED: u32 = 5;
+/// 粗く塗る手の 1 行の文字数。左右で全部の文字が違うので、編集距離（2 倍）が Compact の上限
+/// （`CompactLimits::DEFAULT` の 4096）を超える。
+const COARSE_COLUMNS: usize = 5_000;
 
 thread_local! {
     /// 最後に差し替えた世代の core の段ごとの時間。行の差分を使い回したかの判定に使う。
@@ -59,6 +63,8 @@ enum Action {
     ViewMode(isize),
     /// 右を `right(true)` にする。
     Edit,
+    /// 左右に、編集距離が Compact の上限を超える 1 行の書き換えを貼る。
+    Coarse,
 }
 
 /// 手の後の状態を確かめ、違えば理由を返す。
@@ -72,7 +78,7 @@ struct Step {
 
 /// 読み込みの差分が描かれた後に呼ばれる。
 pub(super) fn start() {
-    let steps: [(&'static str, Action, Check); 6] = [
+    let steps: [(&'static str, Action, Check); 9] = [
         ("COMPACT_OFF", Action::Setup, |controller| {
             expect_compact(controller, false)?;
             expect_line_backgrounds(controller, Side::Modified, true)
@@ -133,6 +139,27 @@ pub(super) fn start() {
                     return Err("Compact を切ったのに折りたたんだまま".to_owned());
                 }
                 expect_line_backgrounds(controller, Side::Modified, true)
+            },
+        ),
+        // 上限で文字の強調を粗く塗ったら、ステータスバーに簡易表示と理由を出す（計画書の段階 2）。
+        ("COMPACT_COARSE_OFF", Action::Coarse, |controller| {
+            expect_compact(controller, false)?;
+            expect_status(controller, None)
+        }),
+        (
+            "COMPACT_COARSE_ON",
+            Action::Menu(sel!(toggleCompact:)),
+            |controller| {
+                expect_compact(controller, true)?;
+                expect_status(controller, Some(COMPACT_SIMPLIFIED_TOOLTIP))
+            },
+        ),
+        (
+            "COMPACT_COARSE_OFF_AGAIN",
+            Action::Menu(sel!(toggleCompact:)),
+            |controller| {
+                expect_compact(controller, false)?;
+                expect_status(controller, None)
             },
         ),
     ];
@@ -207,6 +234,25 @@ fn perform(controller: &WindowController, action: Action) {
             }
         }
         Action::Edit => paste(controller, Side::Modified, &right(true)),
+        Action::Coarse => {
+            let line = |unit: &str| format!("before\n{}\nafter\n", unit.repeat(COARSE_COLUMNS));
+            paste(controller, Side::Original, &line("a"));
+            paste(controller, Side::Modified, &line("b"));
+        }
+    }
+}
+
+/// ステータスバーの状態が、出さない（`None`）か、簡易表示でツールチップが `tooltip` か。
+fn expect_status(controller: &WindowController, tooltip: Option<&str>) -> Result<(), String> {
+    let texts = controller.status_bar().texts();
+    let expected = tooltip.map(|tooltip| (Some("簡易表示"), Some(tooltip)));
+    let actual = (texts.status.as_deref(), texts.status_tooltip.as_deref());
+    match expected {
+        None if actual.0.is_none() => Ok(()),
+        Some(expected) if actual == expected => Ok(()),
+        _ => Err(format!(
+            "ステータスバーの状態が違う: 期待 {expected:?}、実際 {actual:?}"
+        )),
     }
 }
 

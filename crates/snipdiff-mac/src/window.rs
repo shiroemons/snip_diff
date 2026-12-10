@@ -784,6 +784,8 @@ impl ShownDiff {
 struct DiffStatusInputs {
     /// 表示中の差分が時間の上限に当たった粗い結果か。
     simplified: Cell<bool>,
+    /// 表示中の Compact の範囲に、上限で粗く塗った文字の変更があるか。
+    coarse_compact: Cell<bool>,
     /// 表示中の差分が今の入力より古くなった時刻。古くなければ `None`。
     stale_since: Cell<Option<Instant>>,
     /// 「差分を更新中…」を出すかの確かめを予約済みか。
@@ -1620,6 +1622,7 @@ impl WindowController {
         let narrow = self.narrow_shown();
         self.status_bar.show_status(
             DiffStatus::new(composing, stale_for, self.diff_status.simplified.get())
+                .or_compact_simplified(self.diff_status.coarse_compact.get())
                 .or_narrow(narrow),
         );
     }
@@ -2078,6 +2081,9 @@ impl WindowController {
                 compact.as_deref(),
             )
         };
+        let coarse_compact = compact
+            .as_deref()
+            .is_some_and(|ranges| ranges.coarse_char_changes > 0);
         *self.shown.borrow_mut() = Some(ShownDiff {
             original,
             modified,
@@ -2089,6 +2095,7 @@ impl WindowController {
         });
         let redrawn = self.show_projection(projection);
         self.diff_status.simplified.set(hit_timeout);
+        self.diff_status.coarse_compact.set(coarse_compact);
         self.status_bar.show_stats(Some(stats));
         self.refresh_status();
         ApplyReport {

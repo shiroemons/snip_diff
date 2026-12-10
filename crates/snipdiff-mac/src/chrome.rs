@@ -214,6 +214,9 @@ impl InputBar {
 
 /// 幅が狭いために Unified で出しているときの説明（ステータスバーと、表示の形の切り替えのツールチップ）。
 pub(crate) const NARROW_TEXT: &str = "幅が狭いため Unified で表示中";
+/// Compact の文字の強調を上限で粗く塗ったときの、ステータスバーのツールチップ（計画書の段階 2 の文言）。
+pub(crate) const COMPACT_SIMPLIFIED_TOOLTIP: &str =
+    "大きな入力のため、一部の文字の強調を簡略にしています";
 
 /// 表示の形の切り替えの項目の並び（表示メニューの Unified / Side by Side と同じ順）。
 pub(crate) const LAYOUTS: [Layout; 2] = [Layout::Unified, Layout::SideBySide];
@@ -477,6 +480,7 @@ impl StatusBar {
                 Some("簡易表示"),
                 Some("大きな入力のため、変更範囲をまとめて表示しています"),
             ),
+            DiffStatus::CompactSimplified => (Some("簡易表示"), Some(COMPACT_SIMPLIFIED_TOOLTIP)),
             DiffStatus::Narrow => (
                 Some(NARROW_TEXT),
                 Some("ウィンドウを広げると Side by Side に戻ります"),
@@ -524,6 +528,7 @@ impl StatusBar {
         StatusTexts {
             stats: [&self.added, &self.removed, &self.hunks].map(|field| visible(field)),
             status: visible(&self.status),
+            status_tooltip: self.status.toolTip().map(|tip| tip.to_string()),
             language: self
                 .language
                 .titleOfSelectedItem()
@@ -543,6 +548,8 @@ impl StatusBar {
 pub(crate) struct StatusTexts {
     pub(crate) stats: [Option<String>; 3],
     pub(crate) status: Option<String>,
+    /// 状態の表示のツールチップ。
+    pub(crate) status_tooltip: Option<String>,
     /// 言語のポップアップで選んでいる項目の名前。
     pub(crate) language: Option<String>,
 }

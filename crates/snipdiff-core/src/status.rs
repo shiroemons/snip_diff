@@ -18,6 +18,9 @@ pub enum DiffStatus {
     /// 表示中の差分は、時間の上限に当たって範囲をまとめた粗い結果。次の編集の結果が届くまで続く
     /// （Monaco と同じく、自動では計算し直さない）。
     Simplified,
+    /// Compact の文字の強調の一部が、計算の上限に当たって Monaco の文字範囲のまま粗く塗られている
+    /// （設計書 3 章の Compact の上限）。行の差分そのものは正しいので、`Simplified` より優先は低い。
+    CompactSimplified,
     /// 差分パネルの幅が狭いので、利用者が選んだ Side by Side の代わりに Unified で出している
     /// （Monaco の useInlineViewWhenSpaceIsLimited）。
     Narrow,
@@ -37,6 +40,17 @@ impl DiffStatus {
             Self::Simplified
         } else {
             Self::UpToDate
+        }
+    }
+
+    /// ほかに出す状態がなければ、Compact の文字の強調を粗く塗ったことを出す。`coarse` は、表示中の
+    /// Compact の範囲に上限で粗く塗った文字の変更があるか。
+    #[must_use]
+    pub fn or_compact_simplified(self, coarse: bool) -> Self {
+        if coarse && self == Self::UpToDate {
+            Self::CompactSimplified
+        } else {
+            self
         }
     }
 
@@ -104,6 +118,27 @@ mod tests {
         assert_eq!(
             DiffStatus::new(true, None, false).or_narrow(true),
             DiffStatus::Composing
+        );
+    }
+
+    #[test]
+    fn coarse_compact_shows_below_simplified_and_above_narrow() {
+        let fresh = || DiffStatus::new(false, None, false);
+        assert_eq!(
+            fresh().or_compact_simplified(true).or_narrow(true),
+            DiffStatus::CompactSimplified
+        );
+        assert_eq!(
+            fresh().or_compact_simplified(false).or_narrow(true),
+            DiffStatus::Narrow
+        );
+        assert_eq!(
+            DiffStatus::new(false, None, true).or_compact_simplified(true),
+            DiffStatus::Simplified
+        );
+        assert_eq!(
+            DiffStatus::new(false, Some(UPDATING_AFTER), false).or_compact_simplified(true),
+            DiffStatus::Updating
         );
     }
 
