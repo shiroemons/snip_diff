@@ -357,7 +357,7 @@ fn view_mode_item(tag: isize) -> Option<(Retained<NSMenu>, isize)> {
     Some((menu, isize::try_from(index).ok()?))
 }
 
-fn click_view_mode(tag: isize) -> bool {
+pub(super) fn click_view_mode(tag: isize) -> bool {
     let Some((menu, index)) = view_mode_item(tag) else {
         return false;
     };

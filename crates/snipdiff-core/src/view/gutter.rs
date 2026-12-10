@@ -62,7 +62,7 @@ pub struct GutterLine {
     /// Unified の 2 列に出す行番号（元の側, 変更後の側）。行のない列は `None`。Side by Side は 1 列で、
     /// `number` を使う。
     pub columns: (Option<u32>, Option<u32>),
-    /// 変更の印。変更のない行は `None`。
+    /// 変更の印。変更のない行と、Compact のペインは `None`（現行の renderIndicators: !compactMode）。
     pub sign: Option<ChangeSign>,
 }
 
@@ -78,7 +78,11 @@ pub fn diff_gutter(model: &PaneModel, lines: Range<u32>) -> Vec<GutterLine> {
                 line,
                 number: view_line.line,
                 columns: line_numbers(view_line),
-                sign: ChangeSign::of(view_line.kind, view_line.source),
+                sign: if model.compact() {
+                    None
+                } else {
+                    ChangeSign::of(view_line.kind, view_line.source)
+                },
             })
         })
         .collect()

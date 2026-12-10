@@ -70,6 +70,15 @@ define_class!(
                     });
                     return true;
                 }
+                // 表示 > Compact は、Compact で表示しているなら印を付ける。
+                if action == sel!(toggleCompact:) {
+                    item.setState(if app::compact_checked(self.ivars()) {
+                        NSControlStateValueOn
+                    } else {
+                        NSControlStateValueOff
+                    });
+                    return true;
+                }
                 // 差分パネルの最小化と最大化は、今その畳み方なら印を付ける（選ぶと元に戻す）。
                 if action == sel!(toggleDiffMinimized:) || action == sel!(toggleDiffMaximized:) {
                     item.setState(if app::panel_checked(self.ivars(), action) {
@@ -249,6 +258,14 @@ define_class!(
         fn toggle_ignore_whitespace(&self, _sender: Option<&AnyObject>) {
             guarded("toggleIgnoreWhitespace:", || {
                 app::toggle_ignore_whitespace(self.ivars());
+            });
+        }
+
+        // SAFETY: 上のとおり。
+        #[unsafe(method(toggleCompact:))]
+        fn toggle_compact(&self, _sender: Option<&AnyObject>) {
+            guarded("toggleCompact:", || {
+                app::toggle_compact(self.ivars());
             });
         }
 

@@ -181,6 +181,7 @@ pub(crate) const LAYOUTS: [Layout; 2] = [Layout::Unified, Layout::SideBySide];
 pub(crate) struct DiffHeader {
     pub(crate) view: Retained<NSView>,
     layout: Retained<NSSegmentedControl>,
+    compact: Retained<NSButton>,
     minimize: Retained<NSButton>,
     maximize: Retained<NSButton>,
 }
@@ -210,6 +211,18 @@ impl DiffHeader {
         }
         layout.sizeToFit();
 
+        // 現行と同じく、表示の形の切り替えの右に置く。
+        let compact = NSButton::initWithFrame(NSButton::alloc(mtm), NSRect::ZERO);
+        compact.setButtonType(NSButtonType::Switch);
+        compact.setTitle(&NSString::from_str("Compact"));
+        compact.setControlSize(NSControlSize::Small);
+        compact.setFont(Some(&NSFont::systemFontOfSize(
+            NSFont::smallSystemFontSize(),
+        )));
+        compact.setToolTip(Some(&NSString::from_str("Compact Mode (⌘3)")));
+        ffi::controls::send_to_responder_chain(&compact, sel!(toggleCompact:));
+        compact.sizeToFit();
+
         let minimize = icon_button(mtm, "chevron.down", "", sel!(toggleDiffMinimized:), 0);
         let maximize = icon_button(
             mtm,
@@ -219,13 +232,14 @@ impl DiffHeader {
             0,
         );
         let mut right = width - PADDING;
-        let controls: [&NSControl; 3] = [&maximize, &minimize, &layout];
+        let controls: [&NSControl; 4] = [&maximize, &minimize, &compact, &layout];
         for control in controls {
             right = place_right(&view, control, right) - GAP;
         }
         let header = Self {
             view,
             layout,
+            compact,
             minimize,
             maximize,
         };
@@ -239,6 +253,15 @@ impl DiffHeader {
         self.layout.setSelectedSegment(tag_of(&LAYOUTS, &layout));
         self.layout
             .setToolTip(narrow.then(|| NSString::from_str(NARROW_TEXT)).as_deref());
+    }
+
+    /// Compact のチェックボックスを、今の設定に合わせる。
+    pub(crate) fn show_compact(&self, on: bool) {
+        self.compact.setState(if on {
+            NSControlStateValueOn
+        } else {
+            NSControlStateValueOff
+        });
     }
 
     /// 最小化と最大化のボタンの絵と説明を、今の畳み方に合わせる。
@@ -270,6 +293,11 @@ impl DiffHeader {
     #[cfg(feature = "e2e-driver")]
     pub(crate) fn panel_buttons(&self) -> [&NSButton; 2] {
         [&self.minimize, &self.maximize]
+    }
+
+    #[cfg(feature = "e2e-driver")]
+    pub(crate) fn compact_checkbox(&self) -> &NSButton {
+        &self.compact
     }
 }
 

@@ -161,6 +161,7 @@ fn build_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
 
     let view_menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str("表示"));
     add_view_modes(mtm, &view_menu);
+    view_menu.addItem(&menu_item(mtm, "Compact", sel!(toggleCompact:), "3"));
     view_menu.addItem(&NSMenuItem::separatorItem(mtm));
     let language_menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str("言語"));
     // 項目のタグを chrome::LANGUAGES の添字にする。アクションはアプリのデリゲートが受ける。
@@ -239,6 +240,18 @@ pub(crate) fn view_mode_checked(state: &AppState, tag: isize) -> bool {
         .ok()
         .and_then(|tag| VIEW_MODES.get(tag))
         .is_some_and(|&(_, mode, _)| Some(mode) == current)
+}
+
+/// 表示 > Compact と、差分パネルのヘッダーのチェックボックス。
+pub(crate) fn toggle_compact(state: &AppState) {
+    if let Some(window) = state.window.get() {
+        window.toggle_compact();
+    }
+}
+
+/// 表示 > Compact に印を付けるか。
+pub(crate) fn compact_checked(state: &AppState) -> bool {
+    state.window.get().is_some_and(|window| window.compact())
 }
 
 /// 表示 > 折りたたみを展開。

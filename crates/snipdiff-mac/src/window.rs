@@ -18,8 +18,8 @@ use objc2_app_kit::{
     NSTextView, NSView, NSWindow,
 };
 use objc2_foundation::{MainThreadMarker, NSPoint, NSRange, NSRect, NSSize, NSString};
-use snipdiff_core::compute::{DiffResult, StageTimings, ViewSpec, reproject};
-use snipdiff_core::diff::LinesDiff;
+use snipdiff_core::compute::{ComputedDiff, DiffResult, StageTimings, ViewSpec, reproject};
+use snipdiff_core::diff::{CompactRanges, DiffOptions, LinesDiff};
 use snipdiff_core::engine::{Delivery, Engine, Generation};
 use snipdiff_core::highlight::{
     EditWindow, HighlightRequest, HighlightResult, Language, PaneStyles, ProjectedSources,
@@ -602,6 +602,10 @@ struct ShownDiff {
     original: SideText,
     modified: SideText,
     diff: Arc<LinesDiff>,
+    /// 差分を計算した設定。Compact の切り替えで差分を使い回せるかの判定に使う。
+    options: DiffOptions,
+    /// Compact の文字範囲（Compact でなければ `None`）。射影し直すときも使う。
+    compact: Option<Arc<CompactRanges>>,
     /// 折りたたむ範囲（上から順）。折りたたんでいなければ空。
     regions: Arc<[UnchangedRegion]>,
     /// 折りたたんで射影したか。折りたたまずに出していた範囲は、次の世代へ引き継がない
@@ -617,6 +621,16 @@ impl ShownDiff {
             original: self.original.clone(),
             modified: self.modified.clone(),
         })
+    }
+
+    /// 使い回す差分（Compact の切り替え）。
+    fn computed(&self) -> ComputedDiff {
+        ComputedDiff {
+            original: self.original.clone(),
+            modified: self.modified.clone(),
+            diff: Arc::clone(&self.diff),
+            options: self.options,
+        }
     }
 }
 
@@ -810,6 +824,30 @@ impl WindowController {
 
     /// 最後に写した左右の入力と今の設定で、差分をワーカーに送る。
     fn submit_diff(&self) {
+        self.submit(None);
+    }
+
+    /// Compact を切り替えた。表示中の差分が今の入力と差分の設定のものなら、行の差分は計算し直さず、
+    /// Compact の文字範囲と射影だけをワーカーで作り直す（全面置換の差分は計算し直すと 5 秒かかる）。
+    /// 計算中の世代があれば表示中の差分は古いので、そのときは計算し直す。
+    fn submit_compact(&self) {
+        let reuse = {
+            let shown = self.shown.borrow();
+            let texts = self.texts.borrow();
+            let options = self.session.borrow().diff_options();
+            shown
+                .as_ref()
+                .filter(|shown| {
+                    Arc::ptr_eq(&shown.original.text, &texts.original)
+                        && Arc::ptr_eq(&shown.modified.text, &texts.modified)
+                        && shown.options == options
+                })
+                .map(ShownDiff::computed)
+        };
+        self.submit(reuse);
+    }
+
+    fn submit(&self, reuse: Option<ComputedDiff>) {
         let input = {
             let texts = self.texts.borrow();
             DiffInput {
@@ -817,6 +855,7 @@ impl WindowController {
                 modified: Arc::clone(&texts.modified),
                 options: self.session.borrow().diff_options(),
                 view: self.view_spec(),
+                reuse,
             }
         };
         self.submitted.set(self.engine.submit(input));
@@ -836,6 +875,7 @@ impl WindowController {
         ViewSpec {
             layout,
             folding,
+            compact: self.session.borrow().compact(),
             previous,
             version: self.view_version.get(),
         }
@@ -1149,6 +1189,13 @@ impl WindowController {
                         _ => {}
                     }
                 }
+                Effect::Recompact => {
+                    self.submit_compact();
+                    cfg_select! {
+                        feature = "e2e-driver" => { crate::e2e::submitted(self); }
+                        _ => {}
+                    }
+                }
                 Effect::Reproject => self.reproject_shown(),
                 Effect::Rehighlight => self.rehighlight(),
                 Effect::Relayout => self.relayout(),
@@ -1171,6 +1218,7 @@ impl WindowController {
         self.status_bar.show_language(session.language());
         self.toolbar
             .show_ignore_whitespace(session.options().ignore_whitespace);
+        self.diff_header.show_compact(session.compact());
         drop(session);
         // 幅が狭いときに Side by Side を押しても Unified のままなので、選択は実際の表示に戻す。
         self.diff_header
@@ -1213,6 +1261,17 @@ impl WindowController {
     pub(crate) fn toggle_ignore_whitespace(&self) {
         let on = self.session.borrow().options().ignore_whitespace;
         self.run(Command::SetIgnoreWhitespace(!on), &[]);
+    }
+
+    /// Compact を切り替える（表示 > Compact と、差分パネルのヘッダーのチェックボックス）。
+    pub(crate) fn toggle_compact(&self) {
+        let on = self.session.borrow().compact();
+        self.run(Command::SetCompact(!on), &[]);
+    }
+
+    /// Compact で表示しているか（表示メニューの印）。
+    pub(crate) fn compact(&self) -> bool {
+        self.session.borrow().compact()
     }
 
     /// 表示の形（Unified / Side by Side）を変える。差分は計算し直さずに射影し直す。
@@ -1556,6 +1615,8 @@ impl WindowController {
             original,
             modified,
             diff,
+            options,
+            compact,
             regions,
             projection,
             spec_version,
@@ -1568,12 +1629,20 @@ impl WindowController {
         let (regions, projection) = if spec_version == self.view_version.get() {
             (regions, projection)
         } else {
-            reproject(&diff, &original, &modified, &self.view_spec())
+            reproject(
+                &diff,
+                &original,
+                &modified,
+                &self.view_spec(),
+                compact.as_deref(),
+            )
         };
         *self.shown.borrow_mut() = Some(ShownDiff {
             original,
             modified,
             diff,
+            options,
+            compact,
             regions,
             folding: self.view_key().1,
         });
@@ -1661,16 +1730,23 @@ impl WindowController {
                     &shown.modified,
                     layout,
                     &shown.regions,
+                    shown.compact.as_deref(),
                 )
             } else {
                 let spec = ViewSpec {
                     layout,
                     folding,
+                    compact: shown.compact.is_some(),
                     previous: None,
                     version: self.view_version.get(),
                 };
-                let (regions, projection) =
-                    reproject(&shown.diff, &shown.original, &shown.modified, &spec);
+                let (regions, projection) = reproject(
+                    &shown.diff,
+                    &shown.original,
+                    &shown.modified,
+                    &spec,
+                    shown.compact.as_deref(),
+                );
                 shown.regions = regions;
                 shown.folding = folding;
                 projection
@@ -1697,6 +1773,7 @@ impl WindowController {
                 &shown.modified,
                 self.view_key().0,
                 &shown.regions,
+                shown.compact.as_deref(),
             )
         };
         // 計算中の結果は、届いたときに今の範囲から射影し直させる。
@@ -1915,7 +1992,7 @@ impl WindowController {
     }
 
     /// 今の設定での差分の計算の設定（統計を core で数え直して比べるため）。
-    pub(crate) fn diff_options(&self) -> snipdiff_core::diff::DiffOptions {
+    pub(crate) fn diff_options(&self) -> DiffOptions {
         self.session.borrow().diff_options()
     }
 

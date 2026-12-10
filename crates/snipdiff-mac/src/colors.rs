@@ -49,6 +49,11 @@ pub(crate) const fn palette(role: ColorRole) -> (Rgba, Rgba) {
         // unchangedRegionBackground は sideBar.background を指すが、Monaco 単体にはその色がなく
         // 透明になる（現行の見た目）ので、背景は塗らない。
         ColorRole::FoldBand => (Rgba::hex(0x6161_61ff), Rgba::hex(0xcccc_ccff)),
+        // Compact は現行の DiffEditor.css の色で、ライトとダークで同じ。空行は不透明度を下げた 40。
+        ColorRole::CompactInsertedText => (Rgba::hex(0x3fb9_5080), Rgba::hex(0x3fb9_5080)),
+        ColorRole::CompactRemovedText => (Rgba::hex(0xf851_4980), Rgba::hex(0xf851_4980)),
+        ColorRole::CompactInsertedEmptyLine => (Rgba::hex(0x3fb9_5040), Rgba::hex(0x3fb9_5040)),
+        ColorRole::CompactRemovedEmptyLine => (Rgba::hex(0xf851_4940), Rgba::hex(0xf851_4940)),
     }
 }
 
@@ -63,6 +68,10 @@ pub(crate) struct Palette {
     whitespace: Retained<NSColor>,
     line_number: Retained<NSColor>,
     fold_band: Retained<NSColor>,
+    compact_inserted_text: Retained<NSColor>,
+    compact_removed_text: Retained<NSColor>,
+    compact_inserted_empty_line: Retained<NSColor>,
+    compact_removed_empty_line: Retained<NSColor>,
     fold_band_shadow: Retained<NSColor>,
 }
 
@@ -81,6 +90,10 @@ impl Palette {
             whitespace: make(ColorRole::Whitespace),
             line_number: make(ColorRole::LineNumber),
             fold_band: make(ColorRole::FoldBand),
+            compact_inserted_text: make(ColorRole::CompactInsertedText),
+            compact_removed_text: make(ColorRole::CompactRemovedText),
+            compact_inserted_empty_line: make(ColorRole::CompactInsertedEmptyLine),
+            compact_removed_empty_line: make(ColorRole::CompactRemovedEmptyLine),
             fold_band_shadow: ffi::color::dynamic_color(FOLD_BAND_SHADOW.0, FOLD_BAND_SHADOW.1),
         }
     }
@@ -95,6 +108,10 @@ impl Palette {
             ColorRole::Whitespace => &self.whitespace,
             ColorRole::LineNumber => &self.line_number,
             ColorRole::FoldBand => &self.fold_band,
+            ColorRole::CompactInsertedText => &self.compact_inserted_text,
+            ColorRole::CompactRemovedText => &self.compact_removed_text,
+            ColorRole::CompactInsertedEmptyLine => &self.compact_inserted_empty_line,
+            ColorRole::CompactRemovedEmptyLine => &self.compact_removed_empty_line,
         }
     }
 
@@ -186,6 +203,26 @@ mod tests {
             FOLD_BAND_SHADOW,
             (rgba(0x73, 0x73, 0x73, 0xbf), rgba(0, 0, 0, 0xff))
         );
+    }
+
+    #[test]
+    fn compact_の色は現行の_css_と同じ() {
+        // 出典: 現行の app/renderer/features/diff/DiffEditor.css の .compact-diff-*（ライト・ダーク共通）。
+        let expected = [
+            (ColorRole::CompactInsertedText, rgba(0x3f, 0xb9, 0x50, 0x80)),
+            (ColorRole::CompactRemovedText, rgba(0xf8, 0x51, 0x49, 0x80)),
+            (
+                ColorRole::CompactInsertedEmptyLine,
+                rgba(0x3f, 0xb9, 0x50, 0x40),
+            ),
+            (
+                ColorRole::CompactRemovedEmptyLine,
+                rgba(0xf8, 0x51, 0x49, 0x40),
+            ),
+        ];
+        for (role, color) in expected {
+            assert_eq!(palette(role), (color, color), "{role:?} の色が違う");
+        }
     }
 
     #[test]

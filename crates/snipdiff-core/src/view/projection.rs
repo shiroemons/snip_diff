@@ -15,11 +15,13 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use crate::diff::{DetailedLineRangeMapping, LineRange, LinesDiff};
+use crate::diff::{
+    CompactRange, CompactRangeKind, CompactRanges, DetailedLineRangeMapping, LineRange, LinesDiff,
+};
 use crate::text::{LF, LineIndex, saturating_u32};
 
 use super::fold::UnchangedRegion;
-use super::model::{Fold, LineKind, PaneModel, Side, ViewLine};
+use super::model::{CharRange, CharRangeKind, Fold, LineKind, PaneModel, Side, ViewLine};
 use super::navigation::Hunk;
 use super::side_by_side::{project_side_by_side, validated_changes};
 use super::update::PaneText;
@@ -167,8 +169,9 @@ impl Projection {
 }
 
 /// 差分 `diff` を、表示の形 `layout` で差分ペインに写す。`regions` は折りたたむ範囲（空なら折りたたまない）。
+/// `compact` があれば、Compact のペインにする（文字範囲を Compact の範囲に差し替える）。
 ///
-/// 前提: `original`・`modified` は差分を計算した左右のテキスト。
+/// 前提: `original`・`modified` は差分を計算した左右のテキスト。`compact` はこの差分から求めたもの。
 #[must_use]
 pub fn project(
     diff: &LinesDiff,
@@ -176,12 +179,17 @@ pub fn project(
     modified: &SideText,
     layout: Layout,
     regions: &[UnchangedRegion],
+    compact: Option<&CompactRanges>,
 ) -> Projection {
     let full = project_side_by_side(diff, &original.index, &modified.index);
-    let (left, right) = full.into_panes();
+    let (mut left, mut right) = full.into_panes();
+    if let Some(compact) = compact {
+        left = with_compact_ranges(left, &compact.original);
+        right = with_compact_ranges(right, &compact.modified);
+    }
     let texts = [original, modified];
     let changes = validated_changes(&diff.changes, original.line_count(), modified.line_count());
-    match layout {
+    let mut projection = match layout {
         Layout::SideBySide => {
             let left = fold_pane(left, original, &hidden(regions, Side::Original));
             let right = fold_pane(right, modified, &hidden(regions, Side::Modified));
@@ -203,7 +211,50 @@ pub fn project(
                 hunks,
             }
         }
+    };
+    // 折りたたみと Unified の組み立ては表示モデルを作り直すので、Compact の印は最後に付ける。
+    if compact.is_some() {
+        for pane in [projection.original.as_mut(), Some(&mut projection.modified)]
+            .into_iter()
+            .flatten()
+        {
+            pane.model.set_compact(true);
+        }
     }
+    projection
+}
+
+/// Side by Side の折りたたむ前のペイン（表示行 n がその側の行 n）の文字範囲を、Compact の範囲に差し替える。
+///
+/// 現行は Compact で Monaco の文字の装飾を透明にし、jsdiff の範囲だけを塗る（DiffEditor.css）。Unified の
+/// 削除行は Monaco の文字範囲を Compact の色で塗っていた（view zone の装飾が透明化の対象外だったため）が、
+/// 同じ削除を Side by Side と Unified で違う範囲で塗ることになるので、どちらも jsdiff の範囲で塗る。
+fn with_compact_ranges(pane: PaneModel, ranges: &[CompactRange]) -> PaneModel {
+    let side = pane.side();
+    let (mut lines, trailing_gap) = pane.into_lines();
+    for line in &mut lines {
+        line.char_ranges.clear();
+    }
+    for range in ranges {
+        let Some(line) = (range.line as usize)
+            .checked_sub(1)
+            .and_then(|index| lines.get_mut(index))
+        else {
+            continue;
+        };
+        let kind = match range.kind {
+            CompactRangeKind::Delete | CompactRangeKind::Insert => CharRangeKind::Compact,
+            CompactRangeKind::EmptyLineDelete | CompactRangeKind::EmptyLineInsert => {
+                CharRangeKind::CompactEmptyLine
+            }
+        };
+        line.char_ranges.push(CharRange {
+            start: range.start,
+            end: range.end,
+            kind,
+        });
+    }
+    PaneModel::new(side, lines, trailing_gap)
 }
 
 /// `side` の側で隠す行の範囲と、その範囲の添字（隠す行のある範囲だけ、上から順）。
@@ -507,7 +558,9 @@ pub const fn line_numbers(view_line: &ViewLine) -> (Option<u32>, Option<u32>) {
 mod tests {
     use super::*;
     use crate::diff::{Position, Range as TextRange, RangeMapping};
-    use crate::view::{BackgroundCommand, DrawOptions, RenderWhitespace, diff_gutter, draw_pane};
+    use crate::view::{
+        BackgroundCommand, ColorRole, DrawOptions, RenderWhitespace, diff_gutter, draw_pane,
+    };
 
     fn text(text: &str) -> SideText {
         SideText::new(text.encode_utf16().collect())
@@ -566,6 +619,7 @@ mod tests {
             &text("a\nB\nc\ne\nx"),
             Layout::Unified,
             &[],
+            None,
         );
         assert!(projection.original.is_none());
         assert_eq!(
@@ -613,6 +667,7 @@ mod tests {
             &text("a\nB\nc"),
             Layout::Unified,
             &[],
+            None,
         );
         let model = &projection.modified.model;
         let removed = model.line(2).expect("削除側の行がない");
@@ -647,8 +702,8 @@ mod tests {
         assert_eq!(
             roles,
             [
-                (2, crate::view::ColorRole::RemovedLineBackground),
-                (3, crate::view::ColorRole::InsertedLineBackground),
+                (2, ColorRole::RemovedLineBackground),
+                (3, ColorRole::InsertedLineBackground),
             ]
         );
     }
@@ -686,6 +741,7 @@ mod tests {
             &modified,
             Layout::SideBySide,
             &regions,
+            None,
         );
         let left = projection
             .original
@@ -754,6 +810,7 @@ mod tests {
             &modified,
             Layout::SideBySide,
             &regions,
+            None,
         );
         let pane = &projection.modified;
         let list = draw_pane(
@@ -790,6 +847,7 @@ mod tests {
             &modified,
             Layout::Unified,
             &regions,
+            None,
         );
         let rows = rows(&projection.modified);
         assert_eq!(rows.first().map(String::as_str), Some("⋯ 6"));
@@ -807,8 +865,181 @@ mod tests {
             &text(""),
             Layout::Unified,
             &[],
+            None,
         );
         assert_eq!(projection.modified.model.line_count(), 1);
         assert_eq!(projection.modified.text.line_count(), 1);
+    }
+
+    fn compact_range(line: u32, start: u32, end: u32, kind: CompactRangeKind) -> CompactRange {
+        CompactRange {
+            line,
+            start,
+            end,
+            kind,
+        }
+    }
+
+    /// 左 a b c / 右 a bX (空行) c: 2 行目に X を足し、2 行目の後に空行を足した。Compact の範囲は
+    /// 2 行目の X と、右の 3 行目の空行。
+    fn compact_sample() -> (SideText, SideText, LinesDiff, CompactRanges) {
+        let original = text("a\nb\nc");
+        let modified = text("a\nbX\n\nc");
+        let diff = diff(vec![change(2..3, 2..4)]);
+        let compact = CompactRanges {
+            original: vec![],
+            modified: vec![
+                compact_range(2, 1, 2, CompactRangeKind::Insert),
+                compact_range(3, 0, 0, CompactRangeKind::EmptyLineInsert),
+            ],
+            ..CompactRanges::default()
+        };
+        (original, modified, diff, compact)
+    }
+
+    #[test]
+    fn compactは文字範囲を差し替え_行の背景とすき間と印を描かない() {
+        let (original, modified, diff, compact) = compact_sample();
+        let projection = project(
+            &diff,
+            &original,
+            &modified,
+            Layout::SideBySide,
+            &[],
+            Some(&compact),
+        );
+        let left = projection
+            .original
+            .as_ref()
+            .expect("Side by Side の左がない");
+        let right = &projection.modified;
+        assert!(left.model.compact() && right.model.compact());
+        // Monaco の文字範囲は捨て、Compact の範囲だけを持つ。左には範囲がない。
+        let ranges = |pane: &ProjectedPane| -> Vec<(u32, Vec<CharRange>)> {
+            pane.model
+                .lines()
+                .iter()
+                .filter(|line| !line.char_ranges.is_empty())
+                .map(|line| (line.line, line.char_ranges.clone()))
+                .collect()
+        };
+        assert_eq!(ranges(left), []);
+        assert_eq!(
+            ranges(right),
+            [
+                (
+                    2,
+                    vec![CharRange {
+                        start: 1,
+                        end: 2,
+                        kind: CharRangeKind::Compact
+                    }]
+                ),
+                (
+                    3,
+                    vec![CharRange {
+                        start: 0,
+                        end: 0,
+                        kind: CharRangeKind::CompactEmptyLine
+                    }]
+                ),
+            ]
+        );
+        let options = DrawOptions {
+            render_whitespace: RenderWhitespace::None,
+            tab_size: 4,
+        };
+        let left_draw = draw_pane(&left.model, left.text.pane_text(), 1..5, &[], options);
+        let right_draw = draw_pane(&right.model, right.text.pane_text(), 1..5, &[], options);
+        // 左の 2 行目の下のすき間（右の空行の段）も、斜線で埋めない。範囲は文書の先頭からのオフセット。
+        assert_eq!(left_draw.backgrounds, []);
+        assert_eq!(
+            right_draw.backgrounds,
+            [
+                BackgroundCommand::CompactBackground {
+                    line: 2,
+                    row: 1,
+                    range: 3..4,
+                    whole_line: false,
+                    role: ColorRole::CompactInsertedText,
+                },
+                BackgroundCommand::CompactBackground {
+                    line: 3,
+                    row: 2,
+                    range: 5..5,
+                    whole_line: true,
+                    role: ColorRole::CompactInsertedEmptyLine,
+                },
+            ]
+        );
+        // Compact のガターは +/- の印を出さない（現行の renderIndicators: !compactMode）。
+        assert!(
+            diff_gutter(&right.model, 1..5)
+                .iter()
+                .all(|line| line.sign.is_none())
+        );
+    }
+
+    #[test]
+    fn compactでないペインは今までどおり行の背景と印を描く() {
+        let (original, modified, diff, _) = compact_sample();
+        let projection = project(&diff, &original, &modified, Layout::SideBySide, &[], None);
+        let right = &projection.modified;
+        assert!(!right.model.compact());
+        assert!(
+            diff_gutter(&right.model, 1..5)
+                .iter()
+                .any(|line| line.sign.is_some())
+        );
+    }
+
+    #[test]
+    fn unifiedのcompactは削除の行に元の側の範囲を_追加の行に変更後の側の範囲を付ける() {
+        let original = text("a\nbY\nc");
+        let modified = text("a\nbX\nc");
+        let compact = CompactRanges {
+            original: vec![compact_range(2, 1, 2, CompactRangeKind::Delete)],
+            modified: vec![compact_range(2, 1, 2, CompactRangeKind::Insert)],
+            ..CompactRanges::default()
+        };
+        let projection = project(
+            &diff(vec![change(2..3, 2..3)]),
+            &original,
+            &modified,
+            Layout::Unified,
+            &[],
+            Some(&compact),
+        );
+        let pane = &projection.modified;
+        assert!(pane.model.compact());
+        let removed = pane.model.line(2).expect("削除の行がない");
+        let inserted = pane.model.line(3).expect("追加の行がない");
+        assert_eq!(removed.source, Side::Original);
+        assert_eq!(inserted.source, Side::Modified);
+        let draw = draw_pane(
+            &pane.model,
+            pane.text.pane_text(),
+            1..5,
+            &[],
+            DrawOptions {
+                render_whitespace: RenderWhitespace::None,
+                tab_size: 4,
+            },
+        );
+        let roles: Vec<_> = draw
+            .backgrounds
+            .iter()
+            .map(|command| match command {
+                BackgroundCommand::CompactBackground { line, role, .. } => Some((*line, *role)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            roles,
+            [
+                Some((2, ColorRole::CompactRemovedText)),
+                Some((3, ColorRole::CompactInsertedText)),
+            ]
+        );
     }
 }

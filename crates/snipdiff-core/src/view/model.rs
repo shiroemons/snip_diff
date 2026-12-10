@@ -36,6 +36,12 @@ pub enum CharRangeKind {
     ToLineEnd,
     /// 空の範囲（`start == end`）。その位置に細い縦棒を描く（Monaco の `diff-range-empty`、幅 3px）。
     EmptyMarker,
+    /// Compact の文字範囲（現行の `compact-diff-insert` / `compact-diff-delete`）。`start..end` の文字を
+    /// 角丸の背景で塗る。追加か削除かは、行の `source` の側で決まる。
+    Compact,
+    /// Compact の空行の印（現行の `compact-diff-empty-line-*`）。行全体を薄い色の角丸の背景で塗る。
+    /// `start == end == 0`。
+    CompactEmptyLine,
 }
 
 /// 行の中の文字範囲。
@@ -78,7 +84,8 @@ pub struct ViewLine {
     pub gap_before: u32,
     /// 直前のすき間の最後の段に描く折りたたみの帯。帯の段は `gap_before` に含まれる。
     pub fold_before: Option<Fold>,
-    /// 行の中の文字範囲（左から順）。`kind` が `LineKind::Modified` の行にだけ入る。
+    /// 行の中の文字範囲（左から順）。`kind` が `LineKind::Modified` の行にだけ入る。Compact のペインでは、
+    /// Compact の文字範囲を変更のある行（`kind` が `LineKind::Unchanged` 以外）に入れる。
     pub char_ranges: Vec<CharRange>,
 }
 
@@ -144,6 +151,8 @@ pub struct PaneModel {
     lines: Vec<ViewLine>,
     trailing_gap: u32,
     trailing_fold: Option<Fold>,
+    /// Compact で描くか（行の背景・すき間の斜線・+/- の印を描かず、`CharRangeKind::Compact` の範囲だけを塗る）。
+    compact: bool,
     /// 各表示行の段（`lines` と同じ長さ）。
     line_rows: Vec<u32>,
     total_rows: u32,
@@ -168,6 +177,7 @@ impl PaneModel {
             lines,
             trailing_gap,
             trailing_fold: None,
+            compact: false,
             line_rows,
             total_rows: row.saturating_add(trailing_gap),
         }
@@ -179,6 +189,17 @@ impl PaneModel {
     pub const fn with_trailing_fold(mut self, fold: Option<Fold>) -> Self {
         self.trailing_fold = fold;
         self
+    }
+
+    /// Compact で描くペインにする（設計書 4 章）。文字範囲は `CharRangeKind::Compact` に差し替えておく。
+    pub const fn set_compact(&mut self, compact: bool) {
+        self.compact = compact;
+    }
+
+    /// Compact で描くか。
+    #[must_use]
+    pub const fn compact(&self) -> bool {
+        self.compact
     }
 
     /// どちら側のペインか。

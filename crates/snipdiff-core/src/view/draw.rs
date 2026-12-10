@@ -8,7 +8,7 @@ use std::ops::Range;
 use crate::text::LineIndex;
 
 use super::gutter::ChangeSign;
-use super::model::{CharRangeKind, Fold, LineKind, PaneModel};
+use super::model::{CharRangeKind, Fold, LineKind, PaneModel, Side, ViewLine};
 use super::update::PaneText;
 use super::whitespace::{RenderWhitespace, WhitespaceKind, for_each_whitespace};
 
@@ -32,6 +32,14 @@ pub enum ColorRole {
     /// 折りたたみの帯の背景と文字（Monaco の `diffEditor.unchangedRegionBackground` と
     /// `diffEditor.unchangedRegionForeground`）。
     FoldBand,
+    /// Compact の追加文字（現行の DiffEditor.css の `.compact-diff-insert`）。
+    CompactInsertedText,
+    /// Compact の削除文字（`.compact-diff-delete`）。
+    CompactRemovedText,
+    /// Compact の追加の空行（`.compact-diff-empty-line-insert`）。
+    CompactInsertedEmptyLine,
+    /// Compact の削除の空行（`.compact-diff-empty-line-delete`）。
+    CompactRemovedEmptyLine,
 }
 
 /// 描画の設定。
@@ -68,6 +76,19 @@ pub enum BackgroundCommand {
         range: Range<usize>,
         /// `true` なら `range` の始まりから行の右端（ビューの幅）まで塗る（改行をまたぐ範囲）。
         to_line_end: bool,
+        /// 色の役割。
+        role: ColorRole,
+    },
+    /// Compact の範囲を角丸 2pt の矩形で塗る（現行の CSS の `border-radius: 2px`）。
+    CompactBackground {
+        /// 表示行の番号。
+        line: u32,
+        /// 段。
+        row: u32,
+        /// 塗る文字の範囲（ペインのテキストの UTF-16 のオフセット）。この行の中に収まる。
+        range: Range<usize>,
+        /// `true` なら `range` によらず行の全幅を塗る（空行の印）。
+        whole_line: bool,
         /// 色の役割。
         role: ColorRole,
     },
@@ -160,7 +181,8 @@ pub fn draw_pane(
     for line in lines.start.max(1)..lines.end.min(trailing + 1) {
         let blank = pane.blank_rows_before(line);
         let first_row = pane.gap_start_row(line);
-        if blank > 0 {
+        // Compact はすき間を斜線で塗らない（現行の CSS が diagonal-fill を透明にしている）。
+        if blank > 0 && !pane.compact() {
             list.backgrounds.push(BackgroundCommand::GapFill {
                 before_line: line,
                 first_row,
@@ -196,6 +218,11 @@ fn push_line(
         return;
     };
     let row = pane.row_of_line(line);
+    if pane.compact() {
+        push_compact_ranges(list, text, view_line, line, row);
+        push_whitespace(list, text, line, row, selections, options);
+        return;
+    }
     let removed =
         ChangeSign::of(view_line.kind, view_line.source).map(|sign| sign == ChangeSign::Removed);
     if let Some(removed) = removed {
@@ -246,6 +273,42 @@ fn push_line(
         }
     }
     push_whitespace(list, text, line, row, selections, options);
+}
+
+/// Compact のペインの行の文字範囲を足す。行の背景は描かない（現行の CSS が line-insert・line-delete を
+/// 透明にしている）。追加か削除かは行の側で決まる（Compact の範囲は、その側のテキストの行に付く）。
+fn push_compact_ranges(
+    list: &mut DrawList,
+    text: PaneText<'_>,
+    view_line: &ViewLine,
+    line: u32,
+    row: u32,
+) {
+    let removed = view_line.source == Side::Original;
+    let line_start = text.index.line_start(line);
+    let line_len = text.index.line_len(line);
+    for range in &view_line.char_ranges {
+        let whole_line = range.kind == CharRangeKind::CompactEmptyLine;
+        let role = match (whole_line, removed) {
+            (false, false) => ColorRole::CompactInsertedText,
+            (false, true) => ColorRole::CompactRemovedText,
+            (true, false) => ColorRole::CompactInsertedEmptyLine,
+            (true, true) => ColorRole::CompactRemovedEmptyLine,
+        };
+        let start = line_start + range.start.min(line_len) as usize;
+        let end = line_start + range.end.clamp(range.start, line_len) as usize;
+        // 空の範囲は塗るものがない（現行の装飾も幅 0 になる）。
+        if start == end && !whole_line {
+            continue;
+        }
+        list.backgrounds.push(BackgroundCommand::CompactBackground {
+            line,
+            row,
+            range: start..end,
+            whole_line,
+            role,
+        });
+    }
 }
 
 fn push_whitespace(

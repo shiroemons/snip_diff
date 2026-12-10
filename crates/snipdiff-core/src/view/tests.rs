@@ -113,6 +113,8 @@ fn cell(pane: &PaneModel, text: PaneText<'_>, row: u32) -> String {
                     CharRangeKind::Text => format!(" [{}..{}]", range.start, range.end),
                     CharRangeKind::ToLineEnd => format!(" [{}..{}>", range.start, range.end),
                     CharRangeKind::EmptyMarker => format!(" [{}|]", range.start),
+                    CharRangeKind::Compact => format!(" ({}..{})", range.start, range.end),
+                    CharRangeKind::CompactEmptyLine => " (空行)".to_owned(),
                 })
                 .collect();
             format!("{}{kind} {content}{ranges}", view_line.line)

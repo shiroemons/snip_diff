@@ -175,6 +175,9 @@ pub enum Effect {
     /// 差分の計算に効く設定が変わったので、今の入力で計算し直す（射影もやり直す）。テキストを変える
     /// 依頼の後の計算は、入力の変更の通知から送るので、ここでは頼まない。
     Recompute,
+    /// Compact の有無だけが変わったので、Compact の文字範囲と射影を作り直す。差分の設定は変わって
+    /// いないので、表示中の差分が今の入力のものなら、行の差分は計算し直さずに使い回す。
+    Recompact,
     /// 表示の形か折りたたみが変わったので、表示中の差分から射影し直す（差分は計算し直さない）。
     Reproject,
     /// 言語が変わったので、ハイライトをやり直す。
@@ -244,6 +247,12 @@ impl Session {
     #[must_use]
     pub const fn folding(&self) -> bool {
         self.options.compact || self.options.hide_unchanged_regions
+    }
+
+    /// Compact で表示するか。
+    #[must_use]
+    pub const fn compact(&self) -> bool {
+        self.options.compact
     }
 
     /// 差分のワーカーに渡す設定。
@@ -340,10 +349,12 @@ fn push_changes(before: &Session, after: &Session, effects: &mut Vec<Effect>) {
         unicode_highlight,
     } = after.options;
     let old = &before.options;
-    // Compact は文字単位の差分をワーカーで計算するので、計算し直す（射影もやり直す）。
-    let recompute = ignore_whitespace != old.ignore_whitespace || compact != old.compact;
+    // Compact の文字範囲はワーカーで求める。差分の設定が変わらなければ、行の差分は使い回せる。
+    let recompute = ignore_whitespace != old.ignore_whitespace;
     if recompute {
         effects.push(Effect::Recompute);
+    } else if compact != old.compact {
+        effects.push(Effect::Recompact);
     } else if view_mode != old.view_mode || hide_unchanged_regions != old.hide_unchanged_regions {
         effects.push(Effect::Reproject);
     }
@@ -538,14 +549,39 @@ mod tests {
     }
 
     #[test]
-    fn options_that_change_the_diff_recompute() {
-        for command in [
-            Command::SetIgnoreWhitespace(true),
-            Command::SetCompact(true),
-        ] {
-            let mut session = session();
-            assert_eq!(session.apply(command), [Effect::Recompute], "{command:?}");
-        }
+    fn ignoring_whitespace_recomputes_the_diff() {
+        let mut session = session();
+        assert_eq!(
+            session.apply(Command::SetIgnoreWhitespace(true)),
+            [Effect::Recompute]
+        );
+    }
+
+    #[test]
+    fn compact_recomputes_only_the_char_ranges() {
+        let mut session = session();
+        assert_eq!(
+            session.apply(Command::SetCompact(true)),
+            [Effect::Recompact]
+        );
+        assert!(session.compact());
+    }
+
+    #[test]
+    fn ignoring_whitespace_and_compact_together_recompute_the_diff() {
+        let mut session = session();
+        let defaults = Defaults {
+            options: Options {
+                ignore_whitespace: true,
+                compact: true,
+                ..Options::default()
+            },
+            ..Defaults::default()
+        };
+        assert_eq!(
+            session.apply(Command::ApplyDefaults(defaults)),
+            [Effect::Recompute]
+        );
     }
 
     #[test]

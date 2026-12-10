@@ -655,7 +655,7 @@ mod tests {
             }],
             hit_timeout: false,
         };
-        let projection = project(&diff, &left, &right, Layout::Unified, &[]);
+        let projection = project(&diff, &left, &right, Layout::Unified, &[], None);
         let pane = &projection.modified;
         // 左の 2 行目は色 1、右の 1 行目は色 2、右の 2 行目は色 3。
         let left_result = result("ab\ncd", &[&[], &[(2, 1)]]);

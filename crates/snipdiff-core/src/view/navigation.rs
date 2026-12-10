@@ -134,7 +134,7 @@ mod tests {
             changes,
             hit_timeout: false,
         };
-        project(&diff, &text(left), &text(right), layout, &[]).hunks
+        project(&diff, &text(left), &text(right), layout, &[], None).hunks
     }
 
     fn at_rows(rows: &[u32]) -> Vec<Hunk> {

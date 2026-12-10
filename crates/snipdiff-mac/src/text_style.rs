@@ -19,6 +19,9 @@ pub(crate) struct LineMetrics {
     pub(crate) height: f64,
     /// 文字が載る部分の上端からベースラインまで。等幅フォントだけの行で TextKit が決める位置。
     pub(crate) baseline: f64,
+    /// 文字が載る部分の高さ（フォントの自然な行の高さ）。行の中央に置く。Compact の文字の背景は、
+    /// 現行（CSS のインラインの背景）と同じくこの高さで塗る。
+    pub(crate) text_height: f64,
 }
 
 impl LineMetrics {
@@ -81,6 +84,7 @@ impl TextStyle {
         let metrics = LineMetrics {
             height,
             baseline: (height - natural).max(0.0) + layout.defaultBaselineOffsetForFont(&font),
+            text_height: natural.min(height),
         };
         Self {
             font,
@@ -292,6 +296,7 @@ mod tests {
         let metrics = LineMetrics {
             height: 21.0,
             baseline: 16.0,
+            text_height: 17.0,
         };
         // 14pt で、2 段のすき間の後の日本語の行に TextKit が提案する寸法（間隔 42 + 行 21 に、
         // ヒラギノの寸法の分 7 が足され、ベースラインも 1 下がる）。

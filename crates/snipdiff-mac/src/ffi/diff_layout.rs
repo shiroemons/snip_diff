@@ -252,6 +252,7 @@ impl DiffLayoutManager {
             container: &container,
             origin,
             line_height: self.ivars().metrics.get().height,
+            text_height: self.ivars().metrics.get().text_height,
         }))
     }
 

@@ -33,6 +33,8 @@ const DIAGONAL_STEP: f64 = 8.0;
 const DIAGONAL_WIDTH: f64 = 1.4;
 /// 空の範囲の印の幅（Monaco の `diff-range-empty`）。
 const EMPTY_RANGE_WIDTH: f64 = 3.0;
+/// Compact の範囲の角丸の半径（現行の DiffEditor.css の `border-radius: 2px`）。
+const COMPACT_CORNER_RADIUS: f64 = 2.0;
 /// 空白の印（·）の半径。
 const DOT_RADIUS: f64 = 1.0;
 /// 折りたたみの帯の上下の影の線の太さ（pt）。Monaco の帯は内側の影（`box-shadow: inset 0 ±5px 5px -7px`）で、
@@ -210,6 +212,8 @@ pub(crate) struct Geometry<'a> {
     /// テキストコンテナの原点。
     pub(crate) origin: NSPoint,
     pub(crate) line_height: f64,
+    /// 文字が載る部分の高さ（`LineMetrics::text_height`）。
+    pub(crate) text_height: f64,
 }
 
 impl Geometry<'_> {
@@ -562,6 +566,34 @@ fn fill_background<'g>(
                 NSSize::new(width, height),
             );
             context.fill(rect, *role);
+        }
+        BackgroundCommand::CompactBackground {
+            line,
+            range,
+            whole_line,
+            role,
+            ..
+        } => {
+            let top = geometry.line_top(*line);
+            // 空行の印は行の全幅・全高（現行の isWholeLine の装飾）。文字の範囲は、現行の CSS の
+            // インラインの背景と同じく、文字が載る部分の高さで塗る（行の中央に置く）。
+            let rect = if *whole_line {
+                context.full_width(top, height)
+            } else {
+                let (x, width) = spans_of(spans, geometry, *line).span(range.clone());
+                let text_height = geometry.text_height.min(height);
+                NSRect::new(
+                    NSPoint::new(x, top + (height - text_height) / 2.0),
+                    NSSize::new(width, text_height),
+                )
+            };
+            context.palette.color(*role).setFill();
+            NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(
+                rect,
+                COMPACT_CORNER_RADIUS,
+                COMPACT_CORNER_RADIUS,
+            )
+            .fill();
         }
         BackgroundCommand::EmptyRangeMarker {
             line, offset, role, ..

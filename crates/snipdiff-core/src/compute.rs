@@ -10,7 +10,10 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::diff::{DetailedLineRangeMapping, DiffOptions, LinesDiff, Timeout, compute_lines_diff};
+use crate::diff::{
+    CompactRanges, CompactText, DetailedLineRangeMapping, DiffOptions, LinesDiff, Timeout,
+    compute_compact_ranges, compute_lines_diff,
+};
 use crate::engine::Cancelled;
 use crate::text::LineIndex;
 use crate::view::{FoldState, Layout, Projection, UnchangedRegion, fold_regions, project};
@@ -23,6 +26,8 @@ pub struct StageTimings {
     /// 行の索引と、差分に渡す行の切り出し。
     pub index: Duration,
     pub diff: Duration,
+    /// Compact の文字範囲（Compact でなければ 0）。
+    pub compact: Duration,
     /// 折りたたむ範囲の決定と射影。
     pub project: Duration,
 }
@@ -31,7 +36,7 @@ impl StageTimings {
     /// 3 段の和。アプリの計測では、これを core の部分の時間とする。
     #[must_use]
     pub fn total(&self) -> Duration {
-        self.index + self.diff + self.project
+        self.index + self.diff + self.compact + self.project
     }
 }
 
@@ -42,6 +47,9 @@ pub struct ViewSpec {
     pub layout: Layout,
     /// 変更のない範囲を折りたたむか（Compact か、設定の hideUnchangedRegions）。
     pub folding: bool,
+    /// Compact の文字範囲を求めるか。範囲を求めた結果は Compact で射影し、射影し直すときも使い回す
+    /// （Compact の切り替えは、表示の版ではなく計算し直しで反映する）。
+    pub compact: bool,
     /// 前の世代の折りたたみの状態。見えていた行を見えたままにするのに使う。
     pub previous: Option<FoldState>,
     /// 表示の版。利用者が表示の形や折りたたみの展開を変えるたびに増やす。届いた結果の版が今の版と
@@ -56,6 +64,10 @@ pub struct DiffResult {
     pub modified: SideText,
     /// 差分。射影し直すときに使う。
     pub diff: Arc<LinesDiff>,
+    /// 差分を計算した設定。Compact の切り替えで差分を使い回せるかの判定に使う。
+    pub options: DiffOptions,
+    /// Compact の文字範囲（Compact でなければ `None`）。射影し直すときに使う。
+    pub compact: Option<Arc<CompactRanges>>,
     /// 折りたたむ範囲（折りたたまないなら空）。
     pub regions: Arc<[UnchangedRegion]>,
     /// 差分ペインに写した結果。
@@ -92,29 +104,32 @@ impl DiffStats {
     }
 }
 
-/// 差分 `diff` の折りたたむ範囲を決め、`spec` の表示の形で射影する。射影し直すときにも使う。
+/// 差分 `diff` の折りたたむ範囲を決め、`spec` の表示の形で射影する。`compact` があれば Compact で射影する。
+/// 射影し直すときにも使う。
 #[must_use]
 pub fn reproject(
     diff: &LinesDiff,
     original: &SideText,
     modified: &SideText,
     spec: &ViewSpec,
+    compact: Option<&CompactRanges>,
 ) -> (Arc<[UnchangedRegion]>, Projection) {
     let regions: Arc<[UnchangedRegion]> = if spec.folding {
         fold_regions(&diff.changes, original, modified, spec.previous.as_ref()).into()
     } else {
         Arc::from([])
     };
-    let projection = project(diff, original, modified, spec.layout, &regions);
+    let projection = project(diff, original, modified, spec.layout, &regions, compact);
     (regions, projection)
 }
 
-/// 左右のテキスト（LF に正規化した UTF-16）から、行の索引・差分・射影を作る。
+/// 左右のテキスト（LF に正規化した UTF-16）から、行の索引・差分・射影を作る。Compact なら
+/// （`spec.compact`）、差分と射影の間で Compact の文字範囲も求める。
 ///
 /// # Errors
 ///
-/// `cancel` が無効になったら（新しい世代が来たら）、差分の途中で止めて `Cancelled` を返す。
-/// 取り消しを見るのは差分の段だけで、索引と射影は小さいので止めない。
+/// `cancel` が無効になったら（新しい世代が来たら）、差分か Compact の文字範囲の途中で止めて
+/// `Cancelled` を返す。索引と射影は小さいので止めない。
 pub fn compute_diff(
     original: Arc<[u16]>,
     modified: Arc<[u16]>,
@@ -141,23 +156,106 @@ pub fn compute_diff(
     // 行の切り出しはテキストを借りているので、テキストを結果に移す前に手放す。
     drop((original_lines, modified_lines));
 
-    let (regions, projection) = reproject(&diff, &original, &modified, spec);
-    let projected = Instant::now();
+    let computed = ComputedDiff {
+        original,
+        modified,
+        diff: Arc::new(diff),
+        options: *options,
+    };
+    let timings = StageTimings {
+        index: indexed - started,
+        diff: diffed - indexed,
+        ..StageTimings::default()
+    };
+    finish(computed, spec, timings, cancel)
+}
+
+/// 計算済みの差分（`DiffResult` から取り出す）。
+#[derive(Clone, Debug)]
+pub struct ComputedDiff {
+    pub original: SideText,
+    pub modified: SideText,
+    pub diff: Arc<LinesDiff>,
+    /// 差分を計算した設定。
+    pub options: DiffOptions,
+}
+
+impl From<&DiffResult> for ComputedDiff {
+    fn from(result: &DiffResult) -> Self {
+        Self {
+            original: result.original.clone(),
+            modified: result.modified.clone(),
+            diff: Arc::clone(&result.diff),
+            options: result.options,
+        }
+    }
+}
+
+/// 計算済みの差分を使い回し、Compact の文字範囲と射影だけを作り直す（Compact の切り替え）。
+///
+/// 全面置換の差分は時間の上限（5 秒）まで計算するので、Compact の切り替えのたびに計算し直すと
+/// 予算（設計書 16 章の 150ms）に収まらない。左右のテキストと差分の設定が同じときだけ使う。
+///
+/// # Errors
+///
+/// `cancel` が無効になったら、Compact の文字範囲の途中で止めて `Cancelled` を返す。
+pub fn recompute_view(
+    computed: ComputedDiff,
+    spec: &ViewSpec,
+    cancel: &dyn Timeout,
+) -> Result<DiffResult, Cancelled> {
+    finish(computed, spec, StageTimings::default(), cancel)
+}
+
+/// 差分の後の段（Compact の文字範囲と射影）。
+fn finish(
+    computed: ComputedDiff,
+    spec: &ViewSpec,
+    mut timings: StageTimings,
+    cancel: &dyn Timeout,
+) -> Result<DiffResult, Cancelled> {
+    let ComputedDiff {
+        original,
+        modified,
+        diff,
+        options,
+    } = computed;
+    let started = Instant::now();
+    let compact = if spec.compact {
+        let ranges = compute_compact_ranges(
+            &diff,
+            CompactText {
+                text: &original.text,
+                lines: &original.index,
+            },
+            CompactText {
+                text: &modified.text,
+                lines: &modified.index,
+            },
+            cancel,
+        )
+        .ok_or(Cancelled)?;
+        Some(Arc::new(ranges))
+    } else {
+        None
+    };
+    let compacted = Instant::now();
+    let (regions, projection) = reproject(&diff, &original, &modified, spec, compact.as_deref());
+    timings.compact = compacted - started;
+    timings.project = compacted.elapsed();
 
     Ok(DiffResult {
         stats: DiffStats::new(&diff.changes),
         hit_timeout: diff.hit_timeout,
         original,
         modified,
-        diff: Arc::new(diff),
+        diff,
+        options,
+        compact,
         regions,
         projection,
         spec_version: spec.version,
-        timings: StageTimings {
-            index: indexed - started,
-            diff: diffed - indexed,
-            project: projected - diffed,
-        },
+        timings,
     })
 }
 
