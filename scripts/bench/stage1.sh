@@ -3,9 +3,12 @@
 # 組ごとに交互に測る。
 #
 # 計測の間、アプリのウィンドウが何度も前面に出る。計測中は Mac を操作しない（操作するとアプリが前面から
-# 外れ、その回のログは APP_ACTIVE=0 になる）。APP_ACTIVE=0 のケースを含む組は捨てて測り直す。画面を
-# ロックするとアプリは前面に出られないので、ロックに気づいたら測り終えた組だけを集計して止まる（終了コード 4）。
-# 3 組で 1 時間 15 分ほどかかる。
+# 外れ、その回のログは APP_ACTIVE=0 になる）。APP_ACTIVE=0 になったケースは、そのケースだけを測り直す。
+# 画面をロックするとアプリは前面に出られないので、ロックに気づいたら測り終えたケースだけを集計して止まる
+# （終了コード 4）。1 組 20 分ほど、3 組で 1 時間ほどかかる。
+#
+# 測り直しはケースごとに行う。各ケースはアプリを起動し直して測るので、ほかのケースと同じ回である必要はない。
+# 組を丸ごと測り直すと、30 ほどのケースのうち 1 つが外れただけで 20 分を捨てることになる。
 #
 # 使い方: ELECTRON_APP=<SnipDiff.app> scripts/bench/stage1.sh <出力ディレクトリ>
 # 環境変数:
@@ -13,19 +16,21 @@
 #   BENCH_USERDATA  Electron 版の --user-data-dir。省略時は scripts/bench/ud-electron
 #   ROUNDS          組の数。省略時は 3
 #   QUIET           ほかのプロセスの CPU 使用率（ps の %cpu）の合計の上限。省略時は 100（1 コア分）。
-#                   各ケースの前に、これ以下になるまで待つ（最大 20 分）。ケースの後に超えていたら、その組を
-#                   丸ごと測り直す（1 組につき最大 3 回。1 回だけを除くことはしない）
+#                   各ケースの前に、これ以下になるまで待つ（最大 20 分）。ケースの後に超えていたら、そのケース
+#                   だけを測り直す（1 ケースにつき最大 3 回。3 回とも外れたら、その組のそのケースは値なし）
 # 前提: scripts/bench/gen-data.sh でデータを作り、winwatch をビルドしてあること（README）。
 #
 # 出力（<出力ディレクトリ> の下）:
-#   round<N>-try<M>/<ケース>.log  各ケースの標準出力。Rust 版は NAME=値 の行、Electron 版は RESULT の行
-#   round<N>-try<M>/<ケース>.vmmap  Rust 版の footprint を測った直後のメモリの内訳（vmmap -summary）。
+#   round<N>/<ケース>.log  各ケースの標準出力。Rust 版は NAME=値 の行、Electron 版は RESULT の行
+#   round<N>/<ケース>.vmmap  Rust 版の footprint を測った直後のメモリの内訳（vmmap -summary）。
 #                  前面では、レイヤーが画面に出すための描画用のメモリ（owned unmapped (graphics) など）が
 #                  footprint に乗るので、その分とアプリのデータの分を切り分けるために残す
-#   results.tsv    採用した組の値（組・ケース・指標・値）。同じ指標が 1 つのログに何回も出るもの
+#   round<N>/load.tsv  ケース・試行ごとの前後の負荷と、捨てた理由
+#   round<N>/discarded-try<M>/  M 回目に外れたケースの出力
+#   results.tsv    採用した値（組・ケース・指標・値）。同じ指標が 1 つのログに何回も出るもの
 #                  （打鍵ごとの KEY_MS など）は、出た回数だけ行がある
-#   discarded.tsv  負荷か前面の外れで捨てた組の値（同じ列）
-#   summary.tsv    ケース・指標ごとの数・p50・p95・最小・最大（採用した組だけ。百分位数は最近接順位法）
+#   discarded.tsv  外れて捨てた値（組の列は <組>-<試行>。ほかは同じ列）
+#   summary.tsv    ケース・指標ごとの数・p50・p95・最小・最大（採用した値だけ。百分位数は最近接順位法）
 #   size.tsv       .app の大きさ（KiB）
 #
 # Rust 版の .app は、計測の台本（feature e2e-driver）入りの release ビルドを、Sparkle を入れずに .app に
@@ -174,28 +179,58 @@ screen_locked() {
   ioreg -n Root -d1 -a 2>/dev/null | grep -A1 '<key>CGSSessionScreenIsLocked</key>' | grep -q '<true/>'
 }
 
-# --- 1 組 ---
-noisy=0
-# $1: ケース名。残りは実行するコマンド。前後の負荷を記録し、後の負荷が高ければ組を捨てる印を付ける。
-# 画面がロックされていたら、測り終えた組だけを集計して止まる（解除を待つと、利用者が使い始めた後に測ることになる）
+# --- 1 ケース ---
+# $1: ケース名。残りは実行するコマンド。前後の負荷を記録し、後の負荷が高いか、アプリが前面から外れたら、
+# そのケースの出力を discarded-try<M>/ に移して測り直す。
+# 画面がロックされていたら、測り終えたケースだけを集計して止まる（解除を待つと、利用者が使い始めた後に測ることになる）
 step() {
   local name=$1; shift
-  if screen_locked; then
-    echo "画面がロックされているので止める。測り終えた組だけを集計する" >&2
-    summarize
-    exit 4
-  fi
-  if ! wait_quiet; then
-    echo "20 分待っても静かにならなかった（ほかのプロセスの CPU 使用率 $(others_cpu)%）" >&2
-    exit 3
-  fi
-  local before; before=$(others_cpu)
-  "$@"
-  local after; after=$(others_cpu)
-  printf '%s\tcpu_before=%s\tcpu_after=%s\n' "$name" "$before" "$after" >> "$dir/load.tsv"
-  [ "$after" -gt "$quiet" ] && noisy=1
-  screen_locked && noisy=1
-  return 0
+  local attempt before after reason produced
+  for attempt in 1 2 3; do
+    if screen_locked; then
+      echo "画面がロックされているので止める。測り終えたケースだけを集計する" >&2
+      record_round
+      summarize
+      exit 4
+    fi
+    if ! wait_quiet; then
+      echo "20 分待っても静かにならなかった（ほかのプロセスの CPU 使用率 $(others_cpu)%）。測り終えたケースだけを集計する" >&2
+      record_round
+      summarize
+      exit 3
+    fi
+    # このケースが書いたファイルを、印より新しいもので見分ける（ケースごとに書くファイルの名前が違う）
+    touch "$dir/.case-started"
+    before=$(others_cpu)
+    "$@"
+    after=$(others_cpu)
+    produced=$(find "$dir" -maxdepth 1 -type f -newer "$dir/.case-started" ! -name load.tsv)
+    reason=
+    [ "$after" -gt "$quiet" ] && reason=load
+    # $produced はスクリプトが作ったファイル名（空白を含まない）なので、分割してよい
+    # shellcheck disable=SC2086
+    [ -n "$produced" ] && grep -qs '^APP_ACTIVE=0' $produced && reason=inactive
+    screen_locked && reason=locked
+    printf '%s\ttry=%s\tcpu_before=%s\tcpu_after=%s\tdiscarded=%s\n' \
+      "$name" "$attempt" "$before" "$after" "${reason:--}" >> "$dir/load.tsv"
+    [ -z "$reason" ] && return 0
+    echo "組 ${round} の ${name}（試行 ${attempt}）を捨てる: ${reason}"
+    mkdir -p "$dir/discarded-try$attempt"
+    # shellcheck disable=SC2086
+    [ -n "$produced" ] && mv $produced "$dir/discarded-try$attempt/"
+  done
+  echo "組 ${round} の ${name} は 3 回とも外れた。この組のこのケースは値なしにする"
+}
+
+# 組の採用した値と、捨てた値を集める
+record_round() {
+  local k
+  collect "$dir" | awk -v r="$round" '{ print r "\t" $0 }' >> "$out/results.tsv"
+  for k in 1 2 3; do
+    [ -d "$dir/discarded-try$k" ] || continue
+    collect "$dir/discarded-try$k" | awk -v r="$round-$k" '{ print r "\t" $0 }' >> "$out/discarded.tsv"
+  done
+  rm -f "$dir/.case-started"
 }
 
 run_round() {
@@ -250,8 +285,9 @@ run_round() {
 }
 
 collect() {
-  local d=$1 round=$2 f c
+  local d=$1 f c
   for f in "$d"/rust-*.log; do
+    [ -f "$f" ] || continue
     c=$(basename "$f" .log)
     rust_rows "$c" "$f"
   done
@@ -279,24 +315,11 @@ summarize() {
 printf 'round\tcase\tmetric\tvalue\n' > "$out/results.tsv"
 printf 'round\tcase\tmetric\tvalue\n' > "$out/discarded.tsv"
 for round in $(seq 1 "$rounds"); do
-  for attempt in 1 2 3; do
-    dir=$out/round$round-try$attempt
-    mkdir -p "$dir"
-    noisy=0
-    echo "組 ${round}（試行 ${attempt}）を測る"
-    run_round
-    # 利用者の操作などでアプリが前面から外れたケースがあれば、その組の時間は判定に使えない
-    if grep -qs '^APP_ACTIVE=0' "$dir"/rust-*.log; then
-      echo "組 ${round}（試行 ${attempt}）に、前面になかったケースがある"
-      noisy=1
-    fi
-    if [ "$noisy" -eq 0 ]; then
-      collect "$dir" "$round" | awk -v r="$round" '{ print r "\t" $0 }' >> "$out/results.tsv"
-      break
-    fi
-    echo "組 ${round}（試行 ${attempt}）を捨てる"
-    collect "$dir" "$round" | awk -v r="$round-$attempt" '{ print r "\t" $0 }' >> "$out/discarded.tsv"
-  done
+  dir=$out/round$round
+  mkdir -p "$dir"
+  echo "組 ${round} を測る"
+  run_round
+  record_round
 done
 summarize
 echo "終わった: $out/summary.tsv"
