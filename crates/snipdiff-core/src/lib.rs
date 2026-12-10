@@ -20,4 +20,5 @@ pub mod highlight;
 pub mod session;
 pub mod status;
 pub mod text;
+pub mod unicode;
 pub mod view;
