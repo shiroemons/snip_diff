@@ -21,6 +21,8 @@ use crate::window::{DIFF_PANEL_HEIGHT, PanelLayout, WindowController, with_curre
 /// 幅による切替の境目（900pt）をまたぐウィンドウの中身の幅。
 const NARROW: f64 = 880.0;
 const WIDE: f64 = 1400.0;
+/// 利用者が区切りをドラッグして決める差分パネルの高さ（初期の高さとも、ドラッグの範囲の端とも違う値）。
+const RESIZED: f64 = 280.0;
 
 #[derive(Clone, Copy, Debug)]
 enum Action {
@@ -29,6 +31,8 @@ enum Action {
     Segment(isize),
     /// ヘッダーの最小化（0）か最大化（1）のボタンを押す。
     PanelButton(usize),
+    /// 区切りを動かして、差分パネルの高さを変える（利用者のドラッグと同じく分割ビューの位置を変える）。
+    Resize(f64),
     /// ウィンドウの中身の幅を変える。
     Width(f64),
 }
@@ -44,7 +48,7 @@ struct Step {
 
 /// 読み込みの差分が描かれた後に呼ばれる。
 pub(super) fn start() {
-    let steps: [(&'static str, Action, Check); 11] = [
+    let steps: [(&'static str, Action, Check); 14] = [
         ("PANEL_HEADER", Action::Keep, |controller| {
             expect_layout(controller, ViewMode::SideBySide, ViewMode::SideBySide)?;
             expect_panel(controller, PanelLayout::Split)
@@ -76,6 +80,20 @@ pub(super) fn start() {
             |controller| expect_panel(controller, PanelLayout::Split),
         ),
         ("PANEL_DRAG_RANGE", Action::Keep, expect_drag_range),
+        // ドラッグで変えた高さを、最小化から戻したときにも保つ。
+        ("PANEL_RESIZE", Action::Resize(RESIZED), |controller| {
+            expect_panel_height(controller, PanelLayout::Split, RESIZED)
+        }),
+        (
+            "PANEL_RESIZE_MINIMIZE",
+            Action::PanelButton(0),
+            |controller| expect_panel(controller, PanelLayout::DiffMinimized),
+        ),
+        (
+            "PANEL_RESIZE_RESTORE",
+            Action::PanelButton(0),
+            |controller| expect_panel_height(controller, PanelLayout::Split, RESIZED),
+        ),
         ("PANEL_NARROW", Action::Width(NARROW), |controller| {
             expect_layout(controller, ViewMode::SideBySide, ViewMode::Unified)
         }),
@@ -141,6 +159,11 @@ fn perform(controller: &WindowController, action: Action) {
             let button: &NSButton = controller.diff_header().panel_buttons()[index];
             click(button);
         }
+        Action::Resize(height) => {
+            let split = controller.panels_split();
+            let available = split.frame().size.height - split.dividerThickness();
+            split.setPosition_ofDividerAtIndex(available - height, 0);
+        }
         Action::Width(width) => {
             let window = controller.window();
             let height = window
@@ -188,8 +211,18 @@ fn expect_layout(
     expect_view_mode_checked(expected_segment)
 }
 
-/// 差分パネルの畳み方が `expected` で、ヘッダーが見えたまま、ボタンの説明がそれに合うか。
+/// 差分パネルの畳み方が `expected` で、ヘッダーが見えたまま、ボタンの説明がそれに合うか。分割しているときの
+/// 高さは初期の高さ。
 fn expect_panel(controller: &WindowController, expected: PanelLayout) -> Result<(), String> {
+    expect_panel_height(controller, expected, DIFF_PANEL_HEIGHT)
+}
+
+/// `expect_panel` と同じで、分割しているときの差分パネルの高さが `split_height` か。
+fn expect_panel_height(
+    controller: &WindowController,
+    expected: PanelLayout,
+    split_height: f64,
+) -> Result<(), String> {
     let layout = controller.panel_layout();
     let height = controller.diff_panel_frame_height();
     let header = controller.diff_header().view.frame().size.height;
@@ -206,7 +239,7 @@ fn expect_panel(controller: &WindowController, expected: PanelLayout) -> Result<
     }
     .map(|tip| Some(tip.to_owned()));
     let expected_height = match expected {
-        PanelLayout::Split => Some(DIFF_PANEL_HEIGHT),
+        PanelLayout::Split => Some(split_height),
         PanelLayout::DiffMinimized => Some(DIFF_HEADER_HEIGHT),
         PanelLayout::DiffMaximized => None,
     };
