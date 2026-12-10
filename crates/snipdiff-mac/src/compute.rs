@@ -9,14 +9,7 @@ use snipdiff_core::compute::{SideBySideDiff, compute_side_by_side};
 use snipdiff_core::diff::DiffOptions;
 use snipdiff_core::engine::{CancelToken, Cancelled};
 
-/// 現行の既定（前後の空白を無視しない）と、Monaco の差分エディタの既定の時間の上限（5 秒）。
-pub(crate) const DEFAULT_DIFF_OPTIONS: DiffOptions = DiffOptions {
-    ignore_trim_whitespace: false,
-    max_computation_time_ms: 5_000,
-    extend_to_subwords: false,
-};
-
-/// ワーカーに渡す入力。左右の写しは `Arc` で共有し、変わっていない側は写し直さない。
+/// ワーカーに渡す入力。`options` は session の `diff_options` から作る。左右の写しは `Arc` で共有し、変わっていない側は写し直さない。
 #[derive(Debug)]
 pub(crate) struct DiffInput {
     pub(crate) original: Arc<[u16]>,

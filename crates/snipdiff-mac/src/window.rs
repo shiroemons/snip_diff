@@ -22,6 +22,7 @@ use snipdiff_core::engine::{Delivery, Engine, Generation};
 use snipdiff_core::highlight::{
     EditWindow, HighlightRequest, HighlightResult, Language, PaneStyles,
 };
+use snipdiff_core::session::{Command, Defaults, Effect, Session};
 use snipdiff_core::text::Eol;
 use snipdiff_core::view::{Side, diff_pane};
 
@@ -386,6 +387,8 @@ pub(crate) struct WindowController {
     displayed: Cell<Generation>,
     /// スクロール同期で相手を動かしている間は真。相手の通知で戻ってきたときに止める。
     syncing: Cell<bool>,
+    /// 言語・改行コード・表示の設定の正本（設計書 2.2 節）。AppKit を呼ぶ間は借用を持たない。
+    session: RefCell<Session>,
     highlight: Highlighting,
 }
 
@@ -393,8 +396,6 @@ pub(crate) struct WindowController {
 #[derive(Debug)]
 struct Highlighting {
     worker: HighlightWorker,
-    /// 選んでいる言語。`None` は Plain Text。
-    language: Cell<Option<Language>>,
     /// 左右で最後に届いた結果。差分の新しい世代を表示するときに、差分ペインへ当て直す。
     latest: RefCell<[Option<HighlightResult>; 2]>,
     /// 最後にワーカーへ送ったテキストからの、入力ペインの編集（左, 右）。
@@ -449,9 +450,10 @@ impl WindowController {
                 submitted: Cell::new(Generation(0)),
                 displayed: Cell::new(Generation(0)),
                 syncing: Cell::new(false),
+                // 設定ファイルの読み込み（段階 3）までは、現行の初期の既定値で始める。
+                session: RefCell::new(Session::new(&Defaults::default())),
                 highlight: Highlighting {
                     worker: HighlightWorker::new(deliver_highlight),
-                    language: Cell::new(None),
                     latest: RefCell::new([None, None]),
                     pending: [
                         Cell::new(EditWindow::IDENTITY),
@@ -482,13 +484,13 @@ impl WindowController {
             DiffInput {
                 original: Arc::clone(&texts.original),
                 modified: Arc::clone(&texts.modified),
-                options: compute::DEFAULT_DIFF_OPTIONS,
+                options: self.session.borrow().diff_options(),
             }
         };
         self.submitted.set(self.engine.submit(input));
         // 送った写しは今の入力ペインのテキストと同じなので、写した後の編集を数え直す。
         self.highlight.pending[slot(side)].set(EditWindow::IDENTITY);
-        if self.highlight.language.get().is_some() {
+        if self.language().is_some() {
             self.submit_highlight();
         }
         cfg_select! {
@@ -512,13 +514,20 @@ impl WindowController {
 
     /// ハイライトの言語を替える。`None` は Plain Text。
     pub(crate) fn set_language(&self, language: Option<Language>) {
-        let highlight = &self.highlight;
-        if highlight.language.replace(language) == language {
-            return;
+        let effects = self
+            .session
+            .borrow_mut()
+            .apply(Command::SetLanguage(language));
+        // 言語を替えるコマンドが頼むのは、ハイライトのやり直しだけ（同じ言語なら何も頼まない）。
+        if effects.contains(&Effect::Rehighlight) {
+            self.rehighlight();
         }
-        // 前の言語の色は消し、新しい言語の結果が届いたものから塗る。Plain Text でも送り、
-        // ワーカーの解析状態を捨てさせる（メモリを返す）。
-        *highlight.latest.borrow_mut() = [None, None];
+    }
+
+    /// 前の言語の色は消し、新しい言語の結果が届いたものから塗る。Plain Text でも送り、
+    /// ワーカーの解析状態を捨てさせる（メモリを返す）。
+    fn rehighlight(&self) {
+        *self.highlight.latest.borrow_mut() = [None, None];
         for side in [Side::Original, Side::Modified] {
             self.input_pane(side).pane.repaint(None);
             self.diff_pane(side).pane.repaint(None);
@@ -528,7 +537,7 @@ impl WindowController {
 
     /// 選んでいる言語。`None` は Plain Text。
     pub(crate) fn language(&self) -> Option<Language> {
-        self.highlight.language.get()
+        self.session.borrow().language()
     }
 
     /// 今の入力と表示範囲をハイライトのワーカーに送る。
@@ -542,7 +551,7 @@ impl WindowController {
         });
         let texts = self.texts.borrow();
         let request = HighlightRequest {
-            language: self.highlight.language.get(),
+            language: self.language(),
             original: Arc::clone(&texts.original),
             modified: Arc::clone(&texts.modified),
             visible,
@@ -555,7 +564,7 @@ impl WindowController {
     /// 送るとワーカーの解析は行の切れ目で止まるが、解析状態は残るので続きから進む。
     fn highlight_scrolled(&self) {
         let highlight = &self.highlight;
-        if highlight.language.get().is_none() || self.highlight_complete() {
+        if self.language().is_none() || self.highlight_complete() {
             return;
         }
         // スクロールの通知はフレームごとに来るので、同じランループの中の分は 1 回にまとめる。
@@ -586,7 +595,7 @@ impl WindowController {
         #[cfg(feature = "e2e-driver")]
         let started = Instant::now();
         // 言語を替えた後に届いた、前の言語の結果は使わない。
-        if self.highlight.language.get() != Some(result.language) {
+        if self.language() != Some(result.language) {
             return;
         }
         self.highlight.colors.update(&result.styles);

@@ -76,6 +76,13 @@ tests/fixtures/    diff-oracle で作った差分・Compact・Unicode のフィ�
 | パネルの高さ・最小化・最大化 | ウィンドウの状態 | usePanelResize | 維持（数値は 9 章） |
 | 折りたたみの展開状態 | 射影の状態。再計算のときは古い領域をずらして引き継ぐ（4 章） | Monaco 内部 | 維持 |
 
+session のコマンドが改行コードと文字の大きさをどう変えるかは、次のとおり。現行の画面の入替とクリアは文字だけを動かし、store の swapBuffers と clearBuffers は使われていない。
+
+- 入替では、改行コードもテキストと一緒に入れ替える。改行コードはコピー時の変換に使う、テキストの持ち物だからである。
+- クリアでは、改行コードを変えない。
+- 設定の既定値を反映するとき、defaultEOL が auto なら左右の改行コードを変えない。テキストは LF で持つので検出し直せず、今の値が貼り付けのときの検出の結果である。
+- 文字の大きさの ⌘+ と ⌘- は、10〜36 の偶数（現行の選択肢）を 1 つずつ動き、端で止まる。
+
 ## 3. 差分エンジン
 - Monaco 0.54 の `vs/editor/common/diff/defaultLinesDiffComputer/` を移植する（computeMovedLines を除いて約 1,270 行。範囲の型の rangeMapping・lineRange などを足すと 1,500〜2,000 行を見込む）。行の対応づけ（DP と Myers、タイムアウト付き）、文字単位の精緻化、単語境界への拡張、短い一致の結合（removeShortMatches、removeVeryShortMatchingTextBetweenLongDiffs など）、ignoreTrimWhitespace を含める。移動検出（computeMovedLines）は現行が使っていないので移植しない。
 - ignoreTrimWhitespace の定義は Monaco に従う: 行の前後の空白を除いて比較し、それで等しい行は変更にしない。行の中の空白の変化は変更として残す。
