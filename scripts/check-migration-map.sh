@@ -12,6 +12,8 @@
 #   3. drop と out-of-scope には理由（note）があり、新テスト名がない
 #   4. 新テスト名（`<crate>::<テストのパス>`。例: snipdiff_core::text::tests::the_majority_eol_matches_monaco）が、
 #      その crate の `cargo test -- --list` に実在する
+#   5. 台本の手の名前（`e2e::<台本名>::<手の名前>`。例: e2e::menus::MENUS_KEY_SWAP）の台本が SNIPDIFF_E2E で
+#      選べ、その手が台本のソース（crates/snipdiff-mac/src/e2e.rs か e2e/<台本名>.rs）にある
 # 失敗しても最後まで検査し、見つけた食い違いをすべて出してから 0 以外で終わる。
 set -euo pipefail
 
@@ -88,7 +90,7 @@ if [[ -s $work/classes ]]; then
 fi
 
 # 4. 新テスト名の実在。名前が 1 つもなければ、テストのビルドを省く。
-cut -f5 "$work/map" | sed '/^$/d' | sort -u > "$work/new-names"
+cut -f5 "$work/map" | sed -e '/^$/d' -e '/^e2e::/d' | sort -u > "$work/new-names"
 if [[ -s $work/new-names ]]; then
     : > "$work/listed"
     cut -d: -f1 "$work/new-names" | sort -u > "$work/crates"
@@ -110,6 +112,29 @@ if [[ -s $work/new-names ]]; then
         errors=$((errors + $(wc -l < "$work/unknown")))
     fi
 fi
+
+# 5. 台本の手。台本は画面を使うので走らせず、ソースに手の名前があるかだけを見る。
+cut -f5 "$work/map" | sed -n '/^e2e::/p' | sort -u > "$work/e2e-names"
+while IFS= read -r name; do
+    rest=${name#e2e::}
+    scenario=${rest%%::*}
+    step=${rest#*::}
+    if [[ $rest == "$scenario" || -z $step || $step == *::* ]]; then
+        fail "台本の手の名前が「e2e::<台本名>::<手の名前>」でない: $name"
+        continue
+    fi
+    if ! grep -qF "Ok(\"$scenario\")" crates/snipdiff-mac/src/e2e.rs; then
+        fail "SNIPDIFF_E2E で選べない台本: $name"
+        continue
+    fi
+    sources=(crates/snipdiff-mac/src/e2e.rs)
+    if [[ -f crates/snipdiff-mac/src/e2e/$scenario.rs ]]; then
+        sources+=("crates/snipdiff-mac/src/e2e/$scenario.rs")
+    fi
+    if ! grep -qF "\"$step\"" "${sources[@]}"; then
+        fail "台本のソースに見つからない手: $name"
+    fi
+done < "$work/e2e-names"
 
 if [[ $errors -ne 0 ]]; then
     echo "対応表の食い違い: $errors 件" >&2

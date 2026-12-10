@@ -7,7 +7,7 @@ unit	app/main/autoUpdater.test.ts	Auto Updater Periodic Check > startPeriodicUpd
 unit	app/main/autoUpdater.test.ts	Auto Updater Periodic Check > stopPeriodicUpdateCheck behavior > should stop the interval and prevent further callbacks	drop		何も検査していない（setInterval 自体の検査・更新は Sparkle）
 unit	app/main/autoUpdater.test.ts	Auto Updater Periodic Check > stopPeriodicUpdateCheck behavior > should be safe to call multiple times	drop		何も検査していない（setInterval 自体の検査・更新は Sparkle）
 unit	app/renderer/App.test.tsx	App > Rendering > should render main components	drop		画面部品の描画有無のみ（React 依存）
-unit	app/renderer/App.test.tsx	App > Rendering > should initialize session on mount	core		session: 起動時に空のセッションが1つ作られる
+unit	app/renderer/App.test.tsx	App > Rendering > should initialize session on mount	core	snipdiff_core::session::tests::a_new_session_with_the_initial_defaults_is_plain_text_and_lf	session: 起動時に空のセッションが1つ作られる
 unit	app/renderer/App.test.tsx	App > Theme management > should apply dark theme by default in auto mode	scenario		テーマ自動でシステムがダークなら暗い配色になる
 unit	app/renderer/App.test.tsx	App > Theme management > should apply light theme when system uses light colors	scenario		テーマ自動でシステムがライトなら明るい配色になる
 unit	app/renderer/App.test.tsx	App > Theme management > should apply explicit theme when set	scenario		設定で明示したテーマが起動時に適用される
@@ -16,18 +16,18 @@ unit	app/renderer/App.test.tsx	App > Theme management > should handle missing El
 unit	app/renderer/App.test.tsx	App > Theme management > should apply explicit theme in browser mode when theme is not auto	drop		ブラウザー実行モード向けの分岐で Rust 版に無い
 unit	app/renderer/App.test.tsx	App > Theme management > should handle theme.get error during initial load	drop		IPC の取得エラー処理（Electron 固有）
 unit	app/renderer/App.test.tsx	App > Theme management > should handle theme.get error gracefully when switching to auto mode	drop		IPC の取得エラー処理（Electron 固有）
-unit	app/renderer/App.test.tsx	App > Header integration > should call handleSwap when Header swap button is clicked	scenario		入替ボタンで左右の内容が入れ替わる
-unit	app/renderer/App.test.tsx	App > Header integration > should call handleClear when Header clear button is clicked	scenario		クリアボタンで左右とも空になる
+unit	app/renderer/App.test.tsx	App > Header integration > should call handleSwap when Header swap button is clicked	scenario	e2e::commands::COMMANDS_SWAP	入替ボタンで左右の内容が入れ替わる
+unit	app/renderer/App.test.tsx	App > Header integration > should call handleClear when Header clear button is clicked	scenario	e2e::commands::COMMANDS_CLEAR	クリアボタンで左右とも空になる
 unit	app/renderer/App.test.tsx	App > Menu events > should handle settings.onOpen event	scenario		メニューから設定画面が開く
-unit	app/renderer/App.test.tsx	App > Menu events > should handle view.onModeChange event for unified mode	scenario		メニューで統合表示に切り替わる
-unit	app/renderer/App.test.tsx	App > Menu events > should handle view.onModeChange event for side-by-side mode	scenario		メニューで左右並べ表示に切り替わる
-unit	app/renderer/App.test.tsx	App > Menu events > should handle view.onToggleCompact event	scenario		メニューで Compact モードが切り替わる
-unit	app/renderer/App.test.tsx	App > Keyboard shortcuts > should switch to unified mode on Cmd+1	scenario		Cmd+1 で統合表示に切り替わる
-unit	app/renderer/App.test.tsx	App > Keyboard shortcuts > should switch to side-by-side mode on Cmd+2	scenario		Cmd+2 で左右並べ表示に切り替わる
-unit	app/renderer/App.test.tsx	App > Keyboard shortcuts > should toggle compact mode on Cmd+3	scenario		Cmd+3 で Compact モードが切り替わる
-unit	app/renderer/App.test.tsx	App > Keyboard shortcuts > should clear buffers on Cmd+k	scenario		Cmd+K で左右がクリアされる
-unit	app/renderer/App.test.tsx	App > Keyboard shortcuts > should swap buffers on Cmd+Shift+K	scenario		Cmd+Shift+K で左右が入れ替わる
-unit	app/renderer/App.test.tsx	App > Keyboard shortcuts > should not trigger shortcuts without Cmd key	scenario		Cmd なしのキーでは表示が切り替わらない
+unit	app/renderer/App.test.tsx	App > Menu events > should handle view.onModeChange event for unified mode	scenario	e2e::compact::COMPACT_UNIFIED	メニューで統合表示に切り替わる
+unit	app/renderer/App.test.tsx	App > Menu events > should handle view.onModeChange event for side-by-side mode	scenario	e2e::compact::COMPACT_SIDE_BY_SIDE	メニューで左右並べ表示に切り替わる
+unit	app/renderer/App.test.tsx	App > Menu events > should handle view.onToggleCompact event	scenario	e2e::compact::COMPACT_OFF_AGAIN	メニューで Compact モードが切り替わる
+unit	app/renderer/App.test.tsx	App > Keyboard shortcuts > should switch to unified mode on Cmd+1	scenario	e2e::menus::MENUS_KEY_UNIFIED	Cmd+1 で統合表示に切り替わる
+unit	app/renderer/App.test.tsx	App > Keyboard shortcuts > should switch to side-by-side mode on Cmd+2	scenario	e2e::menus::MENUS_KEY_SIDE_BY_SIDE	Cmd+2 で左右並べ表示に切り替わる
+unit	app/renderer/App.test.tsx	App > Keyboard shortcuts > should toggle compact mode on Cmd+3	scenario	e2e::menus::MENUS_KEY_COMPACT	Cmd+3 で Compact モードが切り替わる
+unit	app/renderer/App.test.tsx	App > Keyboard shortcuts > should clear buffers on Cmd+k	scenario	e2e::menus::MENUS_KEY_CLEAR	Cmd+K で左右がクリアされる
+unit	app/renderer/App.test.tsx	App > Keyboard shortcuts > should swap buffers on Cmd+Shift+K	scenario	e2e::menus::MENUS_KEY_SWAP	Cmd+Shift+K で左右が入れ替わる
+unit	app/renderer/App.test.tsx	App > Keyboard shortcuts > should not trigger shortcuts without Cmd key	scenario	e2e::menus::MENUS_KEY_WITHOUT_COMMAND	Cmd なしのキーでは表示が切り替わらない
 unit	app/renderer/App.test.tsx	App > Security: Drag and Drop prevention > should prevent dragover default behavior	scenario		ファイルのドラッグオーバーで既定動作（開く）をしない
 unit	app/renderer/App.test.tsx	App > Security: Drag and Drop prevention > should prevent drop default behavior	scenario		ファイルのドロップでファイルを開かない
 unit	app/renderer/App.test.tsx	App > Security: Drag and Drop prevention > should clean up event listeners on unmount	drop		DOM のリスナー解除の検査で Rust 版に対応物が無い
@@ -38,32 +38,32 @@ unit	app/renderer/App.test.tsx	App > Cleanup - window.electron listeners > shoul
 unit	app/renderer/App.test.tsx	App > Cleanup - window.electron listeners > should remove window maximized listener on unmount	drop		IPC リスナー解除の検査（Electron 固有）
 unit	app/renderer/App.test.tsx	App > Cleanup - window.electron listeners > should handle window maximized state changes	drop		最大化状態の IPC 通知。ネイティブのタイトルバーを使う
 unit	app/renderer/App.test.tsx	App > Menu event handling > should handle settings modal open from menu	scenario		メニューから設定画面が開く
-unit	app/renderer/App.test.tsx	App > Menu event handling > should handle view mode change from menu	scenario		メニューで表示モードが切り替わる
-unit	app/renderer/App.test.tsx	App > Menu event handling > should handle compact mode toggle from menu	scenario		メニューで Compact モードが切り替わる
+unit	app/renderer/App.test.tsx	App > Menu event handling > should handle view mode change from menu	scenario	e2e::compact::COMPACT_UNIFIED	メニューで表示モードが切り替わる
+unit	app/renderer/App.test.tsx	App > Menu event handling > should handle compact mode toggle from menu	scenario	e2e::compact::COMPACT_OFF_AGAIN	メニューで Compact モードが切り替わる
 unit	app/renderer/components/Footer.test.tsx	Footer > Rendering > should return null when no active session	drop		React の null 返却のみで、Rust のステータスバーは常に存在する
-unit	app/renderer/components/Footer.test.tsx	Footer > Rendering > should render stats when available	scenario		差分後にステータスバーへ +追加 -削除 hunks が出る
+unit	app/renderer/components/Footer.test.tsx	Footer > Rendering > should render stats when available	scenario	e2e::chrome::CHROME_SETUP	差分後にステータスバーへ +追加 -削除 hunks が出る
 unit	app/renderer/components/Footer.test.tsx	Footer > Rendering > should not render stats when not available	scenario		差分前は統計をステータスバーに出さない
 unit	app/renderer/components/Footer.test.tsx	Footer > Rendering > should render all control selects	drop		React の要素有無のみを確認している
 unit	app/renderer/components/Footer.test.tsx	Footer > Font size selection > should display current font size	scenario		現在のフォントサイズがメニューやステータスに反映される
-unit	app/renderer/components/Footer.test.tsx	Footer > Font size selection > should change font size when selected	core		session: フォントサイズ変更が設定に反映される
-unit	app/renderer/components/Footer.test.tsx	Footer > Font size selection > should support maximum font size of 36	core		session: フォントサイズ36が上限として受け入れられる
+unit	app/renderer/components/Footer.test.tsx	Footer > Font size selection > should change font size when selected	core	snipdiff_core::session::tests::the_font_size_steps_through_the_choices_and_stops_at_the_ends	session: フォントサイズ変更が設定に反映される
+unit	app/renderer/components/Footer.test.tsx	Footer > Font size selection > should support maximum font size of 36	core	snipdiff_core::session::tests::a_font_size_out_of_range_is_clamped	session: フォントサイズ36が上限として受け入れられる
 unit	app/renderer/components/Footer.test.tsx	Footer > Indent selection > should display spaces when insertSpaces is true	scenario		インデント方式（スペース）の現在値が表示に反映される
 unit	app/renderer/components/Footer.test.tsx	Footer > Indent selection > should display tabs when insertSpaces is false	scenario		インデント方式（タブ）の現在値が表示に反映される
-unit	app/renderer/components/Footer.test.tsx	Footer > Indent selection > should change to spaces when selected	core		session: インデント方式をスペースに変更できる
-unit	app/renderer/components/Footer.test.tsx	Footer > Indent selection > should change to tabs when selected	core		session: インデント方式をタブに変更できる
+unit	app/renderer/components/Footer.test.tsx	Footer > Indent selection > should change to spaces when selected	core	snipdiff_core::session::tests::insert_spaces_changes_the_state_without_requests	session: インデント方式をスペースに変更できる
+unit	app/renderer/components/Footer.test.tsx	Footer > Indent selection > should change to tabs when selected	core	snipdiff_core::session::tests::insert_spaces_changes_the_state_without_requests	session: インデント方式をタブに変更できる
 unit	app/renderer/components/Footer.test.tsx	Footer > Indent size selection > should display current indent size	scenario		現在のインデント幅が表示に反映される
-unit	app/renderer/components/Footer.test.tsx	Footer > Indent size selection > should change indent size when selected	core		session: インデント幅の変更が設定に反映される
-unit	app/renderer/components/Footer.test.tsx	Footer > EOL selection > should display current left EOL	scenario		ステータスバーに左の改行コードが出る
-unit	app/renderer/components/Footer.test.tsx	Footer > EOL selection > should display current right EOL	scenario		ステータスバーに右の改行コードが出る
-unit	app/renderer/components/Footer.test.tsx	Footer > EOL selection > should change left EOL when selected	core		session: 左の改行コードを変更すると左の状態に反映される
-unit	app/renderer/components/Footer.test.tsx	Footer > EOL selection > should change right EOL when selected	core		session: 右の改行コードを変更すると右の状態に反映される
-unit	app/renderer/components/Footer.test.tsx	Footer > Language selection > should display current language	scenario		言語切替後、現在の言語が表示に反映される
-unit	app/renderer/components/Footer.test.tsx	Footer > Language selection > should default to plaintext	core		session: 言語の既定値は plaintext
-unit	app/renderer/components/Footer.test.tsx	Footer > Language selection > should change language when selected	core		session: 言語変更が左右の両方に適用される
+unit	app/renderer/components/Footer.test.tsx	Footer > Indent size selection > should change indent size when selected	core	snipdiff_core::session::tests::options_that_change_the_layout_relayout	session: インデント幅の変更が設定に反映される
+unit	app/renderer/components/Footer.test.tsx	Footer > EOL selection > should display current left EOL	scenario	e2e::chrome::CHROME_SETUP	ステータスバーに左の改行コードが出る
+unit	app/renderer/components/Footer.test.tsx	Footer > EOL selection > should display current right EOL	scenario	e2e::chrome::CHROME_SETUP	ステータスバーに右の改行コードが出る
+unit	app/renderer/components/Footer.test.tsx	Footer > EOL selection > should change left EOL when selected	core	snipdiff_core::session::tests::set_eol_changes_only_that_side	session: 左の改行コードを変更すると左の状態に反映される
+unit	app/renderer/components/Footer.test.tsx	Footer > EOL selection > should change right EOL when selected	core	snipdiff_core::session::tests::set_eol_changes_only_that_side	session: 右の改行コードを変更すると右の状態に反映される
+unit	app/renderer/components/Footer.test.tsx	Footer > Language selection > should display current language	scenario	e2e::chrome::CHROME_LANGUAGE_POPUP	言語切替後、現在の言語が表示に反映される
+unit	app/renderer/components/Footer.test.tsx	Footer > Language selection > should default to plaintext	core	snipdiff_core::session::tests::a_new_session_with_the_initial_defaults_is_plain_text_and_lf	session: 言語の既定値は plaintext
+unit	app/renderer/components/Footer.test.tsx	Footer > Language selection > should change language when selected	core	snipdiff_core::session::tests::changing_the_language_rehighlights_and_choosing_it_again_does_nothing	session: 言語変更が左右の両方に適用される
 unit	app/renderer/components/Footer.test.tsx	Footer > Language selection > should have all supported languages	core		constants: 言語一覧に主要言語（js/ts/python/go/rust）を含む
 unit	app/renderer/components/Footer.test.tsx	Footer > Render whitespace selection > should display current renderWhitespace value	scenario		空白表示モードの現在値が表示に反映される
-unit	app/renderer/components/Footer.test.tsx	Footer > Render whitespace selection > should default to all	core		session: 空白表示モードの既定値は all
-unit	app/renderer/components/Footer.test.tsx	Footer > Render whitespace selection > should change renderWhitespace when selected	core		session: 空白表示モードの変更が設定に反映される
+unit	app/renderer/components/Footer.test.tsx	Footer > Render whitespace selection > should default to all	core	snipdiff_core::session::tests::the_initial_options_match_the_current_app	session: 空白表示モードの既定値は all
+unit	app/renderer/components/Footer.test.tsx	Footer > Render whitespace selection > should change renderWhitespace when selected	core	snipdiff_core::session::tests::the_whitespace_mode_redraws	session: 空白表示モードの変更が設定に反映される
 unit	app/renderer/components/Footer.test.tsx	Footer > Render whitespace selection > should support all renderWhitespace options	core		constants: 空白表示モード5種（none/boundary/selection/trailing/all）
 unit	app/renderer/components/Footer.test.tsx	Footer > Stats display > should show correct stat classes	drop		CSS クラス名の確認のみ
 unit	app/renderer/components/Footer.test.tsx	Footer > Stats display > should display zero stats correctly	scenario		統計が 0 のとき +0 -0 0 hunks と出る
@@ -71,17 +71,17 @@ unit	app/renderer/components/Footer.test.tsx	Footer > Development mode indicator
 unit	app/renderer/components/Header.test.tsx	Header > Rendering > should render app title	drop		ネイティブのタイトルバーが担う。React の要素有無のみ
 unit	app/renderer/components/Header.test.tsx	Header > Rendering > should render version with "v" prefix	drop		バージョン表示の書式は React マークアップのみの確認
 unit	app/renderer/components/Header.test.tsx	Header > Rendering > should render all control buttons	drop		React のボタン有無のみを確認している
-unit	app/renderer/components/Header.test.tsx	Header > Option toggles > should toggle ignoreWhitespace option	core		session: 空白無視オプションを切り替えられる
-unit	app/renderer/components/Header.test.tsx	Header > Option toggles > should toggle wordWrap option	core		session: 折り返しオプションを切り替えられる
+unit	app/renderer/components/Header.test.tsx	Header > Option toggles > should toggle ignoreWhitespace option	core	snipdiff_core::session::tests::ignoring_whitespace_recomputes_the_diff	session: 空白無視オプションを切り替えられる
+unit	app/renderer/components/Header.test.tsx	Header > Option toggles > should toggle wordWrap option	core	snipdiff_core::session::tests::setting_an_option_keeps_the_other_options	session: 折り返しオプションを切り替えられる
 unit	app/renderer/components/Header.test.tsx	Header > Option toggles > should toggle normalizeEOL option when button exists	drop		改行の違いは常に無視し、切り替えはない（設計書 11 章）
-unit	app/renderer/components/Header.test.tsx	Header > Option toggles > should add active class when ignoreWhitespace is enabled	scenario		空白無視が有効のとき、メニュー/ツールバーが有効表示になる
-unit	app/renderer/components/Header.test.tsx	Header > Option toggles > should add active class when wordWrap is enabled	scenario		折り返しが有効のとき、メニュー/ツールバーが有効表示になる
-unit	app/renderer/components/Header.test.tsx	Header > Option toggles > should not have active class when options are disabled	scenario		オプション無効の初期状態では有効表示にならない
+unit	app/renderer/components/Header.test.tsx	Header > Option toggles > should add active class when ignoreWhitespace is enabled	scenario	e2e::chrome::CHROME_IGNORE_WHITESPACE_ON	空白無視が有効のとき、メニュー/ツールバーが有効表示になる
+unit	app/renderer/components/Header.test.tsx	Header > Option toggles > should add active class when wordWrap is enabled	scenario	e2e::edit::EDIT_WRAP	折り返しが有効のとき、メニュー/ツールバーが有効表示になる
+unit	app/renderer/components/Header.test.tsx	Header > Option toggles > should not have active class when options are disabled	scenario	e2e::chrome::CHROME_SETUP	オプション無効の初期状態では有効表示にならない
 unit	app/renderer/components/Header.test.tsx	Header > Action buttons > should call onSwap when swap button is clicked	drop		コールバック prop の呼び出しのみ。入替の挙動は session で検査
 unit	app/renderer/components/Header.test.tsx	Header > Action buttons > should call onClear when clear button is clicked	drop		コールバック prop の呼び出しのみ。クリアの挙動は session で検査
 unit	app/renderer/components/Header.test.tsx	Header > Theme menu > should display theme toggle button	drop		React のボタン有無のみを確認している
-unit	app/renderer/components/Header.test.tsx	Header > Theme menu > should open theme menu when clicking toggle button	scenario		テーマ選択にライト/ダーク/システムの3択が出る
-unit	app/renderer/components/Header.test.tsx	Header > Theme menu > should change theme when selecting from menu	scenario		テーマを選ぶと現在のテーマが切り替わる
+unit	app/renderer/components/Header.test.tsx	Header > Theme menu > should open theme menu when clicking toggle button	scenario	e2e::menus::MENUS_THEME_DARK	テーマ選択にライト/ダーク/システムの3択が出る
+unit	app/renderer/components/Header.test.tsx	Header > Theme menu > should change theme when selecting from menu	scenario	e2e::menus::MENUS_THEME_POPUP	テーマを選ぶと現在のテーマが切り替わる
 unit	app/renderer/components/Header.test.tsx	Header > Theme menu > should close menu after selecting theme	drop		ドロップダウンの開閉は React 固有
 unit	app/renderer/components/Header.test.tsx	Header > No active session > should render when no active session exists	drop		React のレンダリング確認のみ（セッション無しの状態は無い）
 unit	app/renderer/components/Header.test.tsx	Header > No active session > should not toggle options when no active session exists	drop		セッション無しの状態は Rust 版に存在しない
@@ -98,7 +98,7 @@ unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Rendering > 
 unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Rendering > should display category navigation	drop		React のカテゴリ要素の有無のみ
 unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Font size selection > should display current font size	scenario		設定画面に現在のフォントサイズが出る
 unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Font size selection > should support maximum font size of 36	scenario		フォントサイズ36を選ぶと即時に反映され保存される
-unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Font size selection > should have all font size options from 10 to 36	core		constants: フォントサイズ選択肢は10から36の偶数
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Font size selection > should have all font size options from 10 to 36	core	snipdiff_core::session::tests::the_font_size_steps_through_the_choices_and_stops_at_the_ends	constants: フォントサイズ選択肢は10から36の偶数
 unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Theme selection > should display current theme	scenario		設定画面に現在のテーマが出る
 unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Theme selection > should change theme when selected	scenario		設定画面でテーマを変えると即時に適用される
 unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Modal actions > should close modal when cancel button is clicked	drop		即時適用で、キャンセル操作が無い
@@ -169,9 +169,9 @@ unit	app/renderer/features/diff/components/ComparisonPanel.test.tsx	ComparisonPa
 unit	app/renderer/features/diff/components/ComparisonPanel.test.tsx	ComparisonPanel > should call onDiffEditorMount when editor is mounted	drop		Monaco の onMount コールバック prop の検査
 unit	app/renderer/features/diff/components/ComparisonPanel.test.tsx	ComparisonPanel > should render view mode toggle buttons	drop		ボタン要素の React 描画のみの検査
 unit	app/renderer/features/diff/components/ComparisonPanel.test.tsx	ComparisonPanel > should render Compact mode checkbox	drop		チェックボックス要素の React 描画のみの検査
-unit	app/renderer/features/diff/components/ComparisonPanel.test.tsx	ComparisonPanel > should call updateOptions when Unified button is clicked	core		session: 統合表示への切り替えで表示モード設定が更新される
-unit	app/renderer/features/diff/components/ComparisonPanel.test.tsx	ComparisonPanel > should call updateOptions when Side by Side button is clicked	core		session: 左右並びへの切り替えで表示モード設定が更新される
-unit	app/renderer/features/diff/components/ComparisonPanel.test.tsx	ComparisonPanel > should call updateOptions when Compact mode checkbox is toggled	core		session: Compact 切り替えで設定が更新される
+unit	app/renderer/features/diff/components/ComparisonPanel.test.tsx	ComparisonPanel > should call updateOptions when Unified button is clicked	core	snipdiff_core::session::tests::the_view_mode_only_reprojects	session: 統合表示への切り替えで表示モード設定が更新される
+unit	app/renderer/features/diff/components/ComparisonPanel.test.tsx	ComparisonPanel > should call updateOptions when Side by Side button is clicked	core	snipdiff_core::session::tests::the_view_mode_only_reprojects	session: 左右並びへの切り替えで表示モード設定が更新される
+unit	app/renderer/features/diff/components/ComparisonPanel.test.tsx	ComparisonPanel > should call updateOptions when Compact mode checkbox is toggled	core	snipdiff_core::session::tests::compact_recomputes_only_the_char_ranges	session: Compact 切り替えで設定が更新される
 unit	app/renderer/features/diff/components/ComparisonPanel.test.tsx	ComparisonPanel > should call onToggleMinimize when minimize button is clicked	drop		最小化ボタンのコールバック prop 呼び出しの検査
 unit	app/renderer/features/diff/components/ComparisonPanel.test.tsx	ComparisonPanel > should call onToggleFullscreen when fullscreen button is clicked	drop		全画面ボタンのコールバック prop 呼び出しの検査
 unit	app/renderer/features/diff/components/ComparisonPanel.test.tsx	ComparisonPanel > should show restore title when panel is minimized	drop		ボタンの title 文字列の React 描画の検査
@@ -189,7 +189,7 @@ unit	app/renderer/features/diff/components/ComparisonPanel.test.tsx	ComparisonPa
 unit	app/renderer/features/diff/components/ComparisonPanel.test.tsx	ComparisonPanel > should apply 100% height when fullscreen	drop		インライン style の高さ 100% の検査
 unit	app/renderer/features/diff/components/ComparisonPanel.test.tsx	ComparisonPanel > should apply 40px height when minimized	drop		インライン style の高さ 40px の検査
 unit	app/renderer/features/diff/components/ComparisonPanel.test.tsx	ComparisonPanel > should pass diff options to DiffEditor	drop		Monaco のオプションを渡す配線の検査
-unit	app/renderer/features/diff/components/ComparisonPanel.test.tsx	ComparisonPanel > should enable hideUnchangedRegions when compactMode is true	core		view: Compact 有効時に変更の無い範囲が折りたたまれる
+unit	app/renderer/features/diff/components/ComparisonPanel.test.tsx	ComparisonPanel > should enable hideUnchangedRegions when compactMode is true	core	snipdiff_core::session::tests::compact_implies_folding	view: Compact 有効時に変更の無い範囲が折りたたまれる
 unit	app/renderer/features/diff/components/ComparisonPanel.test.tsx	ComparisonPanel > should enable hideUnchangedRegions when hideUnchangedRegions prop is true	drop		hideUnchangedRegions prop の React 配線の検査
 unit	app/renderer/features/diff/components/ComparisonPanel.test.tsx	ComparisonPanel > should add compact-mode class to content when compactMode is true	drop		Compact 用 CSS クラス付与の検査
 unit	app/renderer/features/diff/components/ComparisonPanel.test.tsx	ComparisonPanel > should mark active button for current view mode	drop		アクティブボタンの CSS クラスの検査
@@ -214,12 +214,12 @@ unit	app/renderer/features/diff/DiffEditor.test.tsx	DiffEditor > rendering > sho
 unit	app/renderer/features/diff/DiffEditor.test.tsx	DiffEditor > imperative methods via ref > should expose compare, swap, and clear methods	drop		ref のメソッド公開の有無のみ（React 依存）
 unit	app/renderer/features/diff/DiffEditor.test.tsx	DiffEditor > imperative methods via ref > should call compare method successfully	drop		何も検査していない（例外が出ないことだけ）
 unit	app/renderer/features/diff/DiffEditor.test.tsx	DiffEditor > imperative methods via ref > should call swap method successfully	drop		何も検査していない（例外が出ないことだけ）
-unit	app/renderer/features/diff/DiffEditor.test.tsx	DiffEditor > imperative methods via ref > should call clear method and update stats	core		session: クリアで統計が 0 になる
+unit	app/renderer/features/diff/DiffEditor.test.tsx	DiffEditor > imperative methods via ref > should call clear method and update stats	core	snipdiff_core::compute::tests::identical_texts_have_no_stats	session: クリアで統計が 0 になる
 unit	app/renderer/features/diff/DiffEditor.test.tsx	DiffEditor > theme changes > should update theme when prop changes	drop		テーマ prop を渡して描画するだけの検査（React 依存）
 unit	app/renderer/features/diff/DiffEditor.test.tsx	DiffEditor > theme changes > should use compact theme when compactMode is enabled	drop		Compact テーマ定義（Monaco）の描画有無のみ
-unit	app/renderer/features/diff/DiffEditor.test.tsx	DiffEditor > options updates > should update editor options when activeSession options change	core		session: 設定変更（fontSize・tabSize）が session に反映される
-unit	app/renderer/features/diff/DiffEditor.test.tsx	DiffEditor > options updates > should handle wordWrap option change	core		session: wordWrap の設定変更が session に反映される
-unit	app/renderer/features/diff/DiffEditor.test.tsx	DiffEditor > options updates > should handle insertSpaces option change	core		session: insertSpaces の設定変更が session に反映される
+unit	app/renderer/features/diff/DiffEditor.test.tsx	DiffEditor > options updates > should update editor options when activeSession options change	core	snipdiff_core::session::tests::options_that_change_the_layout_relayout	session: 設定変更（fontSize・tabSize）が session に反映される
+unit	app/renderer/features/diff/DiffEditor.test.tsx	DiffEditor > options updates > should handle wordWrap option change	core	snipdiff_core::session::tests::options_that_change_the_layout_relayout	session: wordWrap の設定変更が session に反映される
+unit	app/renderer/features/diff/DiffEditor.test.tsx	DiffEditor > options updates > should handle insertSpaces option change	core	snipdiff_core::session::tests::insert_spaces_changes_the_state_without_requests	session: insertSpaces の設定変更が session に反映される
 unit	app/renderer/features/diff/DiffEditor.test.tsx	DiffEditor > language support > should use plaintext as default language	drop		store に入れた値を読み返すだけ（何も検査していない）
 unit	app/renderer/features/diff/DiffEditor.test.tsx	DiffEditor > language support > should support different languages	drop		store に入れた値を読み返すだけ（何も検査していない）
 unit	app/renderer/features/diff/hooks/useCompactMode.test.ts	useCompactMode > 基本動作 > should register onDidUpdateDiff listener on mount	drop		Monaco の onDidUpdateDiff リスナー登録の配線
@@ -227,29 +227,29 @@ unit	app/renderer/features/diff/hooks/useCompactMode.test.ts	useCompactMode > �
 unit	app/renderer/features/diff/hooks/useCompactMode.test.ts	useCompactMode > 基本動作 > should not throw when diffEditor is null	drop		null 時に例外を投げない Monaco 配線の検査
 unit	app/renderer/features/diff/hooks/useCompactMode.test.ts	useCompactMode > compactMode が false の時 > should clear decorations when compactMode is false	drop		モックの getLineChanges 呼び出しだけを見ており実質何も検査していない
 unit	app/renderer/features/diff/hooks/useCompactMode.test.ts	useCompactMode > compactMode が false の時 > should not create decorations when compactMode is disabled	drop		モックのデコレーション未作成を見る Monaco 配線の検査
-unit	app/renderer/features/diff/hooks/useCompactMode.test.ts	useCompactMode > compactMode が true の時 > should create decorations when compactMode is enabled and lineChanges exist	render		Compact 有効時に変更行へ行内ハイライトが描かれる
-unit	app/renderer/features/diff/hooks/useCompactMode.test.ts	useCompactMode > compactMode が true の時 > should handle lineChanges with charChanges	render		文字単位の差分が行内ハイライトの範囲として描かれる
+unit	app/renderer/features/diff/hooks/useCompactMode.test.ts	useCompactMode > compactMode が true の時 > should create decorations when compactMode is enabled and lineChanges exist	render	e2e::compact::COMPACT_ON	Compact 有効時に変更行へ行内ハイライトが描かれる
+unit	app/renderer/features/diff/hooks/useCompactMode.test.ts	useCompactMode > compactMode が true の時 > should handle lineChanges with charChanges	render	e2e::compact::COMPACT_ON	文字単位の差分が行内ハイライトの範囲として描かれる
 unit	app/renderer/features/diff/hooks/useCompactMode.test.ts	useCompactMode > compactMode が true の時 > should clear existing decorations before creating new ones	drop		Monaco の decorations collection の clear 呼び出しの検査
 unit	app/renderer/features/diff/hooks/useCompactMode.test.ts	useCompactMode > エッジケース > should handle null lineChanges	drop		Monaco の lineChanges が null の場合の防御で振る舞いがない
 unit	app/renderer/features/diff/hooks/useCompactMode.test.ts	useCompactMode > エッジケース > should handle empty lineChanges array	render		変更行が無いとき行内ハイライトが描かれない
 unit	app/renderer/features/diff/hooks/useCompactMode.test.ts	useCompactMode > エッジケース > should handle null lineChange in array	drop		Monaco の lineChange が null の場合の防御で振る舞いがない
 unit	app/renderer/features/diff/hooks/useCompactMode.test.ts	useCompactMode > エッジケース > should handle missing model	drop		Monaco のモデル未取得時の防御で振る舞いがない
-unit	app/renderer/features/diff/hooks/useCompactMode.test.ts	useCompactMode > エッジケース > should handle line with maxColumn = 1 (empty line)	render		空行の変更が行全体のマーカーで描かれる
+unit	app/renderer/features/diff/hooks/useCompactMode.test.ts	useCompactMode > エッジケース > should handle line with maxColumn = 1 (empty line)	render	e2e::compact::COMPACT_ON	空行の変更が行全体のマーカーで描かれる
 unit	app/renderer/features/diff/hooks/useCompactMode.test.ts	useCompactMode > エッジケース > should skip lines with lineNumber <= 0	drop		Monaco の行番号 0 の防御で例外を投げないことしか見ていない
 unit	app/renderer/features/diff/hooks/useCompactMode.test.ts	useCompactMode > viewMode による動作の違い > should work with unified mode	drop		モックの decorations 作成呼び出しの検査。表示モードの違いは別で検査
 unit	app/renderer/features/diff/hooks/useCompactMode.test.ts	useCompactMode > viewMode による動作の違い > should work with side-by-side mode	drop		モックの decorations 作成呼び出しの検査。表示モードの違いは別で検査
 unit	app/renderer/features/diff/hooks/useCompactMode.test.ts	useCompactMode > 初期化シナリオ > should apply decorations when editor mounts with compactMode enabled from start	drop		Monaco のマウント順序に依存した配線の検査
 unit	app/renderer/features/diff/hooks/useCompactMode.test.ts	useCompactMode > 初期化シナリオ > should not apply decorations when editor mounts with compactMode disabled	drop		Monaco のマウント順序に依存した配線の検査
-unit	app/renderer/features/diff/hooks/usePanelResize.test.ts	usePanelResize > initialization > should initialize with default values	core		constants: パネル高さの初期値は 350
+unit	app/renderer/features/diff/hooks/usePanelResize.test.ts	usePanelResize > initialization > should initialize with default values	core	e2e::panel::PANEL_HEADER	constants: パネル高さの初期値は 350
 unit	app/renderer/features/diff/hooks/usePanelResize.test.ts	usePanelResize > initialization > should initialize with custom initial height	drop		パネルの高さの初期値は固定で、呼び出し側から変えない
-unit	app/renderer/features/diff/hooks/usePanelResize.test.ts	usePanelResize > toggleFullscreen > should toggle fullscreen state	scenario		全画面ボタンでパネルの全画面と復帰が切り替わる
-unit	app/renderer/features/diff/hooks/usePanelResize.test.ts	usePanelResize > toggleMinimize > should minimize panel and save current height	scenario		最小化ボタンでパネルが最小化される
-unit	app/renderer/features/diff/hooks/usePanelResize.test.ts	usePanelResize > toggleMinimize > should restore panel to previous height when unminimizing	scenario		差分パネルを最小化から戻すと元の高さに戻る
+unit	app/renderer/features/diff/hooks/usePanelResize.test.ts	usePanelResize > toggleFullscreen > should toggle fullscreen state	scenario	e2e::panel::PANEL_MAXIMIZE_RESTORE	全画面ボタンでパネルの全画面と復帰が切り替わる
+unit	app/renderer/features/diff/hooks/usePanelResize.test.ts	usePanelResize > toggleMinimize > should minimize panel and save current height	scenario	e2e::panel::PANEL_MINIMIZE	最小化ボタンでパネルが最小化される
+unit	app/renderer/features/diff/hooks/usePanelResize.test.ts	usePanelResize > toggleMinimize > should restore panel to previous height when unminimizing	scenario	e2e::panel::PANEL_MINIMIZE_RESTORE	差分パネルを最小化から戻すと元の高さに戻る
 unit	app/renderer/features/diff/hooks/usePanelResize.test.ts	usePanelResize > toggleMinimize > should remember height even after resizing before minimize	scenario		リサイズした後の高さが、最小化から戻したときにも保たれる
 unit	app/renderer/features/diff/hooks/usePanelResize.test.ts	usePanelResize > startResize > should set isResizing to true and add class to body	drop		body の CSS クラス付与と isResizing フラグの React フック状態の検査
-unit	app/renderer/features/diff/hooks/usePanelResize.test.ts	usePanelResize > resize behavior > should update panel height when dragging	core		constants: ドラッグ量に応じてパネルの高さが増減する
-unit	app/renderer/features/diff/hooks/usePanelResize.test.ts	usePanelResize > resize behavior > should clamp height to minimum value	core		constants: パネルの高さは最小 200 に制限される
-unit	app/renderer/features/diff/hooks/usePanelResize.test.ts	usePanelResize > resize behavior > should clamp height to maximum value (80% of window height by default)	core		constants: パネルの高さの最大は（ウィンドウの高さ − 100）× 0.8
+unit	app/renderer/features/diff/hooks/usePanelResize.test.ts	usePanelResize > resize behavior > should update panel height when dragging	core	snipdiff_mac::window::tests::the_diff_panel_stays_between_200_and_eighty_percent_of_the_rest	constants: ドラッグ量に応じてパネルの高さが増減する
+unit	app/renderer/features/diff/hooks/usePanelResize.test.ts	usePanelResize > resize behavior > should clamp height to minimum value	core	snipdiff_mac::window::tests::the_diff_panel_stays_between_200_and_eighty_percent_of_the_rest	constants: パネルの高さは最小 200 に制限される
+unit	app/renderer/features/diff/hooks/usePanelResize.test.ts	usePanelResize > resize behavior > should clamp height to maximum value (80% of window height by default)	core	snipdiff_mac::window::tests::the_diff_panel_stays_between_200_and_eighty_percent_of_the_rest	constants: パネルの高さの最大は（ウィンドウの高さ − 100）× 0.8
 unit	app/renderer/features/diff/hooks/usePanelResize.test.ts	usePanelResize > resize behavior > should stop resizing on mouseup	drop		mouseup 時の React フック状態と CSS クラス解除の検査
 unit	app/renderer/features/diff/hooks/usePanelResize.test.ts	usePanelResize > resize behavior > should cancel previous animation frame on rapid mouse movements	drop		requestAnimationFrame の取り消しという DOM 実装の検査
 unit	app/renderer/features/diff/hooks/usePanelResize.test.ts	usePanelResize > custom options > should respect custom minHeight	drop		パネルの上下限は固定値で、呼び出し側から変えない
@@ -357,9 +357,9 @@ unit	app/renderer/features/diff/utils/diffUtils.test.ts	diffUtils > splitRangeTo
 unit	app/renderer/features/diff/utils/diffUtils.test.ts	diffUtils > splitRangeToSingleLine > should split multi-line range into single-line ranges	core	snipdiff_core::diff::tests::compact::split_divides_a_multi_line_range_by_line	view: 複数行の範囲が行ごとの範囲に分割される
 unit	app/renderer/features/diff/utils/diffUtils.test.ts	diffUtils > splitRangeToSingleLine > should skip empty lines (where startColumn === endColumn)	core	snipdiff_core::diff::tests::compact::split_skips_an_empty_middle_line	view: 空の行の範囲はハイライトから除かれる
 unit	app/renderer/features/diff/utils/diffUtils.test.ts	diffUtils > splitRangeToSingleLine > should handle range spanning two lines	core	snipdiff_core::diff::tests::compact::split_handles_a_range_over_two_lines	view: 2 行にまたがる範囲が行ごとに分割される
-unit	app/renderer/stores/diffStore.test.ts	diffStore > initializeSession > should create initial session	core		session: 初期セッションは左右が空のバッファー
-unit	app/renderer/stores/diffStore.test.ts	diffStore > initializeSession > should create session with empty buffers	core		session: 初期セッションは左右が空のバッファー
-unit	app/renderer/stores/diffStore.test.ts	diffStore > initializeSession > should create session with default options	core		session: 初期セッションは既定の設定値で作られる
+unit	app/renderer/stores/diffStore.test.ts	diffStore > initializeSession > should create initial session	core	snipdiff_core::session::tests::a_new_session_with_the_initial_defaults_is_plain_text_and_lf	session: 初期セッションは左右が空のバッファー
+unit	app/renderer/stores/diffStore.test.ts	diffStore > initializeSession > should create session with empty buffers	core	snipdiff_core::session::tests::a_new_session_with_the_initial_defaults_is_plain_text_and_lf	session: 初期セッションは左右が空のバッファー
+unit	app/renderer/stores/diffStore.test.ts	diffStore > initializeSession > should create session with default options	core	snipdiff_core::session::tests::the_initial_options_match_the_current_app	session: 初期セッションは既定の設定値で作られる
 unit	app/renderer/stores/diffStore.test.ts	diffStore > createNewSession > should add new session to existing sessions	out-of-scope		createNewSession は製品コードから呼ばれない
 unit	app/renderer/stores/diffStore.test.ts	diffStore > createNewSession > should return new session ID	out-of-scope		createNewSession は製品コードから呼ばれない
 unit	app/renderer/stores/diffStore.test.ts	diffStore > updateLeftBuffer > should update left buffer content	out-of-scope		updateLeftBuffer は製品コードから呼ばれない
@@ -375,17 +375,17 @@ unit	app/renderer/stores/diffStore.test.ts	diffStore > swapBuffers > should upda
 unit	app/renderer/stores/diffStore.test.ts	diffStore > clearBuffers > should clear both buffers	out-of-scope		clearBuffers は製品コードから呼ばれない
 unit	app/renderer/stores/diffStore.test.ts	diffStore > clearBuffers > should clear stats	out-of-scope		clearBuffers は製品コードから呼ばれない
 unit	app/renderer/stores/diffStore.test.ts	diffStore > clearBuffers > should update timestamp when clearing	out-of-scope		clearBuffers は製品コードから呼ばれない
-unit	app/renderer/stores/diffStore.test.ts	diffStore > updateOptions > should update specific options	core		session: 指定した設定だけが更新される
-unit	app/renderer/stores/diffStore.test.ts	diffStore > updateOptions > should preserve unchanged options	core		session: 指定していない設定は保たれる
+unit	app/renderer/stores/diffStore.test.ts	diffStore > updateOptions > should update specific options	core	snipdiff_core::session::tests::setting_an_option_keeps_the_other_options	session: 指定した設定だけが更新される
+unit	app/renderer/stores/diffStore.test.ts	diffStore > updateOptions > should preserve unchanged options	core	snipdiff_core::session::tests::setting_an_option_keeps_the_other_options	session: 指定していない設定は保たれる
 unit	app/renderer/stores/diffStore.test.ts	diffStore > updateOptions > should update timestamp when updating options	drop		更新時刻の検査で Rust 版に対応物が無い
-unit	app/renderer/stores/diffStore.test.ts	diffStore > updateOptions > should update renderWhitespace option	core		session: 空白の描画モード変更が反映される
-unit	app/renderer/stores/diffStore.test.ts	diffStore > updateOptions > should update multiple options including renderWhitespace	core		session: 複数の設定を同時に変更できる
-unit	app/renderer/stores/diffStore.test.ts	diffStore > updateStats > should update diff statistics	core		stats: 差分の結果から追加・削除の行数とハンク数を数える
+unit	app/renderer/stores/diffStore.test.ts	diffStore > updateOptions > should update renderWhitespace option	core	snipdiff_core::session::tests::the_whitespace_mode_redraws	session: 空白の描画モード変更が反映される
+unit	app/renderer/stores/diffStore.test.ts	diffStore > updateOptions > should update multiple options including renderWhitespace	core	snipdiff_core::session::tests::apply_defaults_replaces_the_options_language_and_fixed_eol	session: 複数の設定を同時に変更できる
+unit	app/renderer/stores/diffStore.test.ts	diffStore > updateStats > should update diff statistics	core	snipdiff_core::compute::tests::stats_count_a_rewritten_line_as_both_added_and_removed	stats: 差分の結果から追加・削除の行数とハンク数を数える
 unit	app/renderer/stores/diffStore.test.ts	diffStore > setTheme > should update theme setting	core		session: テーマ設定の変更が反映される
 unit	app/renderer/stores/diffStore.test.ts	diffStore > setTheme > should handle all theme values	core		settings: テーマ設定の取りうる値（auto・light・dark）
-unit	app/renderer/stores/diffStore.test.ts	diffStore > updateLeftBufferEOL > should update left buffer EOL setting	core		session: 左側の改行コード設定を更新できる
-unit	app/renderer/stores/diffStore.test.ts	diffStore > updateRightBufferEOL > should update right buffer EOL setting	core		session: 右側の改行コード設定を更新できる
-unit	app/renderer/stores/diffStore.test.ts	diffStore > updateBuffersLang > should update both buffers language	core		session: 言語の変更が左右の両方に反映される
+unit	app/renderer/stores/diffStore.test.ts	diffStore > updateLeftBufferEOL > should update left buffer EOL setting	core	snipdiff_core::session::tests::set_eol_changes_only_that_side	session: 左側の改行コード設定を更新できる
+unit	app/renderer/stores/diffStore.test.ts	diffStore > updateRightBufferEOL > should update right buffer EOL setting	core	snipdiff_core::session::tests::set_eol_changes_only_that_side	session: 右側の改行コード設定を更新できる
+unit	app/renderer/stores/diffStore.test.ts	diffStore > updateBuffersLang > should update both buffers language	core	snipdiff_core::session::tests::changing_the_language_rehighlights_and_choosing_it_again_does_nothing	session: 言語の変更が左右の両方に反映される
 unit	app/renderer/stores/diffStore.test.ts	diffStore > getActiveSession > should return active session	drop		単一セッション前提の取得関数。Rust 版は常に1つ
 unit	app/renderer/stores/diffStore.test.ts	diffStore > getActiveSession > should return undefined when no active session	drop		単一セッション前提の取得関数。Rust 版は常に1つ
 unit	app/renderer/stores/diffStore.test.ts	diffStore > setActiveSession > should change active session	out-of-scope		setActiveSession は製品コードから呼ばれない
@@ -466,7 +466,7 @@ unit	app/shared/utils/index.test.ts	debounce > should work with multiple invocat
 unit	app/shared/utils/index.test.ts	debounce > should handle zero wait time	out-of-scope		debounce は製品のコードから呼ばれていない
 e2e	tests/e2e/app/app-launch.spec.ts	App Launch > should include the HTTP2Shell fix in bundled Brotli	drop		Electron 同梱の Brotli に関する検査で、Rust 版に対応物がない
 e2e	tests/e2e/app/app-launch.spec.ts	App Launch > should launch the app successfully	drop		何も検査していない
-e2e	tests/e2e/app/app-launch.spec.ts	App Launch > should have correct window title	scenario		起動後のウィンドウタイトルが SnipDiff になる
+e2e	tests/e2e/app/app-launch.spec.ts	App Launch > should have correct window title	scenario	e2e::chrome::CHROME_SETUP	起動後のウィンドウタイトルが SnipDiff になる
 e2e	tests/e2e/app/app-launch.spec.ts	App Launch > should display header with app title	drop		DOM の header 要素の表示確認のみ
 e2e	tests/e2e/app/app-launch.spec.ts	App Launch > should display diff editor container	drop		DOM のコンテナ要素の表示確認のみ。起動は他の scenario が覆う
 e2e	tests/e2e/app/app-launch.spec.ts	App Launch > should display Monaco editor	drop		Monaco の DOM 要素の表示確認のみで Monaco は無くなる
