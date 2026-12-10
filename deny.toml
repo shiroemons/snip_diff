@@ -1,0 +1,19 @@
+# cargo-deny の設定。scripts/check-rust.sh が `cargo deny check bans` で使う。
+
+[graph]
+# 既定では、既定の feature で入る依存しか調べない。feature（e2e-driver など）で入る依存にも禁止を効かせる。
+all-features = true
+
+[bans]
+# 同じ crate の複数の版は、ビルドの時間とバイナリを増やす。入ったら、どちらかに寄せられないかを調べる。
+multiple-versions = "deny"
+# 版を指定しない依存（`*`）は、Cargo.lock を解き直したときに中身が変わる。
+wildcards = "deny"
+# ワークスペースの中の path 依存（snipdiff-mac → snipdiff-core）は版を書かない。どの crate も公開しない
+# （publish = false）ので、版の指定がなくても取り違えは起きない。
+allow-wildcard-paths = true
+deny = [
+    # 差分は Monaco の移植（snipdiff-core の diff）だけを使う。結果が Monaco と一致しない試作の差分は、
+    # 製品にもテストにも入れない（設計書 3 章）。
+    { crate = "similar", reason = "差分は Monaco の移植だけを使う（設計書 3 章）" },
+]

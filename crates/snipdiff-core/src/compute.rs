@@ -7,20 +7,10 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::diff::{DiffOptions, Timeout};
+use crate::diff::{DiffOptions, Timeout, compute_lines_diff};
 use crate::engine::Cancelled;
 use crate::text::LineIndex;
 use crate::view::{SideBySideModel, project_side_by_side};
-
-// Monaco の移植が揃うまでは、段階 1 の GUI の判定だけに仮の差分を使える（設計書 17 章）。
-cfg_select! {
-    feature = "provisional-similar" => {
-        use crate::provisional_diff::compute_lines_diff;
-    }
-    _ => {
-        use crate::diff::compute_lines_diff;
-    }
-}
 
 /// 片側のテキストと、その行頭位置の索引。
 #[derive(Debug)]

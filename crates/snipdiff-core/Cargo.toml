@@ -7,12 +7,7 @@ license.workspace = true
 publish.workspace = true
 version.workspace = true
 
-[features]
-# Monaco の移植が揃うまで、GUI の判定だけのために使う仮の差分。製品には入れない。
-provisional-similar = ["dep:similar"]
-
 [dependencies]
-similar = { version = "3.2.1", optional = true }
 syntect = { version = "5.3.0", default-features = false, features = ["parsing", "regex-fancy"] }
 
 [build-dependencies]

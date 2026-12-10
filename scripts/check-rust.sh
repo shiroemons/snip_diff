@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# Rust のコードの整形・lint・テスト・ドキュメントを、CI と同じ条件でまとめて検査する（docs/rust-style.md の「検査」）。
+# Rust のコードの整形・lint・テスト・ドキュメント・依存の禁止を、CI と同じ条件でまとめて検査する
+# （docs/rust-style.md の「検査」）。
 #
 # 使い方: scripts/check-rust.sh
+# 前提: cargo-deny（`cargo install --locked cargo-deny`）
 # 途中で失敗しても最後まで走らせ、失敗した検査の一覧を出してから 0 以外で終わる
 # （1 回の実行で、整形・lint・テストの失敗をまとめて見られるように）。
 set -euo pipefail
@@ -27,7 +29,7 @@ run() {
 
 run cargo fmt --all --check
 
-# 製品の構成（feature なし）と、計測や仮の差分を入れた構成の両方を検査する。
+# 製品の構成（feature なし）と、計測の台本（e2e-driver）を入れた構成の両方を検査する。
 # feature の有無で使われるコードが変わり、dead_code などの結果が変わるため。
 # --locked: Cargo.lock が古いまま、解き直した依存で検査が通ってしまわないように。
 run cargo clippy --locked --workspace --all-targets
@@ -37,6 +39,9 @@ run cargo test --locked --workspace
 run cargo test --locked --workspace --all-features
 
 run cargo doc --locked --workspace --no-deps --document-private-items
+
+# 禁止した依存（deny.toml の bans。similar など）が、どの feature の組み合わせでも入っていないか。
+run cargo deny --locked check bans
 
 # 旧テストの対応表が、凍結した旧テスト名の一覧と食い違っていないか（設計書 15 章）。切り替えのリリースで外す。
 run scripts/check-migration-map.sh

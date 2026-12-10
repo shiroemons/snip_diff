@@ -31,10 +31,13 @@ scripts/check-rust.sh
 | lint（全 feature） | `cargo clippy --workspace --all-targets --all-features` |
 | テスト（2 つの構成） | `cargo test --workspace`（`--all-features` でも） |
 | ドキュメント | `cargo doc --workspace --no-deps --document-private-items` |
+| 依存の禁止 | `cargo deny check bans`（設定は `deny.toml`） |
+| 旧テストの対応表 | `scripts/check-migration-map.sh` |
 
+- cargo-deny は `cargo install --locked cargo-deny` で入れます。`deny.toml` は `all-features = true` で、feature で入る依存にも禁止を効かせます。既定では、既定の feature の依存しか調べないためです。
 - 警告は `CARGO_BUILD_WARNINGS=deny` で失敗にします。clippy に `-D warnings` を渡す方法は、cargo 自身の lint（`cargo::unused_dependencies` など）に効かないため使いません。
 - rustdoc の lint は `RUSTDOCFLAGS="-D warnings"` で失敗にします。
-- lint を 2 つの構成で回すのは、feature（`e2e-driver`・`provisional-similar`）の有無で使われるコードが変わり、`dead_code` などの結果が変わるためです。
+- lint を 2 つの構成で回すのは、feature（`e2e-driver`）の有無で使われるコードが変わり、`dead_code` などの結果が変わるためです。
 
 lint の例外は、必要な最小の範囲に `#[expect(lint, reason = "...")]` で付け、理由を書きます。`#[allow]` は使いません。`expect` なら、指摘が出なくなった時点で不要な例外だと分かるためです。lint の設定を変えるときは、理由をルートの `Cargo.toml` のコメントに書きます。
 
