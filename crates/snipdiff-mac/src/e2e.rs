@@ -23,9 +23,11 @@
 //! 終点は「その入力を含む世代を差し替え、変わった差分ペインを描き終えた時点」（16 章）。描画は製品と
 //! 同じく AppKit に任せ（強制しない）、差分ペインの `drawGlyphsForGlyphRange:atPoint:` で終点を取る。
 //!
-//! 打鍵の計測は、アプリが前面にある状態で行う（終了時の `APP_ACTIVE=1`）。前面にないアプリは計算も
-//! 描画も遅くなり、2 万行の打鍵で差分の計算が 3ms から 11ms に延びた。実行ファイルを端末から直接
-//! 起動すると前面に来ないことがあるので、.app に入れて `open` で起動する。キーはウィンドウに直接渡す
+//! 打鍵の計測は、アプリが前面にあり、ウィンドウが画面に出ている状態で行う（終了時の `APP_ACTIVE=1` と
+//! `WINDOW_ONSCREEN=1`）。前面にないアプリは計算も描画も遅くなり、2 万行の打鍵で差分の計算が 3ms から
+//! 11ms に延びた。前面にいても、主ディスプレイがフルスクリーンのアプリの操作スペースを表示していると、
+//! ウィンドウは別の操作スペースに置かれて画面に出ず、描画用のメモリが乗らない。実行ファイルを端末から
+//! 直接起動すると前面に来ないことがあるので、.app に入れて `open` で起動する。キーはウィンドウに直接渡す
 //! ので、計測の間に利用者が打った文字は入らない。
 
 use std::cell::RefCell;
@@ -38,6 +40,7 @@ use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_app_kit::{
     NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSTextInputClient as _, NSWindow,
+    NSWindowOcclusionState,
 };
 use objc2_foundation::{
     MainThreadMarker, NSActivityOptions, NSObjectProtocol, NSPoint, NSProcessInfo, NSRange,
@@ -516,12 +519,26 @@ fn undo_replacement(before: Vec<u16>, lengths: (usize, usize)) {
 /// 取り消した後の差分が描かれたら終える。
 fn finish_cancel() {
     if let Some(mtm) = MainThreadMarker::new() {
-        metric(
-            "APP_ACTIVE",
-            f64::from(u8::from(NSApplication::sharedApplication(mtm).isActive())),
-        );
+        report_conditions(mtm);
         terminate(mtm);
     }
+}
+
+/// 計測の条件を出す。アプリが前面にあるか（`APP_ACTIVE`）と、ウィンドウが今の操作スペースに出ていて
+/// 隠れていないか（`WINDOW_ONSCREEN`）。どちらかが 0 の回は、計測のスクリプトが捨てて測り直す。
+fn report_conditions(mtm: MainThreadMarker) {
+    report_check(
+        "APP_ACTIVE",
+        NSApplication::sharedApplication(mtm).isActive(),
+    );
+    with_current(|controller| {
+        let window = controller.window();
+        let on_screen = window.isOnActiveSpace()
+            && window
+                .occlusionState()
+                .contains(NSWindowOcclusionState::Visible);
+        report_check("WINDOW_ONSCREEN", on_screen);
+    });
 }
 
 /// `ime` の台本で、変換中に置く文字（1 回ごとに伸ばす）と、確定する文字。
@@ -841,6 +858,8 @@ fn check_alignment() {
             None => crate::diag::log!("左右の段の位置を求められなかった"),
         });
         if let Some(mtm) = MainThreadMarker::new() {
+            // 貼り付けの時間もこの台本で測るので、計測の条件を出す。
+            report_conditions(mtm);
             terminate(mtm);
         }
     });
@@ -914,10 +933,7 @@ fn start_page_scroll() {
 }
 
 fn finish_scroll(mtm: MainThreadMarker) {
-    metric(
-        "APP_ACTIVE",
-        f64::from(u8::from(NSApplication::sharedApplication(mtm).isActive())),
-    );
+    report_conditions(mtm);
     DRIVER.with_borrow_mut(|driver| {
         if let Some(driver) = driver.as_mut() {
             report_percentiles("SCROLL_LINE", &mut driver.scroll_lines);
@@ -1179,10 +1195,7 @@ fn write_snapshot(name: &str) {
 /// 打鍵の集計を出して終了する。
 fn finish(mtm: MainThreadMarker) {
     // 前面にないアプリは効率コアに回されて遅くなることがあるので、計測の条件として出す。
-    metric(
-        "APP_ACTIVE",
-        f64::from(u8::from(NSApplication::sharedApplication(mtm).isActive())),
-    );
+    report_conditions(mtm);
     DRIVER.with_borrow_mut(|driver| {
         if let Some(driver) = driver.as_mut() {
             report_percentiles("KEY", &mut driver.keys);
