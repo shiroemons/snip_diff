@@ -2,7 +2,7 @@
 //!
 //! 踏み台だけを置き、中身は `crate::input` に渡す（設計書 6 章の 1・7）。
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Weak;
 
 use objc2::rc::Retained;
@@ -30,7 +30,8 @@ pub(crate) struct InputIvars {
     pub(crate) view: Retained<SnipTextView>,
     pub(crate) storage: Retained<NSTextStorage>,
     /// 入力の文字に常に付ける属性（等幅フォント・固定の行の高さ・外観に追従する色）。
-    pub(crate) typing_attributes: Retained<NSDictionary<NSAttributedStringKey, AnyObject>>,
+    /// 文字の大きさを変えると差し替える。
+    pub(crate) typing_attributes: RefCell<Retained<NSDictionary<NSAttributedStringKey, AnyObject>>>,
     /// 編集を知らせる先。ウィンドウがデリゲートを持つので、循環しないよう弱参照にする。
     pub(crate) controller: Weak<WindowController>,
     /// まだ送っていない編集があるか。同じ操作の中の編集をまとめ、操作の終わり（textDidChange:）か
@@ -50,7 +51,7 @@ impl InputIvars {
             side,
             view,
             storage,
-            typing_attributes,
+            typing_attributes: RefCell::new(typing_attributes),
             controller,
             flush_scheduled: Cell::new(false),
         }
@@ -115,12 +116,28 @@ define_class!(
         ) -> Retained<NSDictionary<NSAttributedStringKey, AnyObject>> {
             // NSTextView は選択が動くたびに直前の文字の属性を写すので、常に固定の属性を返す。
             // 写すだけで panic しないので、guarded は通さない。
-            self.ivars().typing_attributes.clone()
+            self.ivars().typing_attributes.borrow().clone()
         }
     }
 
     // SAFETY: 実装したメソッドのシグネチャは AppKit の宣言と一致している。
     unsafe impl NSTextStorageDelegate for InputDelegate {
+        #[unsafe(method(textStorage:willProcessEditing:range:changeInLength:))]
+        fn will_process_editing(
+            &self,
+            storage: &NSTextStorage,
+            mask: NSTextStorageEditActions,
+            range: NSRange,
+            _delta: NSInteger,
+        ) {
+            // 編集を処理する直前なので、直した属性も同じ編集に含まれ、レイアウトマネージャーにまとめて届く。
+            if mask.contains(NSTextStorageEditActions::EditedCharacters) {
+                guarded("textStorage:willProcessEditing:range:changeInLength:", || {
+                    input::conform_style(self.ivars(), storage, range);
+                });
+            }
+        }
+
         #[unsafe(method(textStorage:didProcessEditing:range:changeInLength:))]
         fn did_process_editing(
             &self,

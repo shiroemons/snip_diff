@@ -7,9 +7,6 @@ use objc2_foundation::{NSArray, NSAttributedStringKey, NSDictionary, NSRect};
 
 use crate::ffi;
 
-/// フォントサイズの既定値（現行の設定 `fontSize` の既定値と同じ）。
-pub(crate) const DEFAULT_FONT_SIZE: f64 = 14.0;
-
 /// 行の高さ。フォントサイズ × 1.5 を整数に丸める（Monaco の macOS の既定と同じ）。
 pub(crate) fn line_height(font_size: f64) -> f64 {
     (font_size * 1.5).round()
@@ -56,6 +53,8 @@ pub(crate) struct TextStyle {
     baseline_offset: f64,
     /// 1 桁の幅（等幅フォントの送り幅）。
     pub(crate) digit_width: f64,
+    /// タブ位置の間隔（桁）。空白の印の描き方にも使う。
+    pub(crate) tab_size: u32,
 }
 
 impl TextStyle {
@@ -90,6 +89,7 @@ impl TextStyle {
             metrics,
             baseline_offset,
             digit_width,
+            tab_size,
         }
     }
 
@@ -114,6 +114,9 @@ mod tests {
     use super::*;
     use crate::ffi::appkit::JAPANESE_FONT;
     use crate::ffi::line_layout::LineLayoutDelegate;
+
+    /// 現行の設定 `fontSize` の既定値。
+    const DEFAULT_FONT_SIZE: f64 = 14.0;
 
     #[test]
     fn 行の高さはフォントサイズの_1_5_倍を丸めた値() {

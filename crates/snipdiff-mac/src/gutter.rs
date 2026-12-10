@@ -281,6 +281,15 @@ impl GutterRuler {
         }
     }
 
+    /// 文字の大きさを変えたときに、行番号の書式を差し替え、幅を決め直して描き直す。
+    pub(crate) fn set_style(&self, style: &TextStyle) {
+        let gutter = self.ivars();
+        *gutter.style.borrow_mut() = GutterStyle::new(style, &gutter.palette);
+        // 行数が同じでも桁の幅が変わるので、幅を決め直させる。
+        gutter.line_count.set(None);
+        self.line_count_changed(gutter.line_count_now());
+    }
+
     /// 最初の幅。
     pub(crate) fn set_initial_thickness(&self) {
         self.setRuleThickness(self.ivars().thickness(1));
@@ -297,6 +306,13 @@ impl GutterRuler {
     #[cfg(feature = "e2e-driver")]
     pub(crate) fn line_count(&self) -> Option<u32> {
         self.ivars().line_count.get()
+    }
+
+    /// 行番号の書式の桁の幅と行の高さ（シナリオテスト用）。
+    #[cfg(feature = "e2e-driver")]
+    pub(crate) fn style_metrics(&self) -> (f64, f64) {
+        let style = self.ivars().style.borrow();
+        (style.digit_width, style.line_height)
     }
 }
 

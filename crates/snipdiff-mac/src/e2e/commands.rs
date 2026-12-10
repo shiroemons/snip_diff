@@ -227,7 +227,7 @@ fn check_pasted(side: Side, caret_at_start: bool) -> bool {
             .position(|&unit| u8::try_from(unit).is_ok_and(|byte| byte.is_ascii_alphanumeric()))
             .and_then(|index| ffi::appkit::font_at(&pane.storage, index));
         let caret = pane.view.selectedRange();
-        let font_ok = font.as_deref() == Some(controller.input_font());
+        let font_ok = font == Some(controller.input_font());
         let caret_ok = !caret_at_start || (caret.location == 0 && caret.length == 0);
         if !font_ok || !caret_ok {
             crate::diag::log!(

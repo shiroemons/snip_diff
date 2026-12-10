@@ -60,7 +60,7 @@ fn replace_with_normalized(
 ) {
     let replacements: Vec<Retained<NSAttributedString>> = normalized
         .iter()
-        .map(|units| ffi::appkit::attributed_string(units, &ivars.typing_attributes))
+        .map(|units| ffi::appkit::attributed_string(units, &ivars.typing_attributes.borrow()))
         .collect();
     let strings: Vec<Retained<NSString>> = replacements
         .iter()
@@ -141,6 +141,23 @@ fn caret_after(affected: &[NSRange], inserted: &[Vec<u16>]) -> Option<usize> {
     let removed: usize = earlier.iter().map(|range| range.length).sum();
     let added: usize = earlier_inserted.iter().map(Vec::len).sum();
     Some(last.location - removed + added + last_inserted.len())
+}
+
+/// `NSTextStorage` が文字の編集を処理する直前に、入った文字の書式を入力の書式にそろえる。
+///
+/// 取り消しとやり直しは、消したときの書式のまま文字を戻す。文字の大きさを変えた後に戻すと、その文字
+/// だけが古い大きさになる。書式なしのテキストなので、書式は全体で 1 つにする。フォントが同じなら
+/// 触らない（打鍵のたびに属性を付け直さない。変換中の文字の下線も同じフォントで、残る）。
+pub(crate) fn conform_style(ivars: &InputIvars, storage: &NSTextStorage, range: NSRange) {
+    if range.length == 0 {
+        return;
+    }
+    let attributes = ivars.typing_attributes.borrow();
+    let font = ffi::appkit::font_in(&attributes);
+    if ffi::appkit::font_at(storage, range.location) == font {
+        return;
+    }
+    ffi::appkit::set_attributes(storage, &attributes, range);
 }
 
 /// `NSTextStorage` が文字の編集を処理した。`range` は編集の後の範囲、`delta` は長さの増減。

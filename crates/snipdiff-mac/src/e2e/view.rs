@@ -1,16 +1,22 @@
-//! `view` の台本: 行番号のガター（設計書 5 章）と、変更箇所の移動（13 章）。
+//! `view` の台本: 行番号のガター（設計書 5 章）・変更箇所の移動（13 章）・表示メニューの文字の大きさと
+//! 差分パネルの畳み方（2.1 章・13 章）。
 //!
 //! 行番号と印の決め方は core の単体テストで確かめる。ここでは、ガターが本文の行と同じ y に並ぶか、
 //! すき間を飛ばすか、行数の桁で幅が変わるか、Enter の直後（同じ実行ループ）に行数が変わるかを確かめる。
 //! 移動先と読み上げの文の決め方も core の単体テストで確かめる。ここでは、メニューのキーが届くか、
-//! カーソルとフォーカスがどこに移るか、表示の外の変更へスクロールするかを確かめる。
+//! カーソルとフォーカスがどこに移るか、表示の外の変更へスクロールするかを確かめる。文字の大きさの段の決め方も
+//! core の単体テストで確かめる。ここでは、4 枚のペインの書式と行の高さがそろって変わるかと、畳み方とメニューの
+//! 印が合うかを確かめる。
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 
+use objc2::rc::Retained;
+use objc2::runtime::Sel;
+use objc2::sel;
 use objc2_app_kit::{
-    NSApplication, NSDownArrowFunctionKey, NSEvent, NSEventModifierFlags, NSEventType,
-    NSF7FunctionKey, NSScrollView, NSUpArrowFunctionKey,
+    NSApplication, NSControlStateValueOn, NSDownArrowFunctionKey, NSEvent, NSEventModifierFlags,
+    NSEventType, NSF7FunctionKey, NSMenu, NSScrollView, NSUpArrowFunctionKey,
 };
 use objc2_foundation::{MainThreadMarker, NSPoint, NSRange, NSString};
 use snipdiff_core::view::{ChangeSign, MIN_GUTTER_DIGITS, Side, gutter_digits};
@@ -20,7 +26,8 @@ use crate::chrome::SIDES;
 use crate::ffi;
 use crate::ffi::ruler::GutterRuler;
 use crate::gutter::GutterRow;
-use crate::window::{WindowController, with_current};
+use crate::text_style;
+use crate::window::{DIFF_PANEL_HEIGHT, PanelLayout, WindowController, with_current};
 
 /// 左に貼る文字列（5 行目は末尾の空の行）。
 const LEFT: &str = "a\nb\nc\nd\n";
@@ -68,6 +75,12 @@ enum Action {
     Key(MenuKey),
     /// 左の差分ペインのカーソルを先頭に置き、キーボードの入力を受けさせてから、メニューのキーを押す。
     KeyInOriginalDiff(MenuKey),
+    /// 左の入力で ⌘Z と同じ取り消しをする（取り消しの管理はウィンドウで共通）。
+    Undo,
+    /// 左の入力で ⇧⌘Z と同じやり直しをする。
+    Redo,
+    /// 表示メニューの項目を、クリックしたときと同じく実行する。
+    Menu(MenuAction),
     /// 両側を `FAR_LINES` 行にし、右の `FAR_CHANGED_LINE` 行目だけを書き換える。
     SetupFar,
 }
@@ -81,9 +94,32 @@ struct Step {
     check: Check,
 }
 
+/// 手の名前・手・確かめ方。
+type Entry = (&'static str, Action, Check);
+
 /// 読み込みの差分が描かれた後に呼ばれる。
 pub(super) fn start() {
-    let steps: [(&'static str, Action, Check); 14] = [
+    let steps = [
+        gutter_steps(),
+        navigation_steps(),
+        font_steps(),
+        wide_gutter_steps(),
+        panel_steps(),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|(name, action, check)| Step {
+        name,
+        action,
+        check,
+    })
+    .collect();
+    run(steps, true);
+}
+
+/// 行番号のガター。
+fn gutter_steps() -> Vec<Entry> {
+    vec![
         ("VIEW_GUTTER_LOADED", Action::Keep, expect_tiled),
         ("VIEW_GUTTER", Action::Setup, |controller| {
             for side in SIDES {
@@ -93,6 +129,12 @@ pub(super) fn start() {
             expect_digits(controller, [MIN_GUTTER_DIGITS; 2])?;
             expect_tiled(controller)
         }),
+    ]
+}
+
+/// 変更箇所の移動。
+fn navigation_steps() -> Vec<Entry> {
+    vec![
         // 入力ペインにフォーカスがあるときは、右の差分ペインで移る。
         ("VIEW_NAV_F7", Action::Key(MenuKey::F7), |controller| {
             expect_at(controller, Side::Modified, 2, FIRST_CHANGE)
@@ -127,6 +169,66 @@ pub(super) fn start() {
             Action::Key(MenuKey::F7),
             |controller| expect_at(controller, Side::Original, 5, SECOND_CHANGE),
         ),
+    ]
+}
+
+/// 文字の大きさ。
+fn font_steps() -> Vec<Entry> {
+    vec![
+        // 文字の大きさを変えると、4 枚のペインの文字・行の高さ・すき間・行番号がそろって変わる。
+        (
+            "VIEW_FONT_LARGER",
+            Action::Key(MenuKey::CommandPlus),
+            |controller| {
+                expect_key_handled()?;
+                expect_font(controller, 16)
+            },
+        ),
+        // 取り消しとやり直しは、消したときの書式で文字を戻す。戻った文字も今の大きさにそろう。
+        ("VIEW_FONT_UNDO", Action::Undo, |controller| {
+            if read_inputs(controller) == [LEFT, RIGHT].map(str::to_owned) {
+                return Err("取り消しで入力が戻らなかった".to_owned());
+            }
+            expect_font_size(controller, 16)
+        }),
+        ("VIEW_FONT_REDO", Action::Redo, |controller| {
+            let inputs = read_inputs(controller);
+            if inputs != [LEFT, RIGHT].map(str::to_owned) {
+                return Err(format!("やり直しで入力が戻らなかった: {inputs:?}"));
+            }
+            expect_font(controller, 16)
+        }),
+        (
+            "VIEW_FONT_SMALLER",
+            Action::Key(MenuKey::CommandMinus),
+            |controller| {
+                expect_key_handled()?;
+                expect_font(controller, 14)
+            },
+        ),
+        // ⇧ なしの + のキーでも大きくなる（US 配列の ⌘=。JIS のキーボードでは AppKit が ⌘; に置き換える）。
+        (
+            "VIEW_FONT_UNSHIFTED_PLUS",
+            Action::Key(MenuKey::UnshiftedPlus),
+            |controller| {
+                expect_key_handled()?;
+                expect_font(controller, 16)
+            },
+        ),
+        (
+            "VIEW_FONT_DEFAULT",
+            Action::Key(MenuKey::CommandZero),
+            |controller| {
+                expect_key_handled()?;
+                expect_font(controller, 14)
+            },
+        ),
+    ]
+}
+
+/// 行数の変化でガターの幅が変わるか。
+fn wide_gutter_steps() -> Vec<Entry> {
+    vec![
         ("VIEW_GUTTER_ENTER", Action::Enter, |controller| {
             // 前の行数（末尾の空の行を含めて 5 行）から 1 行増えている。
             let expected = Some(6);
@@ -154,6 +256,12 @@ pub(super) fn start() {
         }),
         // 左右でガターの幅が違うまま、左のスクロールに右を合わせても、右の本文がガターに隠れない。
         ("VIEW_GUTTER_SYNC", Action::ScrollDiff, expect_tiled),
+    ]
+}
+
+/// 表示の外の変更への移動と、差分パネルの最小化と最大化。
+fn panel_steps() -> Vec<Entry> {
+    vec![
         ("VIEW_NAV_FAR_SETUP", Action::SetupFar, |controller| {
             if controller.has_changes() {
                 Ok(())
@@ -163,16 +271,50 @@ pub(super) fn start() {
         }),
         // 表示の外にある変更へ移ると、その行が見える所までスクロールし、左も付いてくる。
         ("VIEW_NAV_REVEAL", Action::Key(MenuKey::F7), expect_revealed),
-    ];
-    let steps = steps
-        .into_iter()
-        .map(|(name, action, check)| Step {
-            name,
-            action,
-            check,
-        })
-        .collect();
-    run(steps, true);
+        // 最小化すると差分パネルを畳み、キーボードの入力を入力ペインへ移す。
+        (
+            "VIEW_PANEL_MINIMIZE",
+            Action::Menu(MenuAction::Minimize),
+            |controller| {
+                expect_panel(controller, PanelLayout::DiffMinimized)?;
+                match controller.focused_diff_pane() {
+                    None => Ok(()),
+                    Some(side) => Err(format!("畳んだ {side:?} の差分ペインが入力を受けている")),
+                }
+            },
+        ),
+        // 最小化したまま変更へ移ると、差分パネルを元の高さに戻してから移る。
+        (
+            "VIEW_PANEL_NAV_RESTORES",
+            Action::Key(MenuKey::F7),
+            |controller| {
+                expect_panel(controller, PanelLayout::Split)?;
+                expect_at(
+                    controller,
+                    Side::Modified,
+                    FAR_CHANGED_LINE,
+                    "変更 1/1: 削除 1 行、追加 1 行",
+                )
+            },
+        ),
+        // 最大化すると入力側を畳み、キーボードの入力を差分ペインへ移す。もう一度選ぶと元の高さに戻す。
+        (
+            "VIEW_PANEL_MAXIMIZE",
+            Action::Menu(MenuAction::Maximize),
+            |controller| {
+                expect_panel(controller, PanelLayout::DiffMaximized)?;
+                match controller.focused_input() {
+                    None => Ok(()),
+                    Some(side) => Err(format!("畳んだ {side:?} の入力ペインが入力を受けている")),
+                }
+            },
+        ),
+        (
+            "VIEW_PANEL_RESTORE",
+            Action::Menu(MenuAction::Maximize),
+            |controller| expect_panel(controller, PanelLayout::Split),
+        ),
+    ]
 }
 
 /// 1 手ずつ実行し、実行ループを挟んでから確かめる。
@@ -232,6 +374,21 @@ fn perform(controller: &WindowController, action: Action) {
             }
         }
         Action::Key(key) => press(controller, key),
+        Action::Undo | Action::Redo => {
+            let view = &controller.input_pane(Side::Original).pane.view;
+            if let Some(undo) = view.undoManager() {
+                if matches!(action, Action::Undo) {
+                    undo.undo();
+                } else {
+                    undo.redo();
+                }
+            }
+        }
+        Action::Menu(item) => {
+            if !click_menu_item(item.action()) {
+                crate::diag::log!("表示メニューの {item:?} を実行できなかった");
+            }
+        }
         Action::KeyInOriginalDiff(key) => {
             controller.focus_diff(Side::Original);
             press(controller, key);
@@ -258,16 +415,26 @@ enum MenuKey {
     ShiftF7,
     OptionCommandDown,
     OptionCommandUp,
+    /// US 配列の ⌘+（⇧⌘=）。
+    CommandPlus,
+    /// ⇧ なしの + のキー。押すキーは、メニューに出さない項目に AppKit が割り当てたもの。
+    UnshiftedPlus,
+    CommandMinus,
+    CommandZero,
 }
 
 impl MenuKey {
-    /// キーの文字（AppKit の私用領域）・キーコード・修飾キー。実際の打鍵と同じく、ファンクションキーと
-    /// 矢印キーには Function の印を、矢印キーにはテンキーの印も付ける。メニューの照合がこれらの印を
-    /// 無視することも、ここで確かめる。
+    /// キーの文字（ファンクションキーと矢印キーは AppKit の私用領域）・US 配列のキーコード・修飾キー。
+    /// 実際の打鍵と同じく、ファンクションキーと矢印キーには Function の印を、矢印キーにはテンキーの印も
+    /// 付ける。メニューの照合がこれらの印を無視することも、ここで確かめる。
     fn parts(self) -> (u32, u16, NSEventModifierFlags) {
         const F7: u16 = 0x62;
         const DOWN: u16 = 0x7D;
         const UP: u16 = 0x7E;
+        const EQUAL: u16 = 0x18;
+        const MINUS: u16 = 0x1B;
+        const ZERO: u16 = 0x1D;
+        let command = NSEventModifierFlags::Command;
         let function = NSEventModifierFlags::Function;
         let arrow = NSEventModifierFlags::Option
             | NSEventModifierFlags::Command
@@ -278,8 +445,32 @@ impl MenuKey {
             Self::ShiftF7 => (NSF7FunctionKey, F7, function | NSEventModifierFlags::Shift),
             Self::OptionCommandDown => (NSDownArrowFunctionKey, DOWN, arrow),
             Self::OptionCommandUp => (NSUpArrowFunctionKey, UP, arrow),
+            Self::CommandPlus => (u32::from('+'), EQUAL, command | NSEventModifierFlags::Shift),
+            Self::UnshiftedPlus => {
+                let (character, code) = unshifted_plus_key();
+                (character, code, command)
+            }
+            Self::CommandMinus => (u32::from('-'), MINUS, command),
+            Self::CommandZero => (u32::from('0'), ZERO, command),
         }
     }
+}
+
+/// ⇧ なしの + のキーの文字とキーコード。AppKit はキーボードの配列に合わせて項目のキーを置き換える
+/// （「=」は JIS のキーボードで「;」になる）ので、置き換えた後のキーを読む。
+fn unshifted_plus_key() -> (u32, u16) {
+    let action = sel!(largerFontSize:);
+    let key = find_menu_item(action)
+        .and_then(|(menu, _)| {
+            menu.itemArray()
+                .iter()
+                .find(|item| item.action() == Some(action) && item.isHidden())
+        })
+        .map(|item| item.keyEquivalent().to_string());
+    let character = key.and_then(|key| key.chars().next()).unwrap_or('=');
+    // US と JIS で同じ位置のキーコード（kVK_ANSI_Semicolon・kVK_ANSI_Equal）。
+    let code = if character == ';' { 0x29 } else { 0x18 };
+    (u32::from(character), code)
 }
 
 /// キーを、利用者が押したときと同じくメインメニューのキーの照合に渡す。メニューが受けたかを残す。
@@ -309,6 +500,150 @@ fn press(controller: &WindowController, key: MenuKey) {
             .is_some_and(|menu| menu.performKeyEquivalent(&event))
     });
     KEY_HANDLED.set(Some(handled));
+}
+
+/// 台本が実行する表示メニューの項目。
+#[derive(Clone, Copy, Debug)]
+enum MenuAction {
+    Minimize,
+    Maximize,
+}
+
+impl MenuAction {
+    fn action(self) -> Sel {
+        match self {
+            Self::Minimize => sel!(toggleDiffMinimized:),
+            Self::Maximize => sel!(toggleDiffMaximized:),
+        }
+    }
+}
+
+/// `action` を送るメニューの項目と、それを含むメニュー。
+fn find_menu_item(action: Sel) -> Option<(Retained<NSMenu>, isize)> {
+    let mtm = MainThreadMarker::new()?;
+    let main = NSApplication::sharedApplication(mtm).mainMenu()?;
+    main.itemArray()
+        .iter()
+        .filter_map(|top| top.submenu())
+        .find_map(|menu| {
+            let index = menu
+                .itemArray()
+                .iter()
+                .position(|item| item.action() == Some(action))?;
+            Some((menu, isize::try_from(index).ok()?))
+        })
+}
+
+/// メニューの項目を、クリックしたときと同じく実行する。先に項目の検証を走らせ、選べなければ実行しない。
+fn click_menu_item(action: Sel) -> bool {
+    let Some((menu, index)) = find_menu_item(action) else {
+        return false;
+    };
+    menu.update();
+    if !menu.itemAtIndex(index).is_some_and(|item| item.isEnabled()) {
+        return false;
+    }
+    menu.performActionForItemAtIndex(index);
+    true
+}
+
+/// メニューの項目に印が付いているか。メニューを開いたときと同じく、先に項目の検証を走らせる。
+fn menu_checked(action: Sel) -> Option<bool> {
+    let (menu, index) = find_menu_item(action)?;
+    menu.update();
+    Some(menu.itemAtIndex(index)?.state() == NSControlStateValueOn)
+}
+
+/// 差分パネルの畳み方が `expected` で、表示メニューの印もそのとおりか。両方を出しているときは、差分
+/// パネルが畳む前の高さに戻っているか。
+fn expect_panel(controller: &WindowController, expected: PanelLayout) -> Result<(), String> {
+    let layout = controller.panel_layout();
+    let checks =
+        [MenuAction::Minimize, MenuAction::Maximize].map(|item| menu_checked(item.action()));
+    let expected_checks = [
+        Some(expected == PanelLayout::DiffMinimized),
+        Some(expected == PanelLayout::DiffMaximized),
+    ];
+    if layout != expected || checks != expected_checks {
+        return Err(format!(
+            "差分パネルの畳み方が違う: 期待 {expected:?}、実際 {layout:?}、メニューの印 {checks:?}"
+        ));
+    }
+    let height = controller.diff_panel_frame_height();
+    if expected == PanelLayout::Split && (height - DIFF_PANEL_HEIGHT).abs() > 1.0 {
+        return Err(format!("差分パネルの高さが戻っていない: {height}"));
+    }
+    Ok(())
+}
+
+/// 直前に押したキーを、メインメニューが受けたか。
+fn expect_key_handled() -> Result<(), String> {
+    if KEY_HANDLED.get() == Some(true) {
+        Ok(())
+    } else {
+        Err("メインメニューがキーを受けなかった".to_owned())
+    }
+}
+
+/// 左右の入力の文字列。
+fn read_inputs(controller: &WindowController) -> [String; 2] {
+    SIDES.map(|side| controller.input_pane(side).pane.view.string().to_string())
+}
+
+/// 文字の大きさが `size` で、4 枚のペインの文字・行の高さ・行番号の書式がその大きさにそろっているか。
+fn expect_font_size(controller: &WindowController, size: u8) -> Result<(), String> {
+    let font = controller.input_font();
+    let points = f64::from(size);
+    let height = text_style::line_height(points);
+    if (font.pointSize() - points).abs() > 0.01 || (controller.line_height() - height).abs() > 0.01
+    {
+        return Err(format!(
+            "文字の大きさが違う: 期待 {size}pt、実際 {}pt・行の高さ {}",
+            font.pointSize(),
+            controller.line_height()
+        ));
+    }
+    let digit = font.maximumAdvancement().width;
+    for side in SIDES {
+        let storages = [
+            ("入力", &*controller.input_pane(side).pane.storage),
+            ("差分", controller.diff_storage(side)),
+        ];
+        for (name, storage) in storages {
+            let length = storage.length();
+            let samples = [0, length / 2, length.saturating_sub(1)];
+            if length > 0
+                && let Some(at) = samples
+                    .into_iter()
+                    .find(|&at| ffi::appkit::font_at(storage, at).as_ref() != Some(&font))
+            {
+                return Err(format!(
+                    "{side:?} の{name}の {at} 文字目が今の大きさでない: {:?}",
+                    ffi::appkit::font_at(storage, at).map(|font| font.pointSize())
+                ));
+            }
+        }
+        let rulers = [
+            ("入力", &*controller.input_pane(side).gutter),
+            ("差分", controller.diff_gutter(side)),
+        ];
+        for (name, ruler) in rulers {
+            let (ruler_digit, ruler_height) = ruler.style_metrics();
+            if (ruler_digit - digit).abs() > 0.01 || (ruler_height - height).abs() > 0.01 {
+                return Err(format!(
+                    "{side:?} の{name}の行番号の書式が古い: 桁 {ruler_digit}・行 {ruler_height}"
+                ));
+            }
+        }
+        expect_input_rows(controller, side)?;
+    }
+    expect_tiled(controller)
+}
+
+/// `expect_font_size` に加えて、`LEFT` と `RIGHT` の差分の行番号・印・すき間がその大きさで並んでいるか。
+fn expect_font(controller: &WindowController, size: u8) -> Result<(), String> {
+    expect_font_size(controller, size)?;
+    expect_diff_rows(controller)
 }
 
 /// VoiceOver に頼んだ読み上げの文を残す（`crate::e2e::announced` から呼ばれる）。
@@ -378,7 +713,18 @@ fn expect_input_rows(controller: &WindowController, side: Side) -> Result<(), St
     let rows = input.gutter.visible_rows();
     let count = input.gutter.line_count().unwrap_or(0);
     let numbers: Vec<u32> = rows.iter().map(|row| row.number).collect();
-    if numbers != (1..=count).collect::<Vec<_>>() || rows.iter().any(|row| row.sign.is_some()) {
+    // 全行が表示に入るなら 1 行目から最終行まで、入らなければ表示の高さの分の行が続けて並ぶ。
+    let capacity =
+        (input.pane.scroll.contentView().bounds().size.height / controller.line_height()).floor();
+    let shown = f64::from(u32::try_from(numbers.len()).unwrap_or(u32::MAX));
+    let expected = if f64::from(count) <= capacity {
+        numbers == (1..=count).collect::<Vec<_>>()
+    } else {
+        numbers.windows(2).all(|pair| pair[1] == pair[0] + 1)
+            && numbers.last().is_some_and(|&last| last <= count)
+            && shown >= capacity
+    };
+    if !expected || rows.iter().any(|row| row.sign.is_some()) {
         return Err(format!(
             "{side:?} の入力の行番号が違う: {numbers:?}（行数 {count}）"
         ));

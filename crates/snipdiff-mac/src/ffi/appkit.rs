@@ -14,9 +14,9 @@ use objc2_app_kit::{
     NSStringDrawing as _, NSTextView, NSWindow, NSWindowStyleMask,
 };
 use objc2_foundation::{
-    MainThreadMarker, NSArray, NSAttributedString, NSAttributedStringKey, NSDictionary, NSNumber,
-    NSObject, NSObjectNSDelayedPerforming as _, NSPoint, NSRange, NSRect, NSSize, NSString,
-    NSValue,
+    MainThreadMarker, NSArray, NSAttributedString, NSAttributedStringKey, NSDictionary,
+    NSMutableAttributedString, NSNumber, NSObject, NSObjectNSDelayedPerforming as _, NSPoint,
+    NSRange, NSRect, NSSize, NSString, NSValue,
 };
 
 /// 標準のスタイル（タイトル・閉じる・しまう・拡大縮小）のウィンドウを作る。
@@ -184,13 +184,31 @@ pub(crate) fn attributed_string(
 }
 
 /// 文字列の `index` の文字に付いたフォント。レイアウトの後に読めば、フォントの置き換えの後の値になる。
-#[cfg(any(test, feature = "e2e-driver"))]
 pub(crate) fn font_at(string: &NSAttributedString, index: usize) -> Option<Retained<NSFont>> {
     // SAFETY: 属性が続く範囲は受け取らない（null を渡してよい引数）。キーは AppKit の定数。
     let value = unsafe {
         string.attribute_atIndex_effectiveRange(NSFontAttributeName, index, std::ptr::null_mut())
     }?;
     value.downcast::<NSFont>().ok()
+}
+
+/// 属性の並びのフォント。
+pub(crate) fn font_in(
+    attributes: &NSDictionary<NSAttributedStringKey, AnyObject>,
+) -> Option<Retained<NSFont>> {
+    // SAFETY: AppKit の定数を読むだけ。
+    let key = unsafe { NSFontAttributeName };
+    attributes.objectForKey(key)?.downcast::<NSFont>().ok()
+}
+
+/// 文字列の `range` の属性を、`attributes` だけにする。
+pub(crate) fn set_attributes(
+    string: &NSMutableAttributedString,
+    attributes: &NSDictionary<NSAttributedStringKey, AnyObject>,
+    range: NSRange,
+) {
+    // SAFETY: 属性は text_attributes で作ったもので、各キーの値はそのキーが求める型のオブジェクト。
+    unsafe { string.setAttributes_range(Some(attributes), range) };
 }
 
 /// `NSValue` の配列を `NSRange` の列にする。

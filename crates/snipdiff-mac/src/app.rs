@@ -19,7 +19,7 @@ use crate::chrome;
 use crate::ffi;
 use crate::ffi::sparkle::Updater;
 use crate::updater;
-use crate::window::WindowController;
+use crate::window::{PanelLayout, WindowController};
 
 /// `AppDelegate` が持つ状態。踏み台（`ffi/app_delegate.rs`）から渡される。
 pub(crate) struct AppState {
@@ -172,10 +172,74 @@ fn build_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
     language_item.setSubmenu(Some(&language_menu));
     view_menu.addItem(&language_item);
     view_menu.addItem(&NSMenuItem::separatorItem(mtm));
+    add_font_size(mtm, &view_menu);
+    view_menu.addItem(&NSMenuItem::separatorItem(mtm));
     add_change_navigation(mtm, &view_menu);
+    view_menu.addItem(&NSMenuItem::separatorItem(mtm));
+    view_menu.addItem(&menu_item(
+        mtm,
+        "差分パネルを最小化",
+        sel!(toggleDiffMinimized:),
+        "",
+    ));
+    view_menu.addItem(&menu_item(
+        mtm,
+        "差分を最大化",
+        sel!(toggleDiffMaximized:),
+        "",
+    ));
     add_submenu(mtm, &main_menu, &view_menu);
 
     main_menu
+}
+
+/// 表示 > 文字を大きく / 小さく / 標準の大きさに（設計書 13 章。現行の Chromium のズームの代わりに、
+/// 4 枚のペインの文字の大きさを変える）。
+///
+/// ⌘+ は US 配列では ⇧⌘= なので、⇧ なしの ⌘= もメニューに出さない項目で受ける（Chromium のズームと
+/// 同じ割り当て）。
+fn add_font_size(mtm: MainThreadMarker, menu: &NSMenu) {
+    menu.addItem(&menu_item(mtm, "文字を大きく", sel!(largerFontSize:), "+"));
+    let alternate = menu_item(mtm, "文字を大きく", sel!(largerFontSize:), "=");
+    alternate.setHidden(true);
+    alternate.setAllowsKeyEquivalentWhenHidden(true);
+    menu.addItem(&alternate);
+    menu.addItem(&menu_item(mtm, "文字を小さく", sel!(smallerFontSize:), "-"));
+    menu.addItem(&menu_item(
+        mtm,
+        "文字を標準の大きさに",
+        sel!(defaultFontSize:),
+        "0",
+    ));
+}
+
+/// 表示 > 文字を大きく / 小さく / 標準の大きさに。`None` は標準。
+pub(crate) fn resize_font(state: &AppState, larger: Option<bool>) {
+    if let Some(window) = state.window.get() {
+        window.resize_font(larger);
+    }
+}
+
+/// 表示 > 差分パネルを最小化 / 差分を最大化。
+pub(crate) fn toggle_diff_panel(state: &AppState, layout: PanelLayout) {
+    let Some(window) = state.window.get() else {
+        return;
+    };
+    match layout {
+        PanelLayout::DiffMinimized => window.toggle_diff_minimized(),
+        PanelLayout::DiffMaximized => window.toggle_diff_maximized(),
+        PanelLayout::Split => {}
+    }
+}
+
+/// 表示 > 差分パネルを最小化 / 差分を最大化 の印を付けるか（その畳み方になっているか）。
+pub(crate) fn panel_checked(state: &AppState, action: Sel) -> bool {
+    let layout = state
+        .window
+        .get()
+        .map_or(PanelLayout::Split, |window| window.panel_layout());
+    (action == sel!(toggleDiffMinimized:) && layout == PanelLayout::DiffMinimized)
+        || (action == sel!(toggleDiffMaximized:) && layout == PanelLayout::DiffMaximized)
 }
 
 /// 表示 > 次の変更 / 前の変更（設計書 13 章）。
@@ -324,7 +388,7 @@ pub(crate) fn swap_inputs(state: &AppState) {
 ///
 /// 貼り付けて置換はペーストボードに文字列があるときだけ、クリアと入替はどちらかの入力に文字が
 /// あるときだけ選べる（何も変わらない操作を取り消しに積まない）。次の変更 / 前の変更は、表示中の差分に
-/// 変更があるときだけ選べる。
+/// 変更があるときだけ選べる。文字の大きさは、変わらないとき（端の大きさ・標準のとき）は選べない。
 pub(crate) fn item_enabled(state: &AppState, action: Sel) -> bool {
     let Some(window) = state.window.get() else {
         return false;
@@ -334,6 +398,12 @@ pub(crate) fn item_enabled(state: &AppState, action: Sel) -> bool {
         window.focused_input().is_some() && has_string()
     } else if action == sel!(pasteReplaceSide:) {
         has_string()
+    } else if action == sel!(largerFontSize:) {
+        window.can_resize_font(true)
+    } else if action == sel!(smallerFontSize:) {
+        window.can_resize_font(false)
+    } else if action == sel!(defaultFontSize:) {
+        !window.has_default_font_size()
     } else if action == sel!(nextChange:) || action == sel!(previousChange:) {
         window.has_changes()
     } else if action == sel!(clearInputs:) || action == sel!(swapInputs:) {

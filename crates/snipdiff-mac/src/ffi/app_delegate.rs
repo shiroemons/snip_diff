@@ -12,6 +12,7 @@ use snipdiff_core::view::Direction;
 
 use super::{guarded, guarded_or};
 use crate::app::{self, AppState};
+use crate::window::PanelLayout;
 
 define_class!(
     // SAFETY:
@@ -52,6 +53,15 @@ define_class!(
                 if action == sel!(selectLanguage:) {
                     let checked = app::language_checked(self.ivars(), item.tag());
                     item.setState(if checked {
+                        NSControlStateValueOn
+                    } else {
+                        NSControlStateValueOff
+                    });
+                    return true;
+                }
+                // 差分パネルの最小化と最大化は、今その畳み方なら印を付ける（選ぶと元に戻す）。
+                if action == sel!(toggleDiffMinimized:) || action == sel!(toggleDiffMaximized:) {
+                    item.setState(if app::panel_checked(self.ivars(), action) {
                         NSControlStateValueOn
                     } else {
                         NSControlStateValueOff
@@ -124,6 +134,40 @@ define_class!(
         #[unsafe(method(swapInputs:))]
         fn swap_inputs(&self, _sender: Option<&AnyObject>) {
             guarded("swapInputs:", || app::swap_inputs(self.ivars()));
+        }
+
+        // SAFETY: 上のとおり。
+        #[unsafe(method(largerFontSize:))]
+        fn larger_font_size(&self, _sender: Option<&AnyObject>) {
+            guarded("largerFontSize:", || app::resize_font(self.ivars(), Some(true)));
+        }
+
+        // SAFETY: 上のとおり。
+        #[unsafe(method(smallerFontSize:))]
+        fn smaller_font_size(&self, _sender: Option<&AnyObject>) {
+            guarded("smallerFontSize:", || app::resize_font(self.ivars(), Some(false)));
+        }
+
+        // SAFETY: 上のとおり。
+        #[unsafe(method(defaultFontSize:))]
+        fn default_font_size(&self, _sender: Option<&AnyObject>) {
+            guarded("defaultFontSize:", || app::resize_font(self.ivars(), None));
+        }
+
+        // SAFETY: 上のとおり。
+        #[unsafe(method(toggleDiffMinimized:))]
+        fn toggle_diff_minimized(&self, _sender: Option<&AnyObject>) {
+            guarded("toggleDiffMinimized:", || {
+                app::toggle_diff_panel(self.ivars(), PanelLayout::DiffMinimized);
+            });
+        }
+
+        // SAFETY: 上のとおり。
+        #[unsafe(method(toggleDiffMaximized:))]
+        fn toggle_diff_maximized(&self, _sender: Option<&AnyObject>) {
+            guarded("toggleDiffMaximized:", || {
+                app::toggle_diff_panel(self.ivars(), PanelLayout::DiffMaximized);
+            });
         }
 
         // SAFETY: 上のとおり。

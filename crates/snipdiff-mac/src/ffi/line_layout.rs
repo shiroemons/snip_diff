@@ -6,6 +6,7 @@
 //!   同じ行のそろえ方（`fix_line`）を確かめるのに使う。
 //! - 差分ペインは `DiffLayoutManager` が自分のデリゲートとして同じ処理を呼ぶ。
 
+use std::cell::Cell;
 use std::ptr::NonNull;
 use std::rc::Rc;
 
@@ -26,7 +27,7 @@ use crate::text_style::LineMetrics;
 
 #[derive(Debug)]
 pub(crate) struct InputLayoutIvars {
-    metrics: LineMetrics,
+    metrics: Cell<LineMetrics>,
     painter: Rc<Painter>,
 }
 
@@ -59,7 +60,7 @@ define_class!(
             // SAFETY: AppKit が、この呼び出しの間だけ有効で、ほかから参照されない値のポインタを渡す。
             unsafe {
                 fix_line(
-                    self.ivars().metrics,
+                    self.ivars().metrics.get(),
                     || (0.0, 0.0),
                     fragment,
                     used,
@@ -96,7 +97,10 @@ impl InputLayoutDelegate {
         metrics: LineMetrics,
         painter: Rc<Painter>,
     ) -> Retained<Self> {
-        let this = Self::alloc(mtm).set_ivars(InputLayoutIvars { metrics, painter });
+        let this = Self::alloc(mtm).set_ivars(InputLayoutIvars {
+            metrics: Cell::new(metrics),
+            painter,
+        });
         // SAFETY: NSObject の init は引数なしで自身を返す。
         unsafe { msg_send![super(this), init] }
     }
@@ -172,4 +176,11 @@ pub(crate) unsafe fn fix_line(
         metrics.fix(spacing, fragment, used, baseline);
         true
     })
+}
+
+impl InputLayoutDelegate {
+    /// 文字の大きさを変えたときに、行の寸法を差し替える。レイアウトのやり直しは呼び出し側が頼む。
+    pub(crate) fn set_metrics(&self, metrics: LineMetrics) {
+        self.ivars().metrics.set(metrics);
+    }
 }

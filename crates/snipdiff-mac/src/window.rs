@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use dispatch2::DispatchQueue;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
-use objc2::{AnyThread as _, MainThreadOnly as _, Message as _};
+use objc2::{AnyThread as _, DefinedClass as _, MainThreadOnly as _, Message as _};
 use objc2_app_kit::{
     NSAutoresizingMaskOptions, NSBorderType, NSLayoutManager, NSPasteboard, NSScrollView,
     NSSplitView, NSSplitViewDividerStyle, NSTextContainer, NSTextInputClient as _, NSTextStorage,
@@ -23,10 +23,14 @@ use snipdiff_core::engine::{Delivery, Engine, Generation};
 use snipdiff_core::highlight::{
     EditWindow, HighlightRequest, HighlightResult, Language, PaneStyles,
 };
-use snipdiff_core::session::{Command, Defaults, Effect, Session};
+use snipdiff_core::session::{
+    Command, Defaults, Effect, FONT_SIZE_MAX, FONT_SIZE_MIN, Options, Session,
+};
 use snipdiff_core::status::{DiffStatus, UPDATING_AFTER};
 use snipdiff_core::text::{self, Eol};
-use snipdiff_core::view::{Anchor, Direction, Hunk, Side, announcement, diff_pane, step};
+use snipdiff_core::view::{
+    Anchor, Direction, DrawOptions, Hunk, Side, announcement, diff_pane, step,
+};
 
 use crate::chrome::{INPUT_BAR_HEIGHT, InputBar, SIDES, STATUS_BAR_HEIGHT, StatusBar, Toolbar};
 use crate::colors::Palette;
@@ -42,10 +46,10 @@ use crate::ffi::text_view::{EdgeGaps, SnipTextView};
 use crate::gutter::{self, Gutter};
 use crate::highlight::{HighlightWorker, Painter, StyleColors};
 use crate::input;
-use crate::text_style::{self, TextStyle};
+use crate::text_style::TextStyle;
 
 /// 差分パネルの初期の高さ（現行の `usePanelResize` と同じ）。
-const DIFF_PANEL_HEIGHT: f64 = 350.0;
+pub(crate) const DIFF_PANEL_HEIGHT: f64 = 350.0;
 
 thread_local! {
     /// メインスレッドのウィンドウ。ワーカーの結果（メインキューで届く）とスクロールの通知（ブロック）は、
@@ -159,6 +163,27 @@ impl TextPane {
             self.view.setNeedsDisplayInRect(self.view.visibleRect());
         }
     }
+
+    /// 全文の書式と、これから入れる文字の書式を `style` にする。属性だけの編集なので、入力の変更の
+    /// 通知（文字の編集だけを見る）も取り消しの登録も起きない。
+    fn restyle(&self, style: &TextStyle) {
+        let storage = &self.storage;
+        storage.beginEditing();
+        ffi::appkit::set_attributes(
+            storage,
+            &style.attributes,
+            NSRange::new(0, storage.length()),
+        );
+        storage.endEditing();
+        self.view.setDefaultParagraphStyle(Some(&style.paragraph));
+        ffi::appkit::set_typing_attributes(&self.view, &style.attributes);
+    }
+
+    /// 表示の上端の行（小数）と、本文の左端の位置。書式を変えた後に同じ所を見せるために読む。
+    fn viewpoint(&self, style: &TextStyle) -> (f64, f64) {
+        let top = self.scroll.contentView().bounds().origin.y - self.view.textContainerOrigin().y;
+        (top / style.metrics.height, gutter::text_left(&self.scroll))
+    }
 }
 
 fn configure_text_view(view: &SnipTextView, style: &TextStyle, editable: bool) {
@@ -205,8 +230,8 @@ pub(crate) struct InputPane {
     /// 行番号のガター。
     pub(crate) gutter: Retained<GutterRuler>,
     /// AppKit のデリゲートは弱参照なので、ここで持つ（テキストとレイアウトのデリゲート）。
-    _delegate: Retained<InputDelegate>,
-    _layout_delegate: Retained<InputLayoutDelegate>,
+    delegate: Retained<InputDelegate>,
+    layout_delegate: Retained<InputLayoutDelegate>,
     /// スクロールの通知の受け取り（表示範囲が変わったらハイライトを送り直す）。
     _scroll_observer: BoundsObserver,
 }
@@ -255,10 +280,38 @@ impl InputPane {
             pane,
             bar: InputBar::new(mtm, side),
             gutter,
-            _delegate: delegate,
-            _layout_delegate: layout_delegate,
+            delegate,
+            layout_delegate,
             _scroll_observer: scroll_observer,
         }
+    }
+
+    /// 文字の大きさかタブ幅を変えた。行の寸法・書式・行番号を差し替え、見えていた行と本文の左端の桁を
+    /// 保つ。変換中の文字は先に確定する（変換中の下線も文字の属性なので、全文の書式を付け直すと消える）。
+    fn restyle(&self, old: &TextStyle, new: &TextStyle) {
+        let pane = &self.pane;
+        input::commit_marked_text(&pane.view);
+        let (top, left) = pane.viewpoint(old);
+        let left = left * new.digit_width / old.digit_width;
+        self.layout_delegate.set_metrics(new.metrics);
+        *self.delegate.ivars().typing_attributes.borrow_mut() = new.attributes.clone();
+        pane.restyle(new);
+        self.gutter.set_style(new);
+        let clip = pane.scroll.contentView();
+        let y = top * new.metrics.height;
+        // 非連続レイアウトでは、まだレイアウトしていない所の文書の高さが推定のままなので、移動先の
+        // 1 画面をレイアウトしてから動かす。
+        pane.layout.ensureLayoutForBoundingRect_inTextContainer(
+            NSRect::new(
+                NSPoint::new(0.0, y),
+                NSSize::new(1.0, clip.bounds().size.height),
+            ),
+            &pane.container,
+        );
+        pane.view.scrollPoint(NSPoint::new(
+            left - clip.contentInsets().left,
+            y + pane.view.textContainerOrigin().y,
+        ));
     }
 }
 
@@ -288,7 +341,10 @@ impl DiffPane {
                 Rc::new(PaneRender::empty(side)),
                 Rc::clone(palette),
                 style.metrics,
-                diff_view::DEFAULT_DRAW_OPTIONS,
+                DrawOptions {
+                    tab_size: style.tab_size,
+                    ..diff_view::DEFAULT_DRAW_OPTIONS
+                },
                 Rc::clone(&painter),
             ),
         );
@@ -332,12 +388,7 @@ impl DiffPane {
         self.layout.set_render(Rc::clone(&new));
         // 文書の端のすき間はテキストビューの余白で取る（`PaneRender::edge_rows`）。テキストの差し替えの
         // 後で決め直すビューの高さに入るよう、差し替えより先に変える。
-        let (top, bottom) = new.edge_rows();
-        let row = style.metrics.height;
-        self.pane.view.set_edge_gaps(EdgeGaps {
-            top: f64::from(top) * row,
-            bottom: f64::from(bottom) * row,
-        });
+        self.set_edge_gaps(&new, style);
         if let Some(edit) = &update.text_edit {
             let replacement = ffi::appkit::attributed_string(
                 &new.text[edit.new_range.clone()],
@@ -367,6 +418,30 @@ impl DiffPane {
         // 行番号と印も同じ表示モデルから描くので、同じ条件で描き直す。
         self.gutter.render_changed(changed);
         changed
+    }
+
+    /// 文書の端のすき間の高さを、表示モデルの段数と行の高さで決める。
+    fn set_edge_gaps(&self, render: &PaneRender, style: &TextStyle) {
+        let (top, bottom) = render.edge_rows();
+        let row = style.metrics.height;
+        self.pane.view.set_edge_gaps(EdgeGaps {
+            top: f64::from(top) * row,
+            bottom: f64::from(bottom) * row,
+        });
+    }
+
+    /// 文字の大きさかタブ幅を変えた。行の寸法・すき間・書式・行番号を差し替え、見えていた段と本文の
+    /// 左端の桁を保つ。
+    fn restyle(&self, old: &TextStyle, new: &TextStyle) {
+        let top = self.top_row();
+        let left = gutter::text_left(&self.pane.scroll) * new.digit_width / old.digit_width;
+        self.layout.set_metrics(new.metrics, new.tab_size);
+        self.set_edge_gaps(&self.layout.render(), new);
+        self.pane.restyle(new);
+        self.gutter.set_style(new);
+        if let Some(top) = top {
+            self.scroll_to_row(top, left);
+        }
     }
 
     /// 段 `row` の行が表示の中にあれば縦はそのままにし、なければその段が表示の中央に来るように
@@ -443,7 +518,12 @@ pub(crate) struct ApplyReport {
 #[derive(Debug)]
 pub(crate) struct WindowController {
     window: Retained<NSWindow>,
-    style: TextStyle,
+    /// 文字の大きさを変えると丸ごと差し替える。AppKit を呼ぶ間は `Rc` の複製を使う。
+    style: RefCell<Rc<TextStyle>>,
+    /// 上の入力と下の差分パネルを分ける仕切り（上が 0 番、下が 1 番）。
+    panels: Retained<NSSplitView>,
+    /// 差分パネルを最小化か最大化から戻すときの高さ。
+    diff_panel_height: Cell<f64>,
     // 入力のデリゲートは AppKit からは弱参照なので、ペインごと持ち続ける。
     before: InputPane,
     after: InputPane,
@@ -519,10 +599,9 @@ impl WindowController {
     /// ワーカーのスレッドを作れなかったときは、そのエラーを返す。
     pub(crate) fn new(mtm: MainThreadMarker, window: Retained<NSWindow>) -> io::Result<Rc<Self>> {
         let engine = Engine::spawn("snipdiff-diff", compute::compute, deliver)?;
-        let style = TextStyle::new(
-            text_style::DEFAULT_FONT_SIZE,
-            diff_view::DEFAULT_DRAW_OPTIONS.tab_size,
-        );
+        // 設定ファイルの読み込み（段階 3）までは、現行の初期の既定値で始める。
+        let session = Session::new(&Defaults::default());
+        let style = style_for(session.options());
         let palette = Rc::new(Palette::new());
         let colors = Rc::new(StyleColors::default());
         // 中身はツールバーを除いた大きさで組み立てるので、先に付ける。付けるとタイトルバーがツールバーに
@@ -553,7 +632,7 @@ impl WindowController {
             );
             let original = DiffPane::new(mtm, &style, &palette, &colors, Side::Original);
             let modified = DiffPane::new(mtm, &style, &palette, &colors, Side::Modified);
-            let content = layout(
+            let (content, panels) = layout(
                 mtm,
                 &window,
                 [&before, &after],
@@ -564,7 +643,9 @@ impl WindowController {
             window.makeFirstResponder(Some(&before.pane.view));
             Self {
                 window,
-                style,
+                style: RefCell::new(Rc::new(style)),
+                panels,
+                diff_panel_height: Cell::new(DIFF_PANEL_HEIGHT),
                 before,
                 after,
                 original,
@@ -577,8 +658,7 @@ impl WindowController {
                 submitted: Cell::new(Generation(0)),
                 displayed: Cell::new(Generation(0)),
                 syncing: Cell::new(false),
-                // 設定ファイルの読み込み（段階 3）までは、現行の初期の既定値で始める。
-                session: RefCell::new(Session::new(&Defaults::default())),
+                session: RefCell::new(session),
                 highlight: Highlighting {
                     worker: HighlightWorker::new(deliver_highlight),
                     latest: RefCell::new([None, None]),
@@ -722,6 +802,120 @@ impl WindowController {
         })
     }
 
+    /// 今の文字の書式。
+    fn style(&self) -> Rc<TextStyle> {
+        Rc::clone(&self.style.borrow())
+    }
+
+    /// 文字の大きさかタブ幅が変わった（設計書 13 章の表示メニュー）。4 枚のペインと行番号の書式を
+    /// 差し替える。折り返しはまだないので、設定の `word_wrap` は読まない。
+    fn relayout(&self) {
+        let new = Rc::new(style_for(self.session.borrow().options()));
+        let old = self.style.replace(Rc::clone(&new));
+        for side in SIDES {
+            self.input_pane(side).restyle(&old, &new);
+        }
+        // 差分ペインはそれぞれ見えていた段を保ち、最後に右を左に合わせる。途中で同期が走ると、
+        // まだ古い寸法の相手を新しい寸法で動かしてしまうので止めておく。
+        let syncing = self.syncing.replace(true);
+        for side in SIDES {
+            self.diff_pane(side).restyle(&old, &new);
+        }
+        self.syncing.set(syncing);
+        self.sync_scroll(Side::Original);
+    }
+
+    /// 文字を大きく / 小さくできるか（表示メニューの項目を選べるか）。
+    pub(crate) fn can_resize_font(&self, larger: bool) -> bool {
+        let size = self.session.borrow().options().font_size;
+        if larger {
+            size < FONT_SIZE_MAX
+        } else {
+            size > FONT_SIZE_MIN
+        }
+    }
+
+    /// 文字の大きさが標準か。
+    pub(crate) fn has_default_font_size(&self) -> bool {
+        self.session.borrow().options().font_size == default_font_size()
+    }
+
+    /// 表示 > 文字を大きく / 小さく / 標準の大きさ。`None` は標準。
+    pub(crate) fn resize_font(&self, larger: Option<bool>) {
+        let command = match larger {
+            Some(true) => Command::LargerFont,
+            Some(false) => Command::SmallerFont,
+            None => Command::SetFontSize(default_font_size()),
+        };
+        self.run(command, &[]);
+    }
+
+    /// 差分パネルの畳み方。仕切りの位置から読むので、利用者が仕切りを動かして畳んだときも合う。
+    pub(crate) fn panel_layout(&self) -> PanelLayout {
+        let subviews = self.panels.subviews();
+        let collapsed = |index| {
+            subviews
+                .iter()
+                .nth(index)
+                .is_some_and(|view| view.frame().size.height < 1.0)
+        };
+        if collapsed(1) {
+            PanelLayout::DiffMinimized
+        } else if collapsed(0) {
+            PanelLayout::DiffMaximized
+        } else {
+            PanelLayout::Split
+        }
+    }
+
+    /// 表示 > 差分パネルを最小化（設計書 9 章）。最小化しているなら元の高さに戻す。
+    pub(crate) fn toggle_diff_minimized(&self) {
+        if self.panel_layout() == PanelLayout::DiffMinimized {
+            self.restore_panels();
+            return;
+        }
+        self.remember_diff_height();
+        let thickness = self.panels.dividerThickness();
+        self.panels
+            .setPosition_ofDividerAtIndex(self.panels.frame().size.height - thickness, 0);
+        // 畳んだペインにキーボードの入力を残さない。
+        if self.focused_diff().is_some() {
+            self.window.makeFirstResponder(Some(&self.before.pane.view));
+        }
+    }
+
+    /// 表示 > 差分を最大化（設計書 9 章）。入力側を畳む。最大化しているなら元の高さに戻す。
+    pub(crate) fn toggle_diff_maximized(&self) {
+        if self.panel_layout() == PanelLayout::DiffMaximized {
+            self.restore_panels();
+            return;
+        }
+        self.remember_diff_height();
+        self.panels.setPosition_ofDividerAtIndex(0.0, 0);
+        if self.focused_input().is_some() {
+            self.window
+                .makeFirstResponder(Some(&self.modified.pane.view));
+        }
+    }
+
+    /// 畳む前の差分パネルの高さを覚える。どちらかを畳んでいるときは、畳む前の値を残す。
+    fn remember_diff_height(&self) {
+        if self.panel_layout() != PanelLayout::Split {
+            return;
+        }
+        if let Some(diffs) = self.panels.subviews().lastObject() {
+            self.diff_panel_height.set(diffs.frame().size.height);
+        }
+    }
+
+    /// 差分パネルを、畳む前の高さに戻す。ウィンドウが縮んで入らないときは、入る高さまでにする。
+    fn restore_panels(&self) {
+        let available = self.panels.frame().size.height - self.panels.dividerThickness();
+        let height = self.diff_panel_height.get().min(available);
+        self.panels
+            .setPosition_ofDividerAtIndex(available - height, 0);
+    }
+
     /// 表示中の差分に変更があるか（次の変更 / 前の変更を選べるか）。
     pub(crate) fn has_changes(&self) -> bool {
         !self.navigation.borrow().hunks.is_empty()
@@ -733,6 +927,10 @@ impl WindowController {
     /// 動かすのはキーボードの入力を受けている差分ペインで、どちらでもなければ右（変更後）にする。
     /// その側に行のないまとまりでは、すき間の直後の行にカーソルを置く。
     pub(crate) fn go_to_change(&self, direction: Direction) {
+        // 最小化した差分パネルでは移った先が見えないので、元の高さに戻す。
+        if self.panel_layout() == PanelLayout::DiffMinimized {
+            self.restore_panels();
+        }
         let side = self.focused_diff().unwrap_or(Side::Modified);
         let pane = self.diff_pane(side);
         let caret = pane.pane.view.selectedRange().location;
@@ -803,8 +1001,9 @@ impl WindowController {
                     }
                 }
                 Effect::Rehighlight => self.rehighlight(),
-                // 文字の大きさ・タブ幅・折り返し・印の描き方を変えるコマンドは、まだ送る所がない。
-                Effect::Relayout | Effect::Redraw => {
+                Effect::Relayout => self.relayout(),
+                // 空白・制御文字・Unicode の印の描き方を変えるコマンドは、まだ送る所がない。
+                Effect::Redraw => {
                     crate::diag::log!("まだ実行できない依頼: {effect:?}");
                 }
             }
@@ -915,7 +1114,7 @@ impl WindowController {
         if current.length() == units.len() && ffi::appkit::copy_utf16(&current) == units {
             return;
         }
-        let replacement = ffi::appkit::attributed_string(units, &self.style.attributes);
+        let replacement = ffi::appkit::attributed_string(units, &self.style().attributes);
         input::replace_all(&pane.view, &pane.storage, &replacement);
     }
 
@@ -1142,6 +1341,7 @@ impl WindowController {
             timings,
         } = output;
         let (original_model, modified_model) = model.into_panes();
+        let style = self.style();
         let redrawn = [
             self.original.show(
                 PaneRender {
@@ -1149,7 +1349,7 @@ impl WindowController {
                     text: original.text,
                     index: original.index,
                 },
-                &self.style,
+                &style,
             ),
             self.modified.show(
                 PaneRender {
@@ -1157,7 +1357,7 @@ impl WindowController {
                     text: modified.text,
                     index: modified.index,
                 },
-                &self.style,
+                &style,
             ),
         ];
         // ハイライトの結果は入力の版で持つので、新しい世代のテキストとの位置の対応を作り直す。
@@ -1241,14 +1441,27 @@ impl WindowController {
         self.diff_pane(side).top_row()
     }
 
+    /// 差分ペインのテキスト。
+    pub(crate) fn diff_storage(&self, side: Side) -> &NSTextStorage {
+        &self.diff_pane(side).pane.storage
+    }
+
+    /// 差分パネルの今の高さ。
+    pub(crate) fn diff_panel_frame_height(&self) -> f64 {
+        self.panels
+            .subviews()
+            .lastObject()
+            .map_or(0.0, |diffs| diffs.frame().size.height)
+    }
+
     /// 全ペインで共通の行の高さ。
     pub(crate) fn line_height(&self) -> f64 {
-        self.style.metrics.height
+        self.style().metrics.height
     }
 
     /// 入力の文字に付けるフォント。
-    pub(crate) fn input_font(&self) -> &objc2_app_kit::NSFont {
-        &self.style.font
+    pub(crate) fn input_font(&self) -> Retained<objc2_app_kit::NSFont> {
+        self.style().font.clone()
     }
 
     /// その側のコピーの改行コード（入力ペイン, 差分ペイン）。
@@ -1367,14 +1580,14 @@ fn deliver(delivery: Delivery<SideBySideDiff>) {
 }
 
 /// 上下に入力と差分パネル、それぞれの中は左右に Before と After を並べる。入力ペインの上には細いバー、
-/// いちばん下にはステータスバーを置く。
+/// いちばん下にはステータスバーを置く。入力と差分パネルを分ける仕切りのビューも返す。
 fn layout(
     mtm: MainThreadMarker,
     window: &NSWindow,
     inputs: [&InputPane; 2],
     diffs: [&DiffPane; 2],
     status_bar: &NSView,
-) -> Retained<NSView> {
+) -> (Retained<NSView>, Retained<NSSplitView>) {
     let bounds = window
         .contentView()
         .map_or(NSRect::ZERO, |content| content.bounds());
@@ -1416,7 +1629,7 @@ fn layout(
     );
     root.addSubview(&split);
     root.addSubview(status_bar);
-    root
+    (root, split)
 }
 
 /// `bar` を上に、`content` をその下に重ねた 1 枚のビュー。大きさが変わっても、バーの高さは変えない。
@@ -1473,6 +1686,28 @@ fn deliver_highlight(result: HighlightResult) {
             with_current(|controller| controller.highlight_received(result));
         });
     });
+}
+
+/// 上の入力と下の差分パネルの畳み方（表示メニューの最小化と最大化）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PanelLayout {
+    /// 両方を出している。
+    Split,
+    /// 差分パネルを畳んでいる。
+    DiffMinimized,
+    /// 入力側を畳み、差分パネルだけを出している。
+    DiffMaximized,
+}
+
+/// 設定の文字の大きさとタブ幅の書式。
+fn style_for(options: &Options) -> TextStyle {
+    TextStyle::new(f64::from(options.font_size), u32::from(options.tab_size))
+}
+
+/// 表示 > 文字を標準の大きさに で戻す大きさ。設定ファイルの読み込み（段階 3）までは、現行の初期の
+/// 既定値にする。
+fn default_font_size() -> u8 {
+    Defaults::default().options.font_size
 }
 
 /// 左右の配列の添字（`SIDES` の並びと同じ）。

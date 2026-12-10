@@ -3,7 +3,7 @@
 //! 行の前のすき間を段落の前後の間隔で入れ、行の背景・文字範囲・すき間の斜線・空白の印を描く。
 //! 踏み台だけを置き、中身は `crate::diff_view` に渡す。
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ptr::{self, NonNull};
 use std::rc::Rc;
 
@@ -28,8 +28,9 @@ pub(crate) struct DiffLayoutIvars {
     /// 表示中の世代の表示のデータ。世代ごとに `Rc` を丸ごと差し替える。
     render: RefCell<Rc<PaneRender>>,
     palette: Rc<Palette>,
-    metrics: LineMetrics,
-    options: DrawOptions,
+    /// 行の寸法。文字の大きさを変えると差し替える。
+    metrics: Cell<LineMetrics>,
+    options: Cell<DrawOptions>,
     /// ハイライトの色。描く直前に引く。
     painter: Rc<Painter>,
 }
@@ -45,8 +46,8 @@ impl DiffLayoutIvars {
         Self {
             render: RefCell::new(render),
             palette,
-            metrics,
-            options,
+            metrics: Cell::new(metrics),
+            options: Cell::new(options),
             painter,
         }
     }
@@ -78,7 +79,7 @@ define_class!(
                 let rows = self
                     .render()
                     .gap_rows_before(layout.characterIndexForGlyphAtIndex(glyph));
-                f64::from(rows) * self.ivars().metrics.height
+                f64::from(rows) * self.ivars().metrics.get().height
             })
         }
 
@@ -93,7 +94,7 @@ define_class!(
                 let rows = self
                     .render()
                     .gap_rows_after(layout.characterIndexForGlyphAtIndex(glyph));
-                f64::from(rows) * self.ivars().metrics.height
+                f64::from(rows) * self.ivars().metrics.get().height
             })
         }
 
@@ -133,7 +134,7 @@ define_class!(
             if glyphs.length == 0 {
                 false
             } else {
-                let metrics = self.ivars().metrics;
+                let metrics = self.ivars().metrics.get();
                 // 差分ビューは折り返さないので、行の矩形 1 つが表示行 1 行にあたる。前後の間隔は、
                 // 段落の前後の間隔のメソッドと同じすき間の段数から求める。
                 let spacing = || {
@@ -210,6 +211,17 @@ impl DiffLayoutManager {
         *self.ivars().render.borrow_mut() = render;
     }
 
+    /// 文字の大きさかタブ幅を変えたときに、行の寸法とタブ幅を差し替える。レイアウトのやり直しは
+    /// 呼び出し側が頼む。
+    pub(crate) fn set_metrics(&self, metrics: LineMetrics, tab_size: u32) {
+        let ivars = self.ivars();
+        ivars.metrics.set(metrics);
+        ivars.options.set(DrawOptions {
+            tab_size,
+            ..ivars.options.get()
+        });
+    }
+
     /// 表示中の世代。借用はここで手放し、AppKit を呼ぶ間は `Rc` の複製を使う。
     pub(crate) fn render(&self) -> Rc<PaneRender> {
         Rc::clone(&self.ivars().render.borrow())
@@ -228,7 +240,7 @@ impl DiffLayoutManager {
             layout: self,
             container: &container,
             origin,
-            line_height: self.ivars().metrics.height,
+            line_height: self.ivars().metrics.get().height,
         }))
     }
 
@@ -271,7 +283,7 @@ impl DiffLayoutManager {
             draw(&DrawContext {
                 geometry,
                 palette: &ivars.palette,
-                options: ivars.options,
+                options: ivars.options.get(),
                 view_width,
                 drawing,
             });
