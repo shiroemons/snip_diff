@@ -8,7 +8,7 @@
 // Rust 版は jsdiff に上限（maxEditLength 4,096 と作業量の上限）を付け、超えた文字の変更を粗く塗る（設計書 3 章）。
 // Rust の試験は、jsdiff との一致を上限なしで確かめ、製品の上限でも同じ結果になることを確かめる。上限に当たる
 // 入力は large-replace（置換の文字の変更が 1 つにまとまる）だけで、Rust の試験の OVER_DEFAULT_LIMITS に名前を挙げる。
-// 見えない文字は必ず \u{...} で書く。
+// 見えない文字は必ず \u{...} で書く。ただし孤立サロゲートは \uD83D の形で書く（biome が \u{D83D} を構文エラーにするため）。
 
 import { cases } from './cases.mjs';
 
@@ -59,16 +59,16 @@ export const compactCases = [
       'x\u{1F600}y',
       'same-high \u{1F600}\u{1F600} end',
       'tail \u{1F600}',
-      'lone \u{D83D}x',
+      'lone \uD83Dx',
       'ab',
       'x\u{1F600}\u{1F601}y',
     ],
     modified: [
-      'x\u{D83D}y',
+      'x\uD83Dy',
       'same-high \u{1F600}\u{1F601} end',
       'tail \u{1F64F}',
-      'lone \u{D83D}y',
-      'a\u{D83D}b',
+      'lone \uD83Dy',
+      'a\uD83Db',
       'x\u{1F601}\u{1F600}y',
     ],
   },
@@ -81,13 +81,15 @@ export const compactCases = [
   },
   {
     name: 'empty-lines-without-char-changes',
-    description: '文字の変更のない変更（行の追加・削除だけ）に空行を含む。空行は行全体を薄く塗る印になる',
+    description:
+      '文字の変更のない変更（行の追加・削除だけ）に空行を含む。空行は行全体を薄く塗る印になる',
     original: ['head', 'a', '', 'b', 'middle', 'x', '', '', 'y', 'tail'],
     modified: ['head', 'middle', 'p', '', 'q', '', 'tail'],
   },
   {
     name: 'multi-line-char-changes',
-    description: '複数行にまたがる文字の変更（途中の空行は範囲から除く）と、行の途中から次の行の途中まで',
+    description:
+      '複数行にまたがる文字の変更（途中の空行は範囲から除く）と、行の途中から次の行の途中まで',
     original: ['start', 'one two', '', 'three four', 'end', 'foo bar', 'baz qux'],
     modified: ['start', 'one', 'end', 'foo baz', 'bar qux'],
   },

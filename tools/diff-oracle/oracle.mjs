@@ -25,7 +25,10 @@ import { Range } from 'monaco-editor/esm/vs/editor/common/core/range.js';
 import { DynamicProgrammingDiffing } from 'monaco-editor/esm/vs/editor/common/diff/defaultLinesDiffComputer/algorithms/dynamicProgrammingDiffing.js';
 import { MyersDiffAlgorithm } from 'monaco-editor/esm/vs/editor/common/diff/defaultLinesDiffComputer/algorithms/myersDiffAlgorithm.js';
 import { DefaultLinesDiffComputer } from 'monaco-editor/esm/vs/editor/common/diff/defaultLinesDiffComputer/defaultLinesDiffComputer.js';
-import { DetailedLineRangeMapping, RangeMapping } from 'monaco-editor/esm/vs/editor/common/diff/rangeMapping.js';
+import {
+  DetailedLineRangeMapping,
+  RangeMapping,
+} from 'monaco-editor/esm/vs/editor/common/diff/rangeMapping.js';
 import { PieceTreeTextBufferBuilder } from 'monaco-editor/esm/vs/editor/common/model/pieceTreeTextBuffer/pieceTreeTextBufferBuilder.js';
 import { TextModel } from 'monaco-editor/esm/vs/editor/common/model/textModel.js';
 import { errorHandler } from 'monaco-editor/esm/vs/base/common/errors.js';
@@ -227,8 +230,10 @@ function normalizeChanges(changes, original, modified) {
       new DetailedLineRangeMapping(
         c.original,
         c.modified,
-        c.innerChanges ? c.innerChanges.map((i) => normalizeRangeMapping(i, original, modified)) : undefined,
-      ),
+        c.innerChanges
+          ? c.innerChanges.map((i) => normalizeRangeMapping(i, original, modified))
+          : undefined
+      )
   );
 }
 
@@ -367,7 +372,7 @@ function compactDecorations(lineChanges, originalModel, modifiedModel) {
         lineChange.originalStartLineNumber,
         lineChange.originalEndLineNumber,
         'compact-diff-delete',
-        'compact-diff-empty-line-delete',
+        'compact-diff-empty-line-delete'
       );
       pushWholeLines(
         modifiedDecorations,
@@ -375,7 +380,7 @@ function compactDecorations(lineChanges, originalModel, modifiedModel) {
         lineChange.modifiedStartLineNumber,
         lineChange.modifiedEndLineNumber,
         'compact-diff-insert',
-        'compact-diff-empty-line-insert',
+        'compact-diff-empty-line-insert'
       );
       continue;
     }
@@ -385,14 +390,14 @@ function compactDecorations(lineChanges, originalModel, modifiedModel) {
         charChange.originalStartLineNumber,
         charChange.originalStartColumn,
         charChange.originalEndLineNumber,
-        charChange.originalEndColumn,
+        charChange.originalEndColumn
       );
       const modifiedText = getTextFromModel(
         modifiedModel,
         charChange.modifiedStartLineNumber,
         charChange.modifiedStartColumn,
         charChange.modifiedEndLineNumber,
-        charChange.modifiedEndColumn,
+        charChange.modifiedEndColumn
       );
       const charDiffs = diffChars(originalText, modifiedText);
       let originalOffset = 0;
@@ -406,7 +411,7 @@ function compactDecorations(lineChanges, originalModel, modifiedModel) {
             charChange.originalStartColumn,
             originalOffset,
             part.value.length,
-            'compact-diff-delete',
+            'compact-diff-delete'
           );
         }
         if (part.added) {
@@ -417,7 +422,7 @@ function compactDecorations(lineChanges, originalModel, modifiedModel) {
             charChange.modifiedStartColumn,
             modifiedOffset,
             part.value.length,
-            'compact-diff-insert',
+            'compact-diff-insert'
           );
         }
         if (!part.added) {
@@ -454,7 +459,10 @@ function buildCompactFixture(c) {
     input: c.generator
       ? { generator: c.generator }
       : { original: original.map(encodeLine), modified: modified.map(encodeLine) },
-    results: c.options.map((options) => ({ options, ...computeCompact(original, modified, options) })),
+    results: c.options.map((options) => ({
+      options,
+      ...computeCompact(original, modified, options),
+    })),
   };
 }
 
@@ -656,7 +664,9 @@ function checkFixtures(dir, fixtures) {
       continue;
     }
     if (!isDeepStrictEqual(actual, JSON.parse(JSON.stringify(value)))) {
-      process.stderr.write(`${path}: Monaco の今の出力と違う。fixtures か compact-fixtures で作り直す\n`);
+      process.stderr.write(
+        `${path}: Monaco の今の出力と違う。fixtures か compact-fixtures で作り直す\n`
+      );
       failed++;
     }
   }
@@ -705,7 +715,7 @@ switch (command) {
     break;
   default:
     process.stderr.write(
-      '使い方: node oracle.mjs fixtures <dir> | check <dir> | diff | compact-fixtures <dir> | compact-check <dir> | compact\n',
+      '使い方: node oracle.mjs fixtures <dir> | check <dir> | diff | compact-fixtures <dir> | compact-check <dir> | compact\n'
     );
     process.exitCode = 2;
 }
