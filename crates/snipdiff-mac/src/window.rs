@@ -32,8 +32,9 @@ use snipdiff_core::status::{DiffStatus, UPDATING_AFTER};
 use snipdiff_core::text::{self, Eol};
 use snipdiff_core::unicode::{PaneMarks, UnicodeScan};
 use snipdiff_core::view::{
-    Anchor, Direction, FoldState, Hunk, Layout, OverviewSpan, Projection, REVEAL_LINES, Side,
-    SideText, UnchangedRegion, announcement, diff_pane, overview_spans, project, step,
+    Anchor, Direction, FoldState, Hunk, Layout, LineMap, OverviewSpan, PaneModel, Projection,
+    REVEAL_LINES, Side, SideText, UnchangedRegion, announcement, diff_pane, map_range, map_row,
+    overview_spans, project, step,
 };
 
 use crate::chrome::{
@@ -445,6 +446,43 @@ struct DiffPane {
     _scroll_observer: BoundsObserver,
 }
 
+/// 差分ペインに新しい世代を表示した結果。
+#[derive(Clone, Copy, Debug)]
+struct Shown {
+    /// 描き直しを頼んだか。
+    redrawn: bool,
+    /// テキストが変わったか。
+    text_changed: bool,
+    /// 表示の上端の段。幾何が読めなければ `None`。
+    top: Option<ShownTop>,
+}
+
+/// 表示の上端の段（小数）を、新しい世代へ写した値。
+#[derive(Clone, Copy, Debug)]
+struct ShownTop {
+    /// 新しい世代の段。段の中の位置（小数部）は古い世代と同じ。
+    row: f64,
+    /// 写した段が古い世代の段と違うか（同じならスクロールし直さない）。
+    moved: bool,
+}
+
+/// 上端の段（小数）を新しい世代へ写す。
+fn map_top(map: &LineMap, old: &PaneModel, new: &PaneModel, top: f64) -> ShownTop {
+    let top = top.max(0.0);
+    let whole = top.floor();
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "0 以上に丸めた段の小数部を捨てる。段の数は u32 に収まる"
+    )]
+    let row = whole as u32;
+    let mapped = map_row(map, old, new, row);
+    ShownTop {
+        row: f64::from(mapped) + (top - whole),
+        moved: mapped != row,
+    }
+}
+
 impl DiffPane {
     fn new(
         mtm: MainThreadMarker,
@@ -498,9 +536,13 @@ impl DiffPane {
     }
 
     /// 新しい世代を表示する。変わった行だけを差し替え、すき間と装飾が変わった行を描き直す
-    /// （設計書 4 章の差し替えの取り決め）。描き直しを頼んだら真を返す。
-    fn show(&self, new: PaneRender, style: &TextStyle) -> bool {
+    /// （設計書 4 章の差し替えの取り決め）。`remap` なら、選択を新しい世代の同じ行と列へ写し、上端の段も
+    /// 写して返す。表示の形を変えたときはペインのテキストの作りが変わり、行の対応に意味がないので写さない。
+    fn show(&self, new: PaneRender, style: &TextStyle, remap: bool) -> Shown {
         let old = self.layout.render();
+        // 上端の段は古い世代の幾何で読むので、世代を入れ替える前に読む。
+        let old_top = remap.then(|| self.top_row()).flatten();
+        let selection = self.pane.view.selectedRange();
         let update = diff_pane(&old.model, old.pane_text(), &new.model, new.pane_text());
         let new = Rc::new(new);
         // 差し替えの途中で AppKit がすき間を問い合わせても新しい世代を読むよう、先に入れ替える。
@@ -520,6 +562,17 @@ impl DiffPane {
                 &replacement,
             );
             storage.endEditing();
+            // NSTextView も選択をずらすが、置き換えた範囲に掛かると範囲の端へ寄せるだけなので、
+            // 行と列で写し直す（設計書 4 章）。検索の今の一致も選択なので、次を検索は同じ所から続く。
+            if remap {
+                let range = map_range(
+                    &update.line_map,
+                    old.pane_text(),
+                    new.pane_text(),
+                    selection.location..selection.end(),
+                );
+                self.pane.view.setSelectedRange(NSRange::from(range));
+            }
         }
         for lines in &update.gap_changed {
             ffi::diff_layout::invalidate_layout(&self.layout, new.chars_of_lines(lines));
@@ -536,7 +589,11 @@ impl DiffPane {
         }
         // 行番号と印も同じ表示モデルから描くので、同じ条件で描き直す。
         self.gutter.render_changed(changed);
-        changed
+        Shown {
+            redrawn: changed,
+            text_changed: update.text_edit.is_some(),
+            top: old_top.map(|top| map_top(&update.line_map, &old.model, &new.model, top)),
+        }
     }
 
     /// 文書の端のすき間の高さを、表示モデルの段数と行の高さで決める。
@@ -2052,15 +2109,17 @@ impl WindowController {
             modified,
             hunks,
         } = projection;
+        // 表示の形を変えたときは、ペインのテキストの作りが変わるので、行の対応で選択と上端を写さない。
+        let same_layout = self.unified_shown() == (layout == Layout::Unified);
         self.set_diff_layout(layout);
         let style = self.style();
-        let left = original.is_some_and(|pane| {
+        let left = original.map(|pane| {
             self.original
-                .show(PaneRender::projected(pane, layout), &style)
+                .show(PaneRender::projected(pane, layout), &style, same_layout)
         });
-        let right = self
-            .modified
-            .show(PaneRender::projected(modified, layout), &style);
+        let right =
+            self.modified
+                .show(PaneRender::projected(modified, layout), &style, same_layout);
         // ハイライトの結果は入力の版で持つので、新しい表示との位置の対応を作り直す。
         if layout == Layout::SideBySide {
             self.paint_diff(Side::Original);
@@ -2068,12 +2127,22 @@ impl WindowController {
         }
         self.paint_diff(Side::Modified);
         self.mark_diff(Side::Modified);
-        // 行数やすき間が変わると、同じ y に来る段が左右でずれるので、左に合わせ直す。
-        self.sync_scroll(Side::Original);
+        // 表示していた行が上に足した行やすき間で押し下がらないよう、上端を写した段へスクロールする
+        // （設計書 4 章）。片側だけテキストが変わったときは、変わらなかった側で写す（その側の行が動かない）。
+        let (side, top) = match left {
+            Some(left) if !left.text_changed || right.text_changed => (Side::Original, left.top),
+            _ => (Side::Modified, right.top),
+        };
+        if let Some(top) = top.filter(|top| top.moved) {
+            let pane = self.diff_pane(side);
+            pane.scroll_to_row(top.row, gutter::text_left(&pane.pane.scroll));
+        }
+        // 行数やすき間が変わると、同じ y に来る段が左右でずれるので、写した側に合わせ直す。
+        self.sync_scroll(side);
         // 前の世代で置いたカーソルの位置は、新しいまとまりの並びとは対応しない。
         *self.navigation.borrow_mut() = Navigation { hunks, last: None };
         self.show_overview(spans);
-        [left, right]
+        [left.is_some_and(|left| left.redrawn), right.redrawn]
     }
 
     /// 差分パネルを、左右に並べるか（Side by Side）、右の 1 枚にするか（Unified）。
@@ -2343,6 +2412,13 @@ impl WindowController {
     /// 差分ペインの表示の上端の段（小数）。
     pub(crate) fn diff_top_row(&self, side: Side) -> Option<f64> {
         self.diff_pane(side).top_row()
+    }
+
+    /// 差分ペイン `side` の表示の上端を段 `row` にする。横の位置は保つ。もう一方は境界の変化の通知で
+    /// 合わせる。
+    pub(crate) fn scroll_diff_to_row(&self, side: Side, row: f64) {
+        let pane = self.diff_pane(side);
+        pane.scroll_to_row(row, gutter::text_left(&pane.pane.scroll));
     }
 
     /// 差分ペインのテキスト。

@@ -26,6 +26,7 @@
 //! | `SNIPDIFF_E2E=panel` | 差分パネルのヘッダー・区切りのドラッグの範囲・幅による表示の形の自動切替を確かめる。読み込んだままの状態で、ヘッダーの Unified / Side by Side の切り替えと最小化・最大化のボタンを、クリックと同じくアクションをレスポンダーチェーンに送って動かし、表示の形・左の差分ペイン・ヘッダーの選択と説明・ステータスバー・表示メニューの印、畳み方・ヘッダーが残るか・ボタンの説明を見る。上下の分割のデリゲートに区切りの範囲を問い合わせ、差分パネルの高さが 200 から（中身の高さ − 100）× 0.8 に収まるかを見る。ウィンドウの中身の幅を 880 と 1400 に変え、幅が狭い間は Side by Side を選んでいても Unified で出し、Side by Side を押しても Unified のままかを見る。1 手ごとに実行ループを挟む。手ごとに 1 か 0 を出し（`PANEL_*`）、全部が 1 なら `PANEL_SCENARIO=1` を出して終了する |
 //! | `SNIPDIFF_E2E=compact` | Compact を確かめる。両側を名前のないペーストボードから置き換え（右は 1 行に文字を足し、空行を 1 行足し、左の 1 行を消す）、差分パネルのヘッダーの Compact のチェックボックスをクリックと同じくアクションをレスポンダーチェーンに送って入れる。差分ペインが Compact で描かれるか（行の背景・すき間の斜線・+/- の印を描かず、文字の範囲を Compact の色で、空行を薄い色で塗る）、折りたたむか、ヘッダーとメニューの印、行の差分を計算し直さずに使い回したかを見る。続けて表示 > Unified、Compact のまま右の入力の編集、表示 > Side by Side、表示 > Compact で切る、を 1 手ごとに実行ループを挟んで確かめる。手ごとに 1 か 0 を出し（`COMPACT_*`）、全部が 1 なら `COMPACT_SCENARIO=1` を出して終了する |
 //! | `SNIPDIFF_E2E=compact-on` | 読み込みの後に、Compact をオンにしてから（表示中の差分を使い回す）、Compact の強調が描かれるまでを `COMPACT_ON_MS` に出して終了する。内訳の `COMPACT_ON_CORE_COMPACT_MS` が Compact の文字範囲の計算 |
+//! | `SNIPDIFF_E2E=remap` | 差分を計算し直したときに、差分ペインの選択と表示の上端を保つかを確かめる。右の差分ペインを 100.4 段までスクロールして 1 行を選び、表示より上に行を足す・選んだ行を書き換える・左の上に行を足す（Side by Side）、Unified にして上に行を足す。見えていた行と段の中の位置、選んだ文字列、左右の上端がそろうかを見る |
 //! | `SNIPDIFF_COMPACT=1` | 読み込みの前に Compact にする。読み込みの時間（`DIFF_MS`）が、貼り付けから Compact の強調が描かれるまでになる |
 //! | `SNIPDIFF_LANGUAGE=javascript` | `highlight` 以外の台本で、読み込みの後に言語を JavaScript にしてから進める |
 //! | `SNIPDIFF_HIGHLIGHT_NEXT` | `highlight` で、全行を解析し終えるたびに右の入力をこのパスの並び（`:` 区切り）の次のファイルに差し替え、差し替えてから左右の全行を解析し終えるまで（差分の計算を含む）を `HL_NEXT_FULL_MS` に出す。同じプロセスで操作を続けた後のメモリを測るために使う |
@@ -80,6 +81,7 @@ mod fold;
 mod menus;
 mod overview;
 mod panel;
+mod remap;
 mod unicode;
 mod view;
 
@@ -123,6 +125,7 @@ enum Scenario {
     Controls,
     Menus,
     Compact,
+    Remap,
     /// 全面置換などの読み込みの後に Compact をオンにし、強調が描かれるまでを測る。
     CompactOn,
 }
@@ -270,6 +273,7 @@ pub(crate) fn start(mtm: MainThreadMarker) {
         Ok("menus") => Scenario::Menus,
         Ok("compact") => Scenario::Compact,
         Ok("compact-on") => Scenario::CompactOn,
+        Ok("remap") => Scenario::Remap,
         _ => Scenario::Load,
     };
     let (left, right) = match (
@@ -505,6 +509,9 @@ fn finish_measurement(drawing: Drawing) {
         }
         Some(Scenario::Menus) if waiting.kind == WaitingKind::Load => {
             after(SETTLE, menus::start);
+        }
+        Some(Scenario::Remap) if waiting.kind == WaitingKind::Load => {
+            after(SETTLE, remap::start);
         }
         Some(Scenario::Panel) if waiting.kind == WaitingKind::Load => {
             after(SETTLE, panel::start);
