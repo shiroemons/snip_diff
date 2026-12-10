@@ -343,9 +343,9 @@ unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHove
 unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > エッジケース > 範囲外のポジションに対してnullを返す	drop		Monaco のポジション変換の glue で、範囲外は検出側の問題にならない
 unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > エッジケース > 空文字列に対してnullを返す	drop		Monaco のポジション変換の glue で、空文字列は検出対象がないだけ
 unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > ツールチップの内容 > ツールチップにカテゴリラベルが含まれる	core		unicode: 検出結果にカテゴリ（紛らわしい文字など）が付く
-unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > ツールチップの内容 > ツールチップに説明が含まれる	drop		Rust 版の説明文はコードポイントと名前のみで、長文説明は持たない
-unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > ツールチップの内容 > ツールチップにセキュリティリスクが含まれる	drop		Rust 版の説明文はコードポイントと名前のみで、リスク文は持たない
-unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > ツールチップの内容 > ツールチップに例が含まれる	drop		Rust 版の説明文はコードポイントと名前のみで、例文は持たない
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > ツールチップの内容 > ツールチップに説明が含まれる	core		unicode: 説明に、現行の translations.json の説明文が入る
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > ツールチップの内容 > ツールチップにセキュリティリスクが含まれる	core		unicode: 説明に、現行のセキュリティリスクの文が入る
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > ツールチップの内容 > ツールチップに例が含まれる	core		unicode: 説明に、現行の例の文が入る
 unit	app/renderer/features/diff/utils/diffUtils.test.ts	diffUtils > getTextFromModel > should return empty string when model is null	drop		Monaco の ITextModel の null 防御の検査
 unit	app/renderer/features/diff/utils/diffUtils.test.ts	diffUtils > getTextFromModel > should return empty string when startLine is invalid (<=0)	drop		Monaco の範囲引数の防御の検査
 unit	app/renderer/features/diff/utils/diffUtils.test.ts	diffUtils > getTextFromModel > should return empty string when startColumn is invalid (<=0)	drop		Monaco の範囲引数の防御の検査

@@ -400,7 +400,7 @@ session のコマンドが改行コードと文字の大きさをどう変える
   - 分類は「core へ / シナリオへ / 描画へ / 捨てる（理由）/ 移植の対象外（未使用のコードのテスト。updateLeftBuffer 系や createBuffer の言語の上書きなど）」の 5 つ。捨てると対象外を分けて、件数の突き合わせで迷わないようにする。
     - 対応表の列は kind・old_file・old_name・class・new_test・note。class の値は順に core・scenario・render・drop・out-of-scope。
     - new_test は `<crate>::<テストのパス>`（例: `snipdiff_core::text::tests::the_majority_eol_matches_monaco`）で、移植したときに埋める。note には、core なら移す先のモジュールと確かめること、drop と out-of-scope なら理由を書く。
-    - 段階 2 の開始時の分類は、core 128 件、シナリオ 64 件、描画 4 件、捨てる 353 件、対象外 75 件。
+    - 段階 2 の開始時の分類は、core 131 件、シナリオ 64 件、描画 4 件、捨てる 350 件、対象外 75 件。
     - 捨てるのが多いのは、何も検査していないテストが多いためである。たとえば unicode-tooltip の 78 件は、エディターが見えることしか確かめていない。Unicode の検出と説明文は core の unicode に、印の描画とツールチップはシナリオと描画に、新しくテストを書く。
     - 対象外の 75 件は、製品のコードで使われない関数と定数のテストである。内訳は diffStore の 7 つの操作（swapBuffers など）が 24 件、shared/utils の 9 つの関数（detectEOL・createBuffer など）が 43 件、SUPPORTED_LANGUAGES が 8 件。detectEOL は createBuffer から呼ばれるが、初期化では結果が既定値で上書きされ、ほかの呼び出し元は未使用の操作だけである。
   - useCompactMode.test は、DOM の照合に依存するものを「捨てる」、範囲の計算は「core へ」に分ける。
