@@ -8,6 +8,7 @@ mod app;
 mod chrome;
 mod colors;
 mod compute;
+mod control_glyphs;
 mod diag;
 mod diff_view;
 #[cfg(feature = "e2e-driver")]

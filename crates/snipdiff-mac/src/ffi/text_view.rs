@@ -25,6 +25,7 @@ use objc2_foundation::{
 
 use super::diff_layout::DiffLayoutManager;
 use super::guarded;
+use crate::control_glyphs::ControlStyle;
 use snipdiff_core::text::Eol;
 use snipdiff_core::unicode::{Mark, PaneMarks};
 
@@ -35,6 +36,8 @@ pub(crate) struct TextViewIvars {
     eol: Cell<Eol>,
     /// 文書の端のすき間の高さ（pt）。入力ペインは両方 0。
     edges: Cell<EdgeGaps>,
+    /// 制御文字の記号の描き方。ウィンドウが書式（`TextStyle`）から写す。
+    controls: Cell<ControlStyle>,
     /// 枠を描く文字。検出の結果がまだないか、検出しない設定なら `None`。
     unicode: RefCell<Option<PaneMarks>>,
 }
@@ -168,7 +171,10 @@ define_class!(
             let started = std::time::Instant::now();
             // SAFETY: 親クラスの同じメソッドを、受け取った引数のまま呼ぶ。
             unsafe { msg_send![super(self), drawRect: dirty] }
-            guarded("drawRect:", || self.draw_unicode_marks(dirty));
+            guarded("drawRect:", || {
+                self.draw_control_glyphs(dirty);
+                self.draw_unicode_marks(dirty);
+            });
             cfg_select! {
                 feature = "e2e-driver" => {
                     let drawing = started.elapsed();
@@ -190,6 +196,7 @@ impl SnipTextView {
             // ウィンドウが session の値を写すまでの初期値。
             eol: Cell::new(Eol::Lf),
             edges: Cell::default(),
+            controls: Cell::default(),
             unicode: RefCell::new(None),
         });
         // SAFETY: initWithFrame:textContainer: は NSTextView の指定イニシャライザで、
@@ -246,6 +253,19 @@ impl SnipTextView {
 
     pub(crate) fn set_eol(&self, eol: Eol) {
         self.ivars().eol.set(eol);
+    }
+
+    /// 制御文字の記号の描き方を差し替える。記号の幅が変わるときのレイアウトのやり直しは、書式を付け直す
+    /// 呼び出し側が頼む。
+    pub(crate) fn set_control_style(&self, controls: ControlStyle) {
+        self.ivars().controls.set(controls);
+    }
+
+    fn draw_control_glyphs(&self, dirty: NSRect) {
+        let controls = self.ivars().controls.get();
+        self.with_layout(|layout, container| {
+            crate::control_glyphs::draw(self, layout, container, controls, dirty);
+        });
     }
 
     /// 枠を描く文字を差し替え、見えている範囲を描き直す。

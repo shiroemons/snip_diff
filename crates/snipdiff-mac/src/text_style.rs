@@ -7,6 +7,7 @@ use objc2_foundation::{
     NSArray, NSAttributedStringKey, NSDictionary, NSObjectProtocol as _, NSRect,
 };
 
+use crate::control_glyphs::ControlStyle;
 use crate::ffi;
 
 /// 行の高さ。フォントサイズ × 1.5 を整数に丸める（Monaco の macOS の既定と同じ）。
@@ -58,13 +59,16 @@ pub(crate) struct TextStyle {
     baseline_offset: f64,
     /// 1 桁の幅（等幅フォントの送り幅）。
     pub(crate) digit_width: f64,
+    /// 制御文字の記号の描き方。レイアウトのデリゲートとテキストビューに写す。
+    pub(crate) controls: ControlStyle,
     /// タブ位置の間隔（桁）。空白の印の描き方にも使う。
     pub(crate) tab_size: u32,
 }
 
 impl TextStyle {
-    /// `tab_size` はタブ位置の間隔（桁）。0 は 1 として扱う（core の空白の印と同じ）。
-    pub(crate) fn new(font_size: f64, tab_size: u32) -> Self {
+    /// `tab_size` はタブ位置の間隔（桁）。0 は 1 として扱う（core の空白の印と同じ）。`render_controls` は
+    /// 設定の renderControlCharacters。
+    pub(crate) fn new(font_size: f64, tab_size: u32, render_controls: bool) -> Self {
         let font = ffi::appkit::monospaced_font(font_size);
         let height = line_height(font_size);
         let digit_width = font.maximumAdvancement().width;
@@ -95,14 +99,22 @@ impl TextStyle {
             metrics,
             baseline_offset,
             digit_width,
+            controls: ControlStyle {
+                render: render_controls,
+                column_width: digit_width,
+                font_size,
+            },
             tab_size,
         }
     }
 
-    /// 同じ文字の大きさとタブ幅で作った書式か（折り返しだけを切り替えたときに、書式を付け直さないため）。
+    /// 同じ文字の大きさ・タブ幅・制御文字の表示で作った書式か（折り返しだけを切り替えたときに、書式を付け
+    /// 直さないため）。
     pub(crate) fn same_as(&self, other: &Self) -> bool {
         let other_font: &AnyObject = &other.font;
-        self.tab_size == other.tab_size && self.font.isEqual(Some(other_font))
+        self.tab_size == other.tab_size
+            && self.controls == other.controls
+            && self.font.isEqual(Some(other_font))
     }
 
     /// 本文と同じフォント・段落スタイル・ベースラインの補正で、文字の色だけを変えた属性。
@@ -170,7 +182,7 @@ mod tests {
             let storage = NSTextStorage::new();
             storage.setAttributedString(&ffi::appkit::attributed_string(&units, &style.attributes));
             let layout = NSLayoutManager::new();
-            let delegate = fixed.then(|| LineLayoutDelegate::new(style.metrics));
+            let delegate = fixed.then(|| LineLayoutDelegate::new(style));
             if let Some(delegate) = &delegate {
                 layout.setDelegate(Some(ProtocolObject::from_ref(&**delegate)));
             }
@@ -217,7 +229,7 @@ mod tests {
 
     #[test]
     fn タブは_tab_size_桁ごとに止まり空白で字下げした位置とそろう() {
-        let style = TextStyle::new(DEFAULT_FONT_SIZE, 4);
+        let style = TextStyle::new(DEFAULT_FONT_SIZE, 4, true);
         let laid = Laid::new(
             &style,
             &[
@@ -247,7 +259,7 @@ mod tests {
 
     #[test]
     fn 等幅フォントにない日本語はヒラギノ角ゴシックで描く() {
-        let style = TextStyle::new(DEFAULT_FONT_SIZE, 4);
+        let style = TextStyle::new(DEFAULT_FONT_SIZE, 4, true);
         let laid = Laid::new(&style, &["abc 設定をよむ"], true);
         assert_eq!(laid.font_name(0), Some(style.font.fontName().to_string()));
         for index in 4..8 {
@@ -279,7 +291,7 @@ mod tests {
         // 差分ビューは行の上端と固定の行の高さで背景とすき間を描くので、上端と
         // ベースラインがどの行も同じ間隔・同じ位置になることを、全サイズで確かめる。
         for size in 10..=36_u32 {
-            let style = TextStyle::new(f64::from(size), 4);
+            let style = TextStyle::new(f64::from(size), 4, true);
             let height = style.metrics.height;
             // デリゲートなしの等幅フォントだけの行が、TextKit の本来の位置。そろえても動かさない。
             let natural = Laid::new(&style, &["abc"], false).location(0).y;

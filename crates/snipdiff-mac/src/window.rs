@@ -227,6 +227,9 @@ impl TextPane {
     /// 全文の書式と、これから入れる文字の書式を `style` にする。属性だけの編集なので、入力の変更の
     /// 通知（文字の編集だけを見る）も取り消しの登録も起きない。
     fn restyle(&self, style: &TextStyle) {
+        // 書式を付け直すとグリフを作り直すので、その前に記号の描き方を写す（レイアウトのデリゲートは
+        // 呼び出し側が先に差し替える）。
+        self.view.set_control_style(style.controls);
         let storage = &self.storage;
         storage.beginEditing();
         ffi::appkit::set_attributes(
@@ -262,6 +265,7 @@ impl TextPane {
 }
 
 fn configure_text_view(view: &SnipTextView, style: &TextStyle, editable: bool) {
+    view.set_control_style(style.controls);
     // 書式なしにする。ほかのアプリから書式付きの文字列を貼ると、固定した行の高さと
     // 外観に追従する色が壊れるため（設計書 6 章の 1）。
     view.setRichText(false);
@@ -322,7 +326,7 @@ impl InputPane {
     ) -> Self {
         let painter = Rc::new(Painter::new(Rc::clone(colors)));
         let layout = NSLayoutManager::new();
-        let layout_delegate = InputLayoutDelegate::new(mtm, style.metrics, Rc::clone(&painter));
+        let layout_delegate = InputLayoutDelegate::new(mtm, style, Rc::clone(&painter));
         layout.setDelegate(Some(ProtocolObject::from_ref(&*layout_delegate)));
         let pane = TextPane::new(mtm, style, true, &layout, painter);
         let gutter = pane.attach_gutter(
@@ -408,7 +412,7 @@ impl InputPane {
         input::commit_marked_text(&pane.view);
         let (top, left) = pane.viewpoint(old);
         let left = left * new.digit_width / old.digit_width;
-        self.layout_delegate.set_metrics(new.metrics);
+        self.layout_delegate.set_style(new);
         *self.delegate.ivars().typing_attributes.borrow_mut() = new.attributes.clone();
         pane.restyle(new);
         self.gutter.set_style(new);
@@ -2691,7 +2695,11 @@ pub(crate) enum PanelLayout {
 
 /// 設定の文字の大きさとタブ幅の書式。
 fn style_for(options: &Options) -> TextStyle {
-    TextStyle::new(f64::from(options.font_size), u32::from(options.tab_size))
+    TextStyle::new(
+        f64::from(options.font_size),
+        u32::from(options.tab_size),
+        options.render_control_characters,
+    )
 }
 
 /// 表示 > 文字を標準の大きさに で戻す大きさ。設定ファイルの読み込み（段階 3）までは、現行の初期の

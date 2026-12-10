@@ -184,7 +184,7 @@ pub enum Effect {
     Reproject,
     /// 言語が変わったので、ハイライトをやり直す。
     Rehighlight,
-    /// 文字の大きさ・タブ幅・折り返しが変わったので、レイアウトし直す。
+    /// 文字の大きさ・タブ幅・折り返し・制御文字の記号の表示が変わったので、レイアウトし直す。
     Relayout,
     /// 空白・制御文字・Unicode の印の描き方が変わったので、描き直す。
     Redraw,
@@ -365,13 +365,15 @@ fn push_changes(before: &Session, after: &Session, effects: &mut Vec<Effect>) {
     if before.language != after.language {
         effects.push(Effect::Rehighlight);
     }
-    if word_wrap != old.word_wrap || tab_size != old.tab_size || font_size != old.font_size {
+    // 制御文字の記号は幅を持つ（記号の 1 桁か、名札の 8 桁）ので、表示を切り替えるとレイアウトが変わる。
+    if word_wrap != old.word_wrap
+        || tab_size != old.tab_size
+        || font_size != old.font_size
+        || render_control_characters != old.render_control_characters
+    {
         effects.push(Effect::Relayout);
     }
-    if render_whitespace != old.render_whitespace
-        || render_control_characters != old.render_control_characters
-        || unicode_highlight != old.unicode_highlight
-    {
+    if render_whitespace != old.render_whitespace || unicode_highlight != old.unicode_highlight {
         effects.push(Effect::Redraw);
     }
 }
@@ -642,7 +644,7 @@ mod tests {
     }
 
     #[test]
-    fn the_control_character_and_unicode_options_redraw() {
+    fn the_control_character_option_relayouts_and_the_unicode_option_redraws() {
         let highlight = UnicodeHighlight {
             non_basic_ascii: true,
             ..session().options().unicode_highlight
@@ -651,7 +653,7 @@ mod tests {
 
         assert_eq!(
             session.apply(Command::SetRenderControlCharacters(false)),
-            [Effect::Redraw]
+            [Effect::Relayout]
         );
         assert_eq!(
             session.apply(Command::SetUnicodeHighlight(highlight)),

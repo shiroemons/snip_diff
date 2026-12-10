@@ -10,7 +10,9 @@ use std::rc::Rc;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{DefinedClass as _, MainThreadOnly, define_class, msg_send};
-use objc2_app_kit::{NSLayoutManager, NSLayoutManagerDelegate, NSTextContainer, NSView};
+use objc2_app_kit::{
+    NSControlCharacterAction, NSLayoutManager, NSLayoutManagerDelegate, NSTextContainer, NSView,
+};
 use objc2_foundation::{
     MainThreadMarker, NSAttributedStringKey, NSDictionary, NSInteger, NSObject, NSObjectProtocol,
     NSPoint, NSRange, NSRect, NSSize, NSUInteger,
@@ -19,6 +21,7 @@ use snipdiff_core::view::{ColorRole, DrawOptions};
 
 use super::guarded;
 use crate::colors::Palette;
+use crate::control_glyphs::ControlStyle;
 use crate::diff_view::{self, DrawContext, Geometry, PaneRender};
 use crate::highlight::Painter;
 use crate::text_style::{LineMetrics, TextStyle};
@@ -30,6 +33,8 @@ pub(crate) struct DiffLayoutIvars {
     palette: Rc<Palette>,
     /// 行の寸法。文字の大きさを変えると差し替える。
     metrics: Cell<LineMetrics>,
+    /// 制御文字の記号の描き方。書式を変えると差し替える。
+    controls: Cell<ControlStyle>,
     options: Cell<DrawOptions>,
     /// 折りたたみの帯の文字の書式（本文と同じフォントと行の高さで、色だけ帯の色）。
     band: RefCell<Attributes>,
@@ -52,6 +57,7 @@ impl DiffLayoutIvars {
             render: RefCell::new(render),
             palette,
             metrics: Cell::new(style.metrics),
+            controls: Cell::new(style.controls),
             options: Cell::new(DrawOptions {
                 tab_size: style.tab_size,
                 ..options
@@ -160,6 +166,40 @@ define_class!(
             }
         }
 
+        #[unsafe(method(layoutManager:shouldUseAction:forControlCharacterAtIndex:))]
+        fn control_action(
+            &self,
+            layout: &NSLayoutManager,
+            action: NSControlCharacterAction,
+            char_index: NSUInteger,
+        ) -> NSControlCharacterAction {
+            super::line_layout::control_action(
+                layout,
+                self.ivars().controls.get(),
+                action,
+                char_index,
+            )
+        }
+
+        #[unsafe(method(layoutManager:boundingBoxForControlGlyphAtIndex:forTextContainer:proposedLineFragment:glyphPosition:characterIndex:))]
+        fn control_box(
+            &self,
+            layout: &NSLayoutManager,
+            _glyph: NSUInteger,
+            _container: &NSTextContainer,
+            proposed: NSRect,
+            position: NSPoint,
+            char_index: NSUInteger,
+        ) -> NSRect {
+            super::line_layout::control_box(
+                layout,
+                self.ivars().controls.get(),
+                proposed,
+                position,
+                char_index,
+            )
+        }
+
         // 空の最後の行の前後のすき間は、末尾までレイアウトが済むまで位置が決まらず、テキストビューの
         // 背景の描画で飛ばしている（`diff_view::draw_edge_gaps`）。済んだときに描き直させる。
         #[unsafe(method(layoutManager:didCompleteLayoutForTextContainer:atEnd:))]
@@ -225,6 +265,7 @@ impl DiffLayoutManager {
     pub(crate) fn set_style(&self, style: &TextStyle) {
         let ivars = self.ivars();
         ivars.metrics.set(style.metrics);
+        ivars.controls.set(style.controls);
         ivars.options.set(DrawOptions {
             tab_size: style.tab_size,
             ..ivars.options.get()

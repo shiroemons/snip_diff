@@ -274,6 +274,15 @@ pub(crate) fn perform_after_delay(
     unsafe { target.performSelector_withObject_afterDelay(selector, None, delay) };
 }
 
+/// 文字列を `attributes` で描いたときの大きさ。
+pub(crate) fn string_size(
+    string: &NSString,
+    attributes: &NSDictionary<NSAttributedStringKey, AnyObject>,
+) -> NSSize {
+    // SAFETY: 属性は font_attributes などで作ったもので、各キーの値はそのキーが求める型のオブジェクト。
+    unsafe { string.sizeWithAttributes(Some(attributes)) }
+}
+
 /// 文字列を描く。`point` は描いているビューの座標で、文字列の左上（反転した座標）。
 pub(crate) fn draw_string(
     string: &NSString,

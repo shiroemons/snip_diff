@@ -206,7 +206,7 @@ pub(crate) fn draw_marks(
 
 /// 文字の範囲を囲む枠（ビューの座標）。枠の描画と、ポインタが文字の上にあるかの判定と、浮き窓の位置に
 /// 使う。グリフがなければ `None`。
-fn char_frame(
+pub(crate) fn char_frame(
     view: &NSTextView,
     layout: &NSLayoutManager,
     container: &NSTextContainer,

@@ -15,19 +15,23 @@ use objc2::AnyThread as _;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{DefinedClass as _, MainThreadOnly, define_class, msg_send};
-use objc2_app_kit::{NSLayoutManager, NSLayoutManagerDelegate, NSTextContainer};
+use objc2_app_kit::{
+    NSControlCharacterAction, NSLayoutManager, NSLayoutManagerDelegate, NSTextContainer,
+};
 use objc2_foundation::{
-    MainThreadMarker, NSAttributedStringKey, NSDictionary, NSObject, NSObjectProtocol, NSRange,
-    NSRect, NSUInteger,
+    MainThreadMarker, NSAttributedStringKey, NSDictionary, NSObject, NSObjectProtocol, NSPoint,
+    NSRange, NSRect, NSSize, NSUInteger,
 };
 
 use super::guarded_or;
+use crate::control_glyphs::ControlStyle;
 use crate::highlight::Painter;
-use crate::text_style::LineMetrics;
+use crate::text_style::{LineMetrics, TextStyle};
 
 #[derive(Debug)]
 pub(crate) struct InputLayoutIvars {
     metrics: Cell<LineMetrics>,
+    controls: Cell<ControlStyle>,
     painter: Rc<Painter>,
 }
 
@@ -88,17 +92,47 @@ define_class!(
                 )
             }
         }
+
+        #[unsafe(method(layoutManager:shouldUseAction:forControlCharacterAtIndex:))]
+        fn control_action(
+            &self,
+            layout: &NSLayoutManager,
+            action: NSControlCharacterAction,
+            char_index: NSUInteger,
+        ) -> NSControlCharacterAction {
+            control_action(layout, self.ivars().controls.get(), action, char_index)
+        }
+
+        #[unsafe(method(layoutManager:boundingBoxForControlGlyphAtIndex:forTextContainer:proposedLineFragment:glyphPosition:characterIndex:))]
+        fn control_box(
+            &self,
+            layout: &NSLayoutManager,
+            _glyph: NSUInteger,
+            _container: &NSTextContainer,
+            proposed: NSRect,
+            position: NSPoint,
+            char_index: NSUInteger,
+        ) -> NSRect {
+            control_box(
+                layout,
+                self.ivars().controls.get(),
+                proposed,
+                position,
+                char_index,
+            )
+        }
     }
 );
 
 impl InputLayoutDelegate {
     pub(crate) fn new(
         mtm: MainThreadMarker,
-        metrics: LineMetrics,
+        style: &TextStyle,
         painter: Rc<Painter>,
     ) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(InputLayoutIvars {
-            metrics: Cell::new(metrics),
+            metrics: Cell::new(style.metrics),
+            controls: Cell::new(style.controls),
             painter,
         });
         // SAFETY: NSObject の init は引数なしで自身を返す。
@@ -114,7 +148,7 @@ define_class!(
     // - レイアウトはビューのないテストではメインスレッドの外でも走るので、スレッドを限らない
     //   （ivars はコピーできる数値だけ）。
     #[unsafe(super(NSObject))]
-    #[ivars = LineMetrics]
+    #[ivars = (LineMetrics, ControlStyle)]
     #[derive(Debug)]
     pub(crate) struct LineLayoutDelegate;
 
@@ -135,15 +169,38 @@ define_class!(
         ) -> bool {
             // 入力ペインは行の前後に間隔を入れない。
             // SAFETY: AppKit が、この呼び出しの間だけ有効で、ほかから参照されない値のポインタを渡す。
-            unsafe { fix_line(*self.ivars(), || (0.0, 0.0), fragment, used, baseline) }
+            unsafe { fix_line(self.ivars().0, || (0.0, 0.0), fragment, used, baseline) }
+        }
+
+        #[unsafe(method(layoutManager:shouldUseAction:forControlCharacterAtIndex:))]
+        fn control_action(
+            &self,
+            layout: &NSLayoutManager,
+            action: NSControlCharacterAction,
+            char_index: NSUInteger,
+        ) -> NSControlCharacterAction {
+            control_action(layout, self.ivars().1, action, char_index)
+        }
+
+        #[unsafe(method(layoutManager:boundingBoxForControlGlyphAtIndex:forTextContainer:proposedLineFragment:glyphPosition:characterIndex:))]
+        fn control_box(
+            &self,
+            layout: &NSLayoutManager,
+            _glyph: NSUInteger,
+            _container: &NSTextContainer,
+            proposed: NSRect,
+            position: NSPoint,
+            char_index: NSUInteger,
+        ) -> NSRect {
+            control_box(layout, self.ivars().1, proposed, position, char_index)
         }
     }
 );
 
 #[cfg(test)]
 impl LineLayoutDelegate {
-    pub(crate) fn new(metrics: LineMetrics) -> Retained<Self> {
-        let this = Self::alloc().set_ivars(metrics);
+    pub(crate) fn new(style: &TextStyle) -> Retained<Self> {
+        let this = Self::alloc().set_ivars((style.metrics, style.controls));
         // SAFETY: NSObject の init は引数なしで自身を返す。
         unsafe { msg_send![super(this), init] }
     }
@@ -179,8 +236,50 @@ pub(crate) unsafe fn fix_line(
 }
 
 impl InputLayoutDelegate {
-    /// 文字の大きさを変えたときに、行の寸法を差し替える。レイアウトのやり直しは呼び出し側が頼む。
-    pub(crate) fn set_metrics(&self, metrics: LineMetrics) {
-        self.ivars().metrics.set(metrics);
+    /// 書式を変えたときに、行の寸法と制御文字の記号の描き方を差し替える。レイアウトのやり直しは呼び出し側が
+    /// 頼む。
+    pub(crate) fn set_style(&self, style: &TextStyle) {
+        self.ivars().metrics.set(style.metrics);
+        self.ivars().controls.set(style.controls);
     }
+}
+
+/// `layoutManager:shouldUseAction:forControlCharacterAtIndex:` の中身（入力ペインと差分ペインで共通）。
+/// panic したら TextKit の提案のままにする。
+pub(crate) fn control_action(
+    layout: &NSLayoutManager,
+    controls: ControlStyle,
+    action: NSControlCharacterAction,
+    char_index: NSUInteger,
+) -> NSControlCharacterAction {
+    guarded_or(
+        "shouldUseAction:forControlCharacterAtIndex:",
+        action,
+        || crate::control_glyphs::action(layout, controls, action, char_index),
+    )
+}
+
+/// `layoutManager:boundingBoxForControlGlyphAtIndex:...` の中身（入力ペインと差分ペインで共通）。
+/// panic したら幅 0 の箱にする。
+pub(crate) fn control_box(
+    layout: &NSLayoutManager,
+    controls: ControlStyle,
+    proposed: NSRect,
+    position: NSPoint,
+    char_index: NSUInteger,
+) -> NSRect {
+    guarded_or(
+        "boundingBoxForControlGlyphAtIndex:",
+        NSRect::new(position, NSSize::ZERO),
+        || crate::control_glyphs::bounding_box(layout, controls, proposed, position, char_index),
+    )
+}
+
+/// レイアウトマネージャーのテキストの位置 `index` の UTF-16 の単位。範囲の外なら `None`。
+pub(crate) fn unit_at(layout: &NSLayoutManager, index: usize) -> Option<u16> {
+    // SAFETY: テキストストレージはレイアウトマネージャーを保持していて（addLayoutManager:）、レイアウトの
+    // 途中で呼ばれる間は生きている。
+    let storage = unsafe { layout.textStorage() }?;
+    let string = storage.string();
+    (index < string.length()).then(|| string.characterAtIndex(index))
 }
