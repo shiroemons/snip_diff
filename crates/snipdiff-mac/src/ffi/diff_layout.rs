@@ -15,13 +15,13 @@ use objc2_foundation::{
     MainThreadMarker, NSAttributedStringKey, NSDictionary, NSInteger, NSObject, NSObjectProtocol,
     NSPoint, NSRange, NSRect, NSSize, NSUInteger,
 };
-use snipdiff_core::view::DrawOptions;
+use snipdiff_core::view::{ColorRole, DrawOptions};
 
 use super::guarded;
 use crate::colors::Palette;
 use crate::diff_view::{self, DrawContext, Geometry, PaneRender};
 use crate::highlight::Painter;
-use crate::text_style::LineMetrics;
+use crate::text_style::{LineMetrics, TextStyle};
 
 #[derive(Debug)]
 pub(crate) struct DiffLayoutIvars {
@@ -31,23 +31,32 @@ pub(crate) struct DiffLayoutIvars {
     /// 行の寸法。文字の大きさを変えると差し替える。
     metrics: Cell<LineMetrics>,
     options: Cell<DrawOptions>,
+    /// 折りたたみの帯の文字の書式（本文と同じフォントと行の高さで、色だけ帯の色）。
+    band: RefCell<Attributes>,
     /// ハイライトの色。描く直前に引く。
     painter: Rc<Painter>,
 }
+
+type Attributes = Retained<NSDictionary<NSAttributedStringKey, AnyObject>>;
 
 impl DiffLayoutIvars {
     pub(crate) fn new(
         render: Rc<PaneRender>,
         palette: Rc<Palette>,
-        metrics: LineMetrics,
+        style: &TextStyle,
         options: DrawOptions,
         painter: Rc<Painter>,
     ) -> Self {
+        let band = style.attributes_with_color(palette.color(ColorRole::FoldBand));
         Self {
             render: RefCell::new(render),
             palette,
-            metrics: Cell::new(metrics),
-            options: Cell::new(options),
+            metrics: Cell::new(style.metrics),
+            options: Cell::new(DrawOptions {
+                tab_size: style.tab_size,
+                ..options
+            }),
+            band: RefCell::new(band),
             painter,
         }
     }
@@ -211,15 +220,17 @@ impl DiffLayoutManager {
         *self.ivars().render.borrow_mut() = render;
     }
 
-    /// 文字の大きさかタブ幅を変えたときに、行の寸法とタブ幅を差し替える。レイアウトのやり直しは
-    /// 呼び出し側が頼む。
-    pub(crate) fn set_metrics(&self, metrics: LineMetrics, tab_size: u32) {
+    /// 文字の大きさかタブ幅を変えたときに、行の寸法・タブ幅・帯の文字の書式を差し替える。
+    /// レイアウトのやり直しは呼び出し側が頼む。
+    pub(crate) fn set_style(&self, style: &TextStyle) {
         let ivars = self.ivars();
-        ivars.metrics.set(metrics);
+        ivars.metrics.set(style.metrics);
         ivars.options.set(DrawOptions {
-            tab_size,
+            tab_size: style.tab_size,
             ..ivars.options.get()
         });
+        *ivars.band.borrow_mut() =
+            style.attributes_with_color(ivars.palette.color(ColorRole::FoldBand));
     }
 
     /// 表示中の世代。借用はここで手放し、AppKit を呼ぶ間は `Rc` の複製を使う。
@@ -279,10 +290,13 @@ impl DiffLayoutManager {
         let view_width = view.bounds().size.width;
         let drawing = bounds_being_drawn(&view);
         let ivars = self.ivars();
+        // 描く間は借用を持たない（AppKit を呼ぶ間の決まり）。複製は参照を数えるだけ。
+        let band = ivars.band.borrow().clone();
         self.with_geometry(origin, |geometry| {
             draw(&DrawContext {
                 geometry,
                 palette: &ivars.palette,
+                band_attributes: &band,
                 options: ivars.options.get(),
                 view_width,
                 drawing,

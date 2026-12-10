@@ -15,21 +15,23 @@ use objc2::{AnyThread as _, DefinedClass as _, MainThreadOnly as _, Message as _
 use objc2_app_kit::{
     NSAutoresizingMaskOptions, NSBorderType, NSLayoutManager, NSPasteboard, NSScrollView,
     NSSplitView, NSSplitViewDividerStyle, NSTextContainer, NSTextInputClient as _, NSTextStorage,
-    NSView, NSWindow,
+    NSTextView, NSView, NSWindow,
 };
 use objc2_foundation::{MainThreadMarker, NSPoint, NSRange, NSRect, NSSize, NSString};
-use snipdiff_core::compute::{SideBySideDiff, StageTimings};
+use snipdiff_core::compute::{DiffResult, StageTimings, ViewSpec, reproject};
+use snipdiff_core::diff::LinesDiff;
 use snipdiff_core::engine::{Delivery, Engine, Generation};
 use snipdiff_core::highlight::{
-    EditWindow, HighlightRequest, HighlightResult, Language, PaneStyles,
+    EditWindow, HighlightRequest, HighlightResult, Language, PaneStyles, ProjectedSources,
 };
 use snipdiff_core::session::{
-    Command, Defaults, Effect, FONT_SIZE_MAX, FONT_SIZE_MIN, Options, Session,
+    Command, Defaults, Effect, FONT_SIZE_MAX, FONT_SIZE_MIN, Options, Session, ViewMode,
 };
 use snipdiff_core::status::{DiffStatus, UPDATING_AFTER};
 use snipdiff_core::text::{self, Eol};
 use snipdiff_core::view::{
-    Anchor, Direction, DrawOptions, Hunk, Side, announcement, diff_pane, step,
+    Anchor, Direction, FoldState, Hunk, Layout, Projection, REVEAL_LINES, Side, SideText,
+    UnchangedRegion, announcement, diff_pane, project, step,
 };
 
 use crate::chrome::{INPUT_BAR_HEIGHT, InputBar, SIDES, STATUS_BAR_HEIGHT, StatusBar, Toolbar};
@@ -42,6 +44,7 @@ use crate::ffi::input_delegate::{InputDelegate, InputIvars};
 use crate::ffi::line_layout::InputLayoutDelegate;
 use crate::ffi::notify::BoundsObserver;
 use crate::ffi::ruler::GutterRuler;
+use crate::ffi::split_delegate::SplitDelegate;
 use crate::ffi::text_view::{EdgeGaps, SnipTextView};
 use crate::gutter::{self, Gutter};
 use crate::highlight::{HighlightWorker, Painter, StyleColors};
@@ -63,6 +66,13 @@ pub(crate) fn with_current(action: impl FnOnce(&WindowController)) {
     if let Some(controller) = CURRENT.with_borrow(Weak::upgrade) {
         action(&controller);
     }
+}
+
+/// 差分ペインの `view` が押された。帯の上なら開いて真を返す（`SnipTextView` の mouseDown: から）。
+pub(crate) fn fold_band_clicked(view: &NSTextView, point: NSPoint) -> bool {
+    let mut handled = false;
+    with_current(|controller| handled = controller.fold_band_clicked(view, point));
+    handled
 }
 
 /// テキストビュー 1 枚と、それを支える TextKit 1 の部品。
@@ -340,11 +350,8 @@ impl DiffPane {
             DiffLayoutIvars::new(
                 Rc::new(PaneRender::empty(side)),
                 Rc::clone(palette),
-                style.metrics,
-                DrawOptions {
-                    tab_size: style.tab_size,
-                    ..diff_view::DEFAULT_DRAW_OPTIONS
-                },
+                style,
+                diff_view::DEFAULT_DRAW_OPTIONS,
                 Rc::clone(&painter),
             ),
         );
@@ -435,7 +442,7 @@ impl DiffPane {
     fn restyle(&self, old: &TextStyle, new: &TextStyle) {
         let top = self.top_row();
         let left = gutter::text_left(&self.pane.scroll) * new.digit_width / old.digit_width;
-        self.layout.set_metrics(new.metrics, new.tab_size);
+        self.layout.set_style(new);
         self.set_edge_gaps(&self.layout.render(), new);
         self.pane.restyle(new);
         self.gutter.set_style(new);
@@ -544,8 +551,40 @@ pub(crate) struct WindowController {
     toolbar: Toolbar,
     /// ステータスバーの状態の材料（設計書 6 章の 4）。
     diff_status: DiffStatusInputs,
+    /// 表示中の差分。表示の形の切り替えと折りたたみの展開では、これから射影し直す（設計書 4 章）。
+    shown: RefCell<Option<ShownDiff>>,
+    /// 表示の版（`ViewSpec::version`）。表示の形・折りたたみの有無・展開を変えるたびに増やす。
+    view_version: Cell<u64>,
+    /// 左右を並べる差分パネル（左が 0 番、右が 1 番）。Unified では左を隠す。
+    diff_split: Retained<NSSplitView>,
+    /// `diff_split` のデリゲート（分割ビューは弱く持つので、ここで生かしておく）。
+    _diff_split_delegate: Retained<SplitDelegate>,
     /// 変更箇所の移動（次の変更 / 前の変更）の状態。
     navigation: RefCell<Navigation>,
+}
+
+/// 表示中の差分と、射影に使った折りたたみの範囲。
+#[derive(Debug)]
+struct ShownDiff {
+    original: SideText,
+    modified: SideText,
+    diff: Arc<LinesDiff>,
+    /// 折りたたむ範囲（上から順）。折りたたんでいなければ空。
+    regions: Arc<[UnchangedRegion]>,
+    /// 折りたたんで射影したか。折りたたまずに出していた範囲は、次の世代へ引き継がない
+    /// （引き継ぐと、隠していた行がないので全部を開いた範囲になる）。
+    folding: bool,
+}
+
+impl ShownDiff {
+    /// 次の世代に引き継ぐ折りたたみの状態。
+    fn fold_state(&self) -> Option<FoldState> {
+        self.folding.then(|| FoldState {
+            regions: Arc::clone(&self.regions),
+            original: self.original.clone(),
+            modified: self.modified.clone(),
+        })
+    }
 }
 
 /// ステータスバーの差分の状態を決める材料。
@@ -632,7 +671,7 @@ impl WindowController {
             );
             let original = DiffPane::new(mtm, &style, &palette, &colors, Side::Original);
             let modified = DiffPane::new(mtm, &style, &palette, &colors, Side::Modified);
-            let (content, panels) = layout(
+            let (content, panels, diff_split) = layout(
                 mtm,
                 &window,
                 [&before, &after],
@@ -672,6 +711,14 @@ impl WindowController {
                 status_bar,
                 toolbar,
                 diff_status: DiffStatusInputs::default(),
+                shown: RefCell::new(None),
+                view_version: Cell::new(0),
+                _diff_split_delegate: {
+                    let delegate = SplitDelegate::new(mtm);
+                    diff_split.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+                    delegate
+                },
+                diff_split,
                 navigation: RefCell::default(),
             }
         });
@@ -725,12 +772,40 @@ impl WindowController {
                 original: Arc::clone(&texts.original),
                 modified: Arc::clone(&texts.modified),
                 options: self.session.borrow().diff_options(),
+                view: self.view_spec(),
             }
         };
         self.submitted.set(self.engine.submit(input));
         self.note_staleness();
         // 確定した直後は「変換中…」を消す。
         self.refresh_status();
+    }
+
+    /// 今の表示の指定。折りたたむなら、表示中の差分の範囲を次の世代へ引き継ぐ。
+    fn view_spec(&self) -> ViewSpec {
+        let (layout, folding) = self.view_key();
+        let previous = if folding {
+            self.shown.borrow().as_ref().and_then(ShownDiff::fold_state)
+        } else {
+            None
+        };
+        ViewSpec {
+            layout,
+            folding,
+            previous,
+            version: self.view_version.get(),
+        }
+    }
+
+    /// 射影を左右する設定（表示の形と、折りたたむか）。
+    fn view_key(&self) -> (Layout, bool) {
+        let session = self.session.borrow();
+        (session.layout(), session.folding())
+    }
+
+    /// 表示の版を進める。計算中の結果は、届いたときに今の指定で射影し直される。
+    fn bump_view_version(&self) {
+        self.view_version.set(self.view_version.get() + 1);
     }
 
     /// 入力ペインの文字が変わった。`NSTextStorage` が編集を処理している途中に呼ばれるので、
@@ -952,7 +1027,7 @@ impl WindowController {
         let Some((index, hunk, text)) = target else {
             return;
         };
-        let line = hunk.lines(side).start;
+        let line = hunk.start(side);
         // 末尾の後ろへの追加では、行のない側のすき間が最後の行の後ろにあるので、末尾に置く。
         let location = if line > render.index.line_count() {
             render.index.text_len()
@@ -985,8 +1060,13 @@ impl WindowController {
     /// （改行は LF にしたもの）。
     fn run(&self, command: Command, pasted: &[u16]) {
         let previous_eols = SIDES.map(|side| self.session.borrow().eol(side));
+        let previous_view = self.view_key();
         // 依頼を実行する間は借用を持たない（置き換えの途中で、デリゲートから入力の変更が届く）。
         let effects = self.session.borrow_mut().apply(command);
+        // 表示の形か折りたたみの有無が変わったら版を進め、計算中の結果を今の指定で射影させる。
+        if self.view_key() != previous_view {
+            self.bump_view_version();
+        }
         for effect in effects {
             match effect {
                 Effect::ReplaceInput(side) => self.replace_input(side, pasted),
@@ -1000,6 +1080,7 @@ impl WindowController {
                         _ => {}
                     }
                 }
+                Effect::Reproject => self.reproject_shown(),
                 Effect::Rehighlight => self.rehighlight(),
                 Effect::Relayout => self.relayout(),
                 // 空白・制御文字・Unicode の印の描き方を変えるコマンドは、まだ送る所がない。
@@ -1033,6 +1114,15 @@ impl WindowController {
     pub(crate) fn toggle_ignore_whitespace(&self) {
         let on = self.session.borrow().options().ignore_whitespace;
         self.run(Command::SetIgnoreWhitespace(!on), &[]);
+    }
+
+    /// 表示の形（Unified / Side by Side）を変える。差分は計算し直さずに射影し直す。
+    pub(crate) fn set_view_mode(&self, mode: ViewMode) {
+        self.run(Command::SetViewMode(mode), &[]);
+    }
+
+    pub(crate) fn view_mode(&self) -> ViewMode {
+        self.session.borrow().options().view_mode
     }
 
     /// 入力の変換の状態が変わったかもしれない（変換中は差分に送らない）。
@@ -1240,7 +1330,7 @@ impl WindowController {
         let side = result.side;
         self.highlight.latest.borrow_mut()[slot(side)] = Some(result);
         self.paint_input(side);
-        self.paint_diff(side);
+        self.repaint_diff_for(side);
         cfg_select! {
             feature = "e2e-driver" => { crate::e2e::highlighted(self, side, started.elapsed()); }
             _ => {}
@@ -1267,15 +1357,51 @@ impl WindowController {
             .repaint(Some(PaneStyles::new(result, window)));
     }
 
-    /// 差分ペインに最新の結果を当てる。差分ペインのテキストは、表示中の差分の世代の入力。
-    fn paint_diff(&self, side: Side) {
-        let Some(result) = self.latest_highlight(side) else {
-            return;
+    /// 差分ペインに最新の結果を当てる。差分ペインのテキストは、表示中の差分の世代の入力か、
+    /// それを射影したもの（Unified と折りたたみ）。射影したペインは、表示行から元の行へ引き直す。
+    fn paint_diff(&self, pane_side: Side) {
+        let pane = self.diff_pane(pane_side);
+        let render = pane.layout.render();
+        let styles = match &render.sources {
+            None => self.latest_highlight(pane_side).map(|result| {
+                let window = EditWindow::between(&result.text, &render.text);
+                PaneStyles::new(result, window)
+            }),
+            Some(lines) => {
+                let shown = self.shown.borrow();
+                let Some(shown) = shown.as_ref() else {
+                    return;
+                };
+                let texts = [&shown.original, &shown.modified];
+                let sides = SIDES.map(|side| {
+                    self.latest_highlight(side).map(|result| {
+                        let window = EditWindow::between(&result.text, &texts[slot(side)].text);
+                        (result, window)
+                    })
+                });
+                sides.iter().any(Option::is_some).then(|| {
+                    let map = ProjectedSources {
+                        lines: Arc::clone(lines),
+                        pane: Arc::clone(&render.index),
+                        sides: texts.map(|text| Arc::clone(&text.index)),
+                    };
+                    PaneStyles::projected(map, sides)
+                })
+            }
         };
-        let pane = self.diff_pane(side);
-        let text = Arc::clone(&pane.layout.render().text);
-        let window = EditWindow::between(&result.text, &text);
-        pane.pane.repaint(Some(PaneStyles::new(result, window)));
+        if let Some(styles) = styles {
+            pane.pane.repaint(Some(styles));
+        }
+    }
+
+    /// `side` のハイライトが届いた。その側の行を出している差分ペインに当て直す（Unified では
+    /// 右のペインが両側の行を出す）。
+    fn repaint_diff_for(&self, side: Side) {
+        if self.unified_shown() {
+            self.paint_diff(Side::Modified);
+        } else {
+            self.paint_diff(side);
+        }
     }
 
     fn latest_highlight(&self, side: Side) -> Option<HighlightResult> {
@@ -1297,7 +1423,7 @@ impl WindowController {
     }
 
     /// ワーカーの結果をメインスレッドで受け取る。
-    fn receive(&self, delivery: Delivery<SideBySideDiff>) {
+    fn receive(&self, delivery: Delivery<DiffResult>) {
         let Delivery { generation, result } = delivery;
         // 結果は世代の順に届くが、表示中より古い結果では差し替えない（設計書 6 章の 3）。
         if generation <= self.displayed.get() {
@@ -1329,46 +1455,36 @@ impl WindowController {
         }
     }
 
-    fn apply(&self, generation: Generation, output: SideBySideDiff) -> ApplyReport {
+    fn apply(&self, generation: Generation, output: DiffResult) -> ApplyReport {
         let started = Instant::now();
-        let SideBySideDiff {
+        let DiffResult {
             original,
             modified,
-            model,
+            diff,
+            regions,
+            projection,
+            spec_version,
             stats,
-            hunks,
             hit_timeout,
             timings,
         } = output;
-        let (original_model, modified_model) = model.into_panes();
-        let style = self.style();
-        let redrawn = [
-            self.original.show(
-                PaneRender {
-                    model: original_model,
-                    text: original.text,
-                    index: original.index,
-                },
-                &style,
-            ),
-            self.modified.show(
-                PaneRender {
-                    model: modified_model,
-                    text: modified.text,
-                    index: modified.index,
-                },
-                &style,
-            ),
-        ];
-        // ハイライトの結果は入力の版で持つので、新しい世代のテキストとの位置の対応を作り直す。
-        self.paint_diff(Side::Original);
-        self.paint_diff(Side::Modified);
-        // 行数やすき間が変わると、同じ y に来る段が左右でずれるので、左に合わせ直す。
-        self.sync_scroll(Side::Original);
+        // 計算の間に表示の形や折りたたみを変えていたら、届いた差分から今の指定で射影し直す
+        // （そのまま出すと、利用者の操作が元に戻って見える）。
+        let (regions, projection) = if spec_version == self.view_version.get() {
+            (regions, projection)
+        } else {
+            reproject(&diff, &original, &modified, &self.view_spec())
+        };
+        *self.shown.borrow_mut() = Some(ShownDiff {
+            original,
+            modified,
+            diff,
+            regions,
+            folding: self.view_key().1,
+        });
+        let redrawn = self.show_projection(projection);
         self.diff_status.simplified.set(hit_timeout);
         self.status_bar.show_stats(Some(stats));
-        // 前の世代で置いたカーソルの位置は、新しいまとまりの並びとは対応しない。
-        *self.navigation.borrow_mut() = Navigation { hunks, last: None };
         self.refresh_status();
         ApplyReport {
             generation,
@@ -1379,13 +1495,218 @@ impl WindowController {
         }
     }
 
+    /// 射影した結果を差分ペインに出す。描き直しを頼んだペインを返す（左, 右）。
+    fn show_projection(&self, projection: Projection) -> [bool; 2] {
+        let Projection {
+            layout,
+            original,
+            modified,
+            hunks,
+        } = projection;
+        self.set_diff_layout(layout);
+        let style = self.style();
+        let left = original.is_some_and(|pane| {
+            self.original
+                .show(PaneRender::projected(pane, layout), &style)
+        });
+        let right = self
+            .modified
+            .show(PaneRender::projected(modified, layout), &style);
+        // ハイライトの結果は入力の版で持つので、新しい表示との位置の対応を作り直す。
+        if layout == Layout::SideBySide {
+            self.paint_diff(Side::Original);
+        }
+        self.paint_diff(Side::Modified);
+        // 行数やすき間が変わると、同じ y に来る段が左右でずれるので、左に合わせ直す。
+        self.sync_scroll(Side::Original);
+        // 前の世代で置いたカーソルの位置は、新しいまとまりの並びとは対応しない。
+        *self.navigation.borrow_mut() = Navigation { hunks, last: None };
+        [left, right]
+    }
+
+    /// 差分パネルを、左右に並べるか（Side by Side）、右の 1 枚にするか（Unified）。
+    fn set_diff_layout(&self, layout: Layout) {
+        let unified = layout == Layout::Unified;
+        let left = &self.original.pane.scroll;
+        if left.isHidden() == unified {
+            return;
+        }
+        // 隠すペインにキーボードの入力があれば、残る右へ移す。
+        if unified && self.focused_diff() == Some(Side::Original) {
+            self.window
+                .makeFirstResponder(Some(&self.modified.pane.view));
+        }
+        // NSSplitView は隠したペインを畳んだものとして並べ、残りに幅を渡す。
+        left.setHidden(unified);
+        self.diff_split.adjustSubviews();
+        if !unified {
+            let width = self.diff_split.bounds().size.width;
+            self.diff_split.setPosition_ofDividerAtIndex(width / 2.0, 0);
+        }
+    }
+
+    /// Unified を出しているか。
+    fn unified_shown(&self) -> bool {
+        self.original.pane.scroll.isHidden()
+    }
+
+    /// 表示の形か折りたたみの有無を変えた。差分は計算し直さず、表示中の差分から射影し直す。
+    fn reproject_shown(&self) {
+        let projection = {
+            let mut shown = self.shown.borrow_mut();
+            let Some(shown) = shown.as_mut() else {
+                return;
+            };
+            let (layout, folding) = self.view_key();
+            // 折りたたみを続けるなら、開いた範囲はそのまま使う。
+            if folding == shown.folding {
+                project(
+                    &shown.diff,
+                    &shown.original,
+                    &shown.modified,
+                    layout,
+                    &shown.regions,
+                )
+            } else {
+                let spec = ViewSpec {
+                    layout,
+                    folding,
+                    previous: None,
+                    version: self.view_version.get(),
+                };
+                let (regions, projection) =
+                    reproject(&shown.diff, &shown.original, &shown.modified, &spec);
+                shown.regions = regions;
+                shown.folding = folding;
+                projection
+            }
+        };
+        self.show_projection(projection);
+    }
+
+    /// 折りたたみの範囲を変えて、射影し直す。`change` は範囲の並びを書き換え、変えたら真を返す。
+    fn change_folds(&self, change: impl FnOnce(&mut [UnchangedRegion]) -> bool) {
+        let projection = {
+            let mut shown = self.shown.borrow_mut();
+            let Some(shown) = shown.as_mut() else {
+                return;
+            };
+            let mut regions = shown.regions.to_vec();
+            if !change(&mut regions) {
+                return;
+            }
+            shown.regions = regions.into();
+            project(
+                &shown.diff,
+                &shown.original,
+                &shown.modified,
+                self.view_key().0,
+                &shown.regions,
+            )
+        };
+        // 計算中の結果は、届いたときに今の範囲から射影し直させる。
+        self.bump_view_version();
+        self.show_projection(projection);
+    }
+
+    /// 帯（`region` 番目の範囲）を押した。上下から 3 行ずつ開く（設計書 4 章）。
+    fn reveal_fold(&self, region: u32) {
+        self.change_folds(|regions| {
+            let Some(region) = usize::try_from(region)
+                .ok()
+                .and_then(|index| regions.get_mut(index))
+            else {
+                return false;
+            };
+            region.show_more_above(REVEAL_LINES);
+            region.show_more_below(REVEAL_LINES);
+            true
+        });
+    }
+
+    /// 表示 > すべて展開。
+    pub(crate) fn expand_all_folds(&self) {
+        self.change_folds(|regions| {
+            let folded = regions.iter().any(|region| region.hidden_count() > 0);
+            regions.iter_mut().for_each(UnchangedRegion::show_all);
+            folded
+        });
+    }
+
+    /// 表示 > 折りたたみを展開。キーボードの入力を受けている差分ペインのカーソルに最も近い帯の
+    /// 範囲を、すべて開く（キーボードで何度も押さずに済むように）。
+    pub(crate) fn expand_fold_at_caret(&self) {
+        let side = self.focused_diff().unwrap_or(Side::Modified);
+        let pane = self.diff_pane(side);
+        let caret = pane.pane.view.selectedRange().location;
+        let render = pane.layout.render();
+        let row = render.model.row_of_line(render.index.line_of_offset(caret));
+        let nearest = render
+            .model
+            .folds()
+            .min_by_key(|&(before, _)| row.abs_diff(render.model.row_of_line(before) - 1))
+            .map(|(_, fold)| fold.region);
+        let Some(region) = nearest else {
+            return;
+        };
+        self.change_folds(|regions| {
+            let Some(region) = usize::try_from(region)
+                .ok()
+                .and_then(|index| regions.get_mut(index))
+            else {
+                return false;
+            };
+            region.show_all();
+            true
+        });
+    }
+
+    /// 折りたたんだ帯があるか（メニューの項目を選べるか）。
+    pub(crate) fn has_folds(&self) -> bool {
+        self.shown
+            .borrow()
+            .as_ref()
+            .is_some_and(|shown| shown.regions.iter().any(|region| region.hidden_count() > 0))
+    }
+
+    /// 差分ペインのテキストビュー `view` の `point`（ウィンドウの座標）が帯の上なら、その帯を開いて
+    /// 真を返す。
+    pub(crate) fn fold_band_clicked(&self, view: &NSTextView, point: NSPoint) -> bool {
+        let Some(pane) = SIDES
+            .into_iter()
+            .map(|side| self.diff_pane(side))
+            .find(|pane| {
+                let pane_view: &NSTextView = &pane.pane.view;
+                std::ptr::eq(pane_view, view)
+            })
+        else {
+            return false;
+        };
+        let point = view.convertPoint_fromView(point, None);
+        let Some(Some((_, fold))) = pane.with_geometry(|geometry| {
+            let row = geometry.row_at_y(point.y).floor();
+            // 段は 0 以上の整数に丸めてから引く（帯の段は整数）。
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "0 以上に丸めた段の小数部を捨てる。段の数は u32 に収まる"
+            )]
+            let row = row.max(0.0) as u32;
+            geometry.render.model.fold_at_row(row)
+        }) else {
+            return false;
+        };
+        self.reveal_fold(fold.region);
+        true
+    }
+
     /// 動かした側の表示の上端の段を、相手側の同じ段に合わせる（設計書 4 章）。
     ///
     /// 左右の y の値をそのまま合わせると、非連続レイアウトの推定の高さが左右で違うときにずれる。
     /// 左右の段はそろっているので、段で合わせる。
     fn sync_scroll(&self, from: Side) {
-        // 相手をスクロールすると、相手の通知でここに戻ってくる。
-        if self.syncing.replace(true) {
+        // Unified では相手（左）を隠している。相手をスクロールすると、相手の通知でここに戻ってくる。
+        if self.unified_shown() || self.syncing.replace(true) {
             return;
         }
         let _reset = DropGuard::new(&self.syncing, |syncing| syncing.set(false));
@@ -1401,6 +1722,10 @@ impl WindowController {
         target.scroll_to_row(row, left);
     }
 }
+
+/// 台本が帯を押す位置の、本文の左端からの距離（pt）。帯の文言の上にする。
+#[cfg(feature = "e2e-driver")]
+const FOLD_BAND_PROBE_X: f64 = 20.0;
 
 /// 計測の台本（`crate::e2e`）だけが使う操作。
 #[cfg(feature = "e2e-driver")]
@@ -1510,6 +1835,45 @@ impl WindowController {
         self.submitted.get() > self.displayed.get()
     }
 
+    /// 差分ペインの表示中のデータ。
+    pub(crate) fn diff_render(&self, side: Side) -> Rc<PaneRender> {
+        self.diff_pane(side).layout.render()
+    }
+
+    /// 差分ペインを隠しているか（Unified の左）。
+    pub(crate) fn diff_hidden(&self, side: Side) -> bool {
+        self.diff_pane(side).pane.scroll.isHidden()
+    }
+
+    /// 差分ペインのテキストビュー。
+    pub(crate) fn diff_view(&self, side: Side) -> &NSTextView {
+        &self.diff_pane(side).pane.view
+    }
+
+    /// 今の表示の設定。
+    pub(crate) fn session_options(&self) -> Options {
+        *self.session.borrow().options()
+    }
+
+    /// session にコマンドを通す（メニューやボタンのない設定を変えるため）。
+    pub(crate) fn run_command(&self, command: Command) {
+        self.run(command, &[]);
+    }
+
+    /// 差分ペインの `index` 番目の折りたたみの帯の、行の先頭寄りの位置（ウィンドウの座標）。
+    pub(crate) fn fold_band_point(&self, side: Side, index: usize) -> Option<NSPoint> {
+        let pane = self.diff_pane(side);
+        let render = pane.layout.render();
+        let (before, _) = render.model.folds().nth(index)?;
+        let row = f64::from(render.model.row_of_line(before).checked_sub(1)?) + 0.5;
+        // その段までレイアウトしてから位置を読む（レイアウトの前の段の位置は推定になる）。
+        let chars = pane.with_geometry(|geometry| geometry.chars_at_row(row))?;
+        pane.layout.ensureLayoutForCharacterRange(chars);
+        let y = pane.with_geometry(|geometry| geometry.y_of_row(row))?;
+        let x = pane.pane.view.textContainerOrigin().x + FOLD_BAND_PROBE_X;
+        Some(pane.pane.view.convertPoint_toView(NSPoint::new(x, y), None))
+    }
+
     /// 差分ペインの表示の高さ（段の数）。
     pub(crate) fn diff_visible_rows(&self) -> Option<f64> {
         let height = self.original.pane.scroll.contentView().bounds().size.height;
@@ -1571,7 +1935,7 @@ impl DiffPane {
 }
 
 /// ワーカーのスレッドから呼ばれる。メインキューに回し、メインスレッドで差し替える。
-fn deliver(delivery: Delivery<SideBySideDiff>) {
+fn deliver(delivery: Delivery<DiffResult>) {
     DispatchQueue::main().exec_async(move || {
         ffi::guarded("差分の結果の差し替え", || {
             with_current(|controller| controller.receive(delivery));
@@ -1580,14 +1944,18 @@ fn deliver(delivery: Delivery<SideBySideDiff>) {
 }
 
 /// 上下に入力と差分パネル、それぞれの中は左右に Before と After を並べる。入力ペインの上には細いバー、
-/// いちばん下にはステータスバーを置く。入力と差分パネルを分ける仕切りのビューも返す。
+/// いちばん下にはステータスバーを置く。入力と差分パネルを分ける仕切りと、差分パネルの左右の仕切りも返す。
 fn layout(
     mtm: MainThreadMarker,
     window: &NSWindow,
     inputs: [&InputPane; 2],
     diffs: [&DiffPane; 2],
     status_bar: &NSView,
-) -> (Retained<NSView>, Retained<NSSplitView>) {
+) -> (
+    Retained<NSView>,
+    Retained<NSSplitView>,
+    Retained<NSSplitView>,
+) {
     let bounds = window
         .contentView()
         .map_or(NSRect::ZERO, |content| content.bounds());
@@ -1629,7 +1997,7 @@ fn layout(
     );
     root.addSubview(&split);
     root.addSubview(status_bar);
-    (root, split)
+    (root, split, diffs)
 }
 
 /// `bar` を上に、`content` をその下に重ねた 1 枚のビュー。大きさが変わっても、バーの高さは変えない。

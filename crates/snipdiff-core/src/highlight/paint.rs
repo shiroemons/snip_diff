@@ -10,6 +10,8 @@ use std::sync::Arc;
 
 use super::session::HighlightResult;
 use super::styles::StyleId;
+use crate::text::LineIndex;
+use crate::view::{LineSources, Side};
 
 /// 編集の窓がこの長さ（UTF-16）以下なら、窓の中に直前の文字の色を延ばす。打鍵や短い置換は延ばし、
 /// 貼り付けた塊は、解析の結果が届くまで既定の色にする（塊全体が 1 色に塗られて見えないように）。
@@ -99,38 +101,149 @@ impl EditWindow {
     }
 }
 
-/// ペイン 1 枚に描く色。ハイライトの結果と、表示中のテキストとの位置の対応。
+/// ペイン 1 枚に描く色。
+///
+/// 入力ペインと、折りたたまない Side by Side の差分ペインは、表示中のテキストがその側の版なので、結果の
+/// 位置をそのまま引く（`new`）。折りたたんだり Unified にしたりした差分ペインは、表示行を元の側の行に
+/// 写してから、その側の結果で引く（`projected`）。
 #[derive(Clone, Debug)]
-pub struct PaneStyles {
-    result: HighlightResult,
-    window: EditWindow,
+pub struct PaneStyles(Styles);
+
+#[derive(Clone, Debug)]
+enum Styles {
+    Direct(SourceStyles),
+    Projected {
+        map: ProjectedSources,
+        /// 左右の色（ハイライトの結果がまだない側は `None`）。
+        sides: [Option<SourceStyles>; 2],
+    },
+}
+
+/// 射影した差分ペインの表示行と、元にした左右のテキストの対応。
+#[derive(Clone, Debug)]
+pub struct ProjectedSources {
+    /// 表示行が元にした側と行。
+    pub lines: Arc<LineSources>,
+    /// 差分ペインのテキストの索引。
+    pub pane: Arc<LineIndex>,
+    /// 射影の元にした左右のテキストの索引（左、右の順）。
+    pub sides: [Arc<LineIndex>; 2],
 }
 
 impl PaneStyles {
     #[must_use]
     pub const fn new(result: HighlightResult, window: EditWindow) -> Self {
-        Self { result, window }
+        Self(Styles::Direct(SourceStyles { result, window }))
     }
 
+    /// 射影した差分ペインの色。`sides` は左右の結果と、結果の元にした版から射影の元にしたテキストへの
+    /// 位置の対応。
     #[must_use]
-    pub const fn result(&self) -> &HighlightResult {
-        &self.result
-    }
-
-    #[must_use]
-    pub const fn window(&self) -> EditWindow {
-        self.window
+    pub fn projected(
+        map: ProjectedSources,
+        sides: [Option<(HighlightResult, EditWindow)>; 2],
+    ) -> Self {
+        Self(Styles::Projected {
+            map,
+            sides: sides.map(|side| side.map(|(result, window)| SourceStyles { result, window })),
+        })
     }
 
     /// 表示中のテキストに編集が 1 つ加わった（`EditWindow::record` と同じ引数）。
+    ///
+    /// 射影した差分ペインは読み取り専用で、テキストは世代ごとに差し替え、差し替えた直後に色も
+    /// 作り直すので、編集を記録しない。
     pub fn record(&mut self, at: usize, removed: usize, inserted: usize) {
-        self.window.record(at, removed, inserted);
+        if let Styles::Direct(styles) = &mut self.0 {
+            styles.window.record(at, removed, inserted);
+        }
     }
 
     /// 表示中のテキストの `offset` の文字の色と、同じ色が続く範囲の終わり（表示中の位置、含まない）。
     /// 終わりは必ず `offset` より後ろ。
     #[must_use]
     pub fn run_at(&self, offset: usize) -> (StyleId, usize) {
+        match &self.0 {
+            Styles::Direct(styles) => styles.run_at(offset),
+            Styles::Projected { map, sides } => projected_run(map, sides, offset),
+        }
+    }
+
+    /// 表示中のテキストの範囲 `chars` で、`other` と色が同じか（描き直しが要らないか）。
+    ///
+    /// 射影した差分ペインは、同じ射影と同じ結果どうしのときだけ同じとみなす。
+    #[must_use]
+    pub fn same_in(&self, other: &Self, chars: Range<usize>) -> bool {
+        match (&self.0, &other.0) {
+            (Styles::Direct(mine), Styles::Direct(theirs)) => mine.same_in(theirs, chars),
+            (
+                Styles::Projected { map, sides },
+                Styles::Projected {
+                    map: other_map,
+                    sides: other_sides,
+                },
+            ) => {
+                Arc::ptr_eq(&map.lines, &other_map.lines)
+                    && sides.iter().zip(other_sides).all(|pair| match pair {
+                        (None, None) => true,
+                        (Some(mine), Some(theirs)) => mine.identical(theirs),
+                        _ => false,
+                    })
+            }
+            _ => false,
+        }
+    }
+}
+
+/// 射影した差分ペインの `offset` の文字の色。表示行の中だけを引き、改行は既定の色にする。
+fn projected_run(
+    map: &ProjectedSources,
+    sides: &[Option<SourceStyles>; 2],
+    offset: usize,
+) -> (StyleId, usize) {
+    let line = map.pane.line_of_offset(offset);
+    let line_start = map.pane.line_start(line);
+    let line_end = map.pane.line_end(line);
+    if offset >= line_end {
+        return (StyleId::DEFAULT, offset + 1);
+    }
+    let Some((side, source_line)) = map.lines.source_of(line) else {
+        return (StyleId::DEFAULT, line_end);
+    };
+    let slot = match side {
+        Side::Original => 0,
+        Side::Modified => 1,
+    };
+    let Some(styles) = &sides[slot] else {
+        return (StyleId::DEFAULT, line_end);
+    };
+    let source_offset = map.sides[slot].line_start(source_line) + (offset - line_start);
+    let (style, source_end) = styles.run_at(source_offset);
+    let end = offset.saturating_add(source_end.saturating_sub(source_offset));
+    (style, end.min(line_end).max(offset + 1))
+}
+
+/// ハイライトの結果 1 つと、結果の元にした版から表示中の版（射影では射影の元にしたテキスト）への
+/// 位置の対応。
+#[derive(Clone, Debug)]
+struct SourceStyles {
+    result: HighlightResult,
+    window: EditWindow,
+}
+
+impl SourceStyles {
+    /// 同じ版の同じ結果か。
+    fn identical(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.result.text, &other.result.text)
+            && Arc::ptr_eq(&self.result.lines, &other.result.lines)
+            && self.result.language == other.result.language
+            && self.window == other.window
+    }
+
+    /// 表示中のテキストの `offset` の文字の色と、同じ色が続く範囲の終わり（表示中の位置、含まない）。
+    /// 終わりは必ず `offset` より後ろ。
+    #[must_use]
+    fn run_at(&self, offset: usize) -> (StyleId, usize) {
         let Some(window) = self.window.0 else {
             return self.base_run(offset);
         };
@@ -160,7 +273,7 @@ impl PaneStyles {
     /// 同じ版の結果どうしなら、範囲に掛かる行の結果を `Arc` で比べる（解析の結果は、変わらない行の
     /// `Arc` を使い回す）。版や位置の対応が違えば、同じとはみなさない。
     #[must_use]
-    pub fn same_in(&self, other: &Self, chars: Range<usize>) -> bool {
+    fn same_in(&self, other: &Self, chars: Range<usize>) -> bool {
         if !Arc::ptr_eq(&self.result.text, &other.result.text)
             || self.window != other.window
             || self.result.language != other.result.language
@@ -524,5 +637,60 @@ mod tests {
         }
         assert_eq!(common_prefix(&base, &base[..300]), 300, "短い方で止まる");
         assert_eq!(common_suffix(&base, &base[700..]), 300, "短い方で止まる");
+    }
+
+    #[test]
+    fn 射影した差分ペインは表示行の元の側の色を引く() {
+        use crate::diff::{DetailedLineRangeMapping, LineRange, LinesDiff};
+        use crate::view::{Layout, SideText, project};
+
+        // 左 "ab\ncd"、右 "ab\nCD"。Unified では ab, cd（左）, CD（右）の順。
+        let left = SideText::new(units("ab\ncd").into());
+        let right = SideText::new(units("ab\nCD").into());
+        let diff = LinesDiff {
+            changes: vec![DetailedLineRangeMapping {
+                original: LineRange::new(2, 3),
+                modified: LineRange::new(2, 3),
+                inner_changes: None,
+            }],
+            hit_timeout: false,
+        };
+        let projection = project(&diff, &left, &right, Layout::Unified, &[]);
+        let pane = &projection.modified;
+        // 左の 2 行目は色 1、右の 1 行目は色 2、右の 2 行目は色 3。
+        let left_result = result("ab\ncd", &[&[], &[(2, 1)]]);
+        let right_result = result("ab\nCD", &[&[(2, 2)], &[(2, 3)]]);
+        let styles = PaneStyles::projected(
+            ProjectedSources {
+                lines: Arc::clone(pane.sources.as_ref().expect("Unified は元の行の対応を持つ")),
+                pane: Arc::clone(&pane.text.index),
+                sides: [Arc::clone(&left.index), Arc::clone(&right.index)],
+            },
+            [
+                Some((left_result, EditWindow::IDENTITY)),
+                Some((right_result, EditWindow::IDENTITY)),
+            ],
+        );
+        // 表示中のテキストは "ab\ncd\nCD"。
+        assert_eq!(
+            runs(&styles, 8),
+            [(2, 0..2), (0, 2..3), (1, 3..5), (0, 5..6), (3, 6..8)]
+        );
+        // 片側の結果がまだなければ、その側の行は既定の色。
+        let partial = PaneStyles::projected(
+            ProjectedSources {
+                lines: Arc::clone(pane.sources.as_ref().expect("Unified は元の行の対応を持つ")),
+                pane: Arc::clone(&pane.text.index),
+                sides: [Arc::clone(&left.index), Arc::clone(&right.index)],
+            },
+            [
+                None,
+                Some((
+                    result("ab\nCD", &[&[(2, 2)], &[(2, 3)]]),
+                    EditWindow::IDENTITY,
+                )),
+            ],
+        );
+        assert_eq!(runs(&partial, 8)[2], (0, 3..5));
     }
 }

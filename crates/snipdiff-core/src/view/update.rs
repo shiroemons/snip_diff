@@ -243,7 +243,7 @@ pub fn diff_pane(
         new_text.index.line_count(),
         "新しいペインのテキストと表示行の数が違う"
     );
-    let line_map = line_map(old_text, new_text);
+    let line_map = LineMap::between(old_text, new_text);
     let text_edit = text_edit(&line_map, old_text, new_text);
 
     let mut gap_changed = RangeCollector::default();
@@ -256,15 +256,18 @@ pub fn diff_pane(
         let (Some(before), Some(after)) = (old.line(old_line), new.line(new_line)) else {
             continue;
         };
-        if before.gap_before != after.gap_before {
+        if before.gap_before != after.gap_before || before.fold_before != after.fold_before {
             gap_changed.push(new_line);
         }
         if !same_decoration(before, after) {
             decoration_changed.push(new_line);
         }
     }
-    if old.trailing_gap() != new.trailing_gap() {
-        gap_changed.push(new.line_count() + 1);
+    let last = new.line_count() + 1;
+    if old.trailing_gap() != new.trailing_gap()
+        || old.fold_before(old.line_count() + 1) != new.fold_before(last)
+    {
+        gap_changed.push(last);
     }
     PaneUpdate {
         text_edit,
@@ -275,10 +278,20 @@ pub fn diff_pane(
 }
 
 fn same_decoration(before: &ViewLine, after: &ViewLine) -> bool {
-    before.kind == after.kind && before.char_ranges == after.char_ranges
+    before.kind == after.kind
+        && before.source == after.source
+        && before.counterpart == after.counterpart
+        && before.char_ranges == after.char_ranges
 }
 
-/// 前後で中身が一致する行の数を数える。
+impl LineMap {
+    /// 古い世代と新しい世代のテキストを行で比べ、前後で中身が一致する行の数を数える。
+    #[must_use]
+    pub fn between(old: PaneText<'_>, new: PaneText<'_>) -> Self {
+        line_map(old, new)
+    }
+}
+
 fn line_map(old: PaneText<'_>, new: PaneText<'_>) -> LineMap {
     let old_count = old.index.line_count();
     let new_count = new.index.line_count();

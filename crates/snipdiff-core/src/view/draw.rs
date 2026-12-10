@@ -8,7 +8,7 @@ use std::ops::Range;
 use crate::text::LineIndex;
 
 use super::gutter::ChangeSign;
-use super::model::{CharRangeKind, LineKind, PaneModel};
+use super::model::{CharRangeKind, Fold, LineKind, PaneModel};
 use super::update::PaneText;
 use super::whitespace::{RenderWhitespace, WhitespaceKind, for_each_whitespace};
 
@@ -29,6 +29,9 @@ pub enum ColorRole {
     Whitespace,
     /// ガターの行番号と +/- の印。色は行番号の色（`editorLineNumber.foreground`）を印にも使う。
     LineNumber,
+    /// 折りたたみの帯の背景と文字（Monaco の `diffEditor.unchangedRegionBackground` と
+    /// `diffEditor.unchangedRegionForeground`）。
+    FoldBand,
 }
 
 /// 描画の設定。
@@ -90,6 +93,17 @@ pub enum BackgroundCommand {
         /// 色の役割。
         role: ColorRole,
     },
+    /// 折りたたみの帯。段 `row` の 1 段に、隠した行の数（「⋯ N 行を非表示」）を描く。
+    FoldBand {
+        /// 帯の直後の表示行の番号（末尾の帯は `line_count() + 1`）。
+        before_line: u32,
+        /// 帯の段。
+        row: u32,
+        /// 隠した範囲と行の数。
+        fold: Fold,
+        /// 色の役割。
+        role: ColorRole,
+    },
 }
 
 /// 空白の印の描画命令（前景。文字を描いた後に重ねる）。
@@ -144,13 +158,22 @@ pub fn draw_pane(
     // 末尾のすき間は、最後の行の次の番号の行の前のすき間として描く。
     let trailing = pane.line_count() + 1;
     for line in lines.start.max(1)..lines.end.min(trailing + 1) {
-        let gap = pane.gap_before(line);
-        if gap > 0 {
+        let blank = pane.blank_rows_before(line);
+        let first_row = pane.gap_start_row(line);
+        if blank > 0 {
             list.backgrounds.push(BackgroundCommand::GapFill {
                 before_line: line,
-                first_row: pane.gap_start_row(line),
-                rows: gap,
+                first_row,
+                rows: blank,
                 role: ColorRole::DiagonalFill,
+            });
+        }
+        if let Some(fold) = pane.fold_before(line) {
+            list.backgrounds.push(BackgroundCommand::FoldBand {
+                before_line: line,
+                row: first_row + blank,
+                fold,
+                role: ColorRole::FoldBand,
             });
         }
         if line < trailing {
@@ -174,7 +197,7 @@ fn push_line(
     };
     let row = pane.row_of_line(line);
     let removed =
-        ChangeSign::of(view_line.kind, pane.side()).map(|sign| sign == ChangeSign::Removed);
+        ChangeSign::of(view_line.kind, view_line.source).map(|sign| sign == ChangeSign::Removed);
     if let Some(removed) = removed {
         let (line_role, text_role) = if removed {
             (

@@ -12,7 +12,7 @@ use std::sync::Arc;
 use objc2::sel;
 use objc2_app_kit::NSTextInputClient as _;
 use objc2_foundation::{MainThreadMarker, NSRange, NSString};
-use snipdiff_core::compute::{DiffStats, compute_side_by_side};
+use snipdiff_core::compute::{DiffStats, ViewSpec, compute_diff};
 use snipdiff_core::diff::{DiffOptions, InfiniteTimeout};
 use snipdiff_core::highlight::Language;
 use snipdiff_core::text::Eol;
@@ -269,7 +269,7 @@ fn core_stats(controller: &WindowController, options: &DiffOptions) -> Result<Di
             &controller.input_pane(side).pane.storage.string(),
         ))
     });
-    compute_side_by_side(left, right, options, &InfiniteTimeout)
+    compute_diff(left, right, options, &ViewSpec::default(), &InfiniteTimeout)
         .map(|diff| diff.stats)
         .map_err(|_| "core の計算が取り消された".to_owned())
 }

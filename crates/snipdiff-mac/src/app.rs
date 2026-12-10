@@ -13,6 +13,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{MainThreadMarker, NSSize, NSString};
 use snipdiff_core::highlight::Language;
+use snipdiff_core::session::ViewMode;
 use snipdiff_core::view::{Direction, Side};
 
 use crate::chrome;
@@ -159,6 +160,8 @@ fn build_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
     add_submenu(mtm, &main_menu, &edit_menu);
 
     let view_menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str("表示"));
+    add_view_modes(mtm, &view_menu);
+    view_menu.addItem(&NSMenuItem::separatorItem(mtm));
     let language_menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str("言語"));
     // 項目のタグを chrome::LANGUAGES の添字にする。アクションはアプリのデリゲートが受ける。
     for (tag, language) in (0..).zip(chrome::LANGUAGES) {
@@ -176,6 +179,9 @@ fn build_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
     view_menu.addItem(&NSMenuItem::separatorItem(mtm));
     add_change_navigation(mtm, &view_menu);
     view_menu.addItem(&NSMenuItem::separatorItem(mtm));
+    view_menu.addItem(&menu_item(mtm, "折りたたみを展開", sel!(expandFold:), ""));
+    view_menu.addItem(&menu_item(mtm, "すべて展開", sel!(expandAllFolds:), ""));
+    view_menu.addItem(&NSMenuItem::separatorItem(mtm));
     view_menu.addItem(&menu_item(
         mtm,
         "差分パネルを最小化",
@@ -191,6 +197,58 @@ fn build_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
     add_submenu(mtm, &main_menu, &view_menu);
 
     main_menu
+}
+
+/// 表示の形の項目（タグの順）。キーは現行と同じ ⌘1 / ⌘2。
+const VIEW_MODES: [(&str, ViewMode, &str); 2] = [
+    ("Unified", ViewMode::Unified, "1"),
+    ("Side by Side", ViewMode::SideBySide, "2"),
+];
+
+/// 表示 > Unified / Side by Side。今の表示の形に印を付ける。
+fn add_view_modes(mtm: MainThreadMarker, menu: &NSMenu) {
+    for (tag, (title, _, key)) in (0..).zip(VIEW_MODES) {
+        let item = menu_item(mtm, title, sel!(selectViewMode:), key);
+        item.setTag(tag);
+        menu.addItem(&item);
+    }
+}
+
+/// 表示 > Unified / Side by Side が選ばれた。`tag` は `VIEW_MODES` の添字。
+pub(crate) fn select_view_mode(state: &AppState, tag: isize) {
+    let Some(&(_, mode, _)) = usize::try_from(tag)
+        .ok()
+        .and_then(|tag| VIEW_MODES.get(tag))
+    else {
+        crate::diag::log!("表示の形のタグが不正: {tag}");
+        return;
+    };
+    if let Some(window) = state.window.get() {
+        window.set_view_mode(mode);
+    }
+}
+
+/// 表示 > Unified / Side by Side の項目に印を付けるか（今の表示の形か）。
+pub(crate) fn view_mode_checked(state: &AppState, tag: isize) -> bool {
+    let current = state.window.get().map(|window| window.view_mode());
+    usize::try_from(tag)
+        .ok()
+        .and_then(|tag| VIEW_MODES.get(tag))
+        .is_some_and(|&(_, mode, _)| Some(mode) == current)
+}
+
+/// 表示 > 折りたたみを展開。
+pub(crate) fn expand_fold(state: &AppState) {
+    if let Some(window) = state.window.get() {
+        window.expand_fold_at_caret();
+    }
+}
+
+/// 表示 > すべて展開。
+pub(crate) fn expand_all_folds(state: &AppState) {
+    if let Some(window) = state.window.get() {
+        window.expand_all_folds();
+    }
 }
 
 /// 表示 > 文字を大きく / 小さく / 標準の大きさに（設計書 13 章。現行の Chromium のズームの代わりに、
@@ -404,6 +462,8 @@ pub(crate) fn item_enabled(state: &AppState, action: Sel) -> bool {
         window.can_resize_font(false)
     } else if action == sel!(defaultFontSize:) {
         !window.has_default_font_size()
+    } else if action == sel!(expandFold:) || action == sel!(expandAllFolds:) {
+        window.has_folds()
     } else if action == sel!(nextChange:) || action == sel!(previousChange:) {
         window.has_changes()
     } else if action == sel!(clearInputs:) || action == sel!(swapInputs:) {

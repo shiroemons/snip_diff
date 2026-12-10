@@ -1,4 +1,4 @@
-//! 差分の計算の 3 段（`compute_side_by_side`: 行の索引・差分・Side by Side の射影）の時間と、
+//! 差分の計算の 3 段（`compute_diff`: 行の索引・差分・射影）の時間と、
 //! ピークのメモリを測る。アプリのワーカーと同じ関数を呼ぶので、測る範囲はアプリの core の部分と同じ。
 //!
 //! ```text
@@ -29,7 +29,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use snipdiff_core::compute::{SideBySideDiff, StageTimings, compute_side_by_side};
+use snipdiff_core::compute::{DiffResult, StageTimings, ViewSpec, compute_diff};
 use snipdiff_core::diff::{DiffOptions, InfiniteTimeout, Timeout};
 use snipdiff_core::engine::Cancelled;
 use snipdiff_core::text::normalize_eol;
@@ -135,8 +135,15 @@ fn run(
     modified: &Text,
     options: &DiffOptions,
     cancel: &dyn Timeout,
-) -> Result<SideBySideDiff, Cancelled> {
-    compute_side_by_side(Arc::clone(original), Arc::clone(modified), options, cancel)
+) -> Result<DiffResult, Cancelled> {
+    // 段階 1 の計測と同じく、折りたたまない Side by Side で射影する。
+    compute_diff(
+        Arc::clone(original),
+        Arc::clone(modified),
+        options,
+        &ViewSpec::default(),
+        cancel,
+    )
 }
 
 /// 別のスレッドが立てた印で取り消す（engine が新しい世代で古い計算を止めるのと同じ形）。
@@ -166,8 +173,8 @@ fn bench_time(case: Case, ignore_trim_whitespace: bool) {
             let result = run(&original, &modified, &options, &InfiniteTimeout)
                 .expect("取り消していないのに結果がない");
             assert_eq!(
-                (&result.model, result.hit_timeout),
-                (&warmup.model, warmup.hit_timeout),
+                (&result.projection.modified.model, result.hit_timeout),
+                (&warmup.projection.modified.model, warmup.hit_timeout),
                 "同じ入力で結果が変わった"
             );
             result.timings
@@ -191,7 +198,7 @@ fn bench_time(case: Case, ignore_trim_whitespace: bool) {
         milliseconds(median(|t| t.index)),
         milliseconds(median(|t| t.diff)),
         milliseconds(median(|t| t.project)),
-        warmup.model.original().total_rows(),
+        warmup.projection.modified.model.total_rows(),
         warmup.hit_timeout,
     );
 }

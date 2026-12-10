@@ -21,6 +21,7 @@ pub(crate) mod ruler;
 #[cfg(feature = "e2e-driver")]
 pub(crate) mod snapshot;
 pub(crate) mod sparkle;
+pub(crate) mod split_delegate;
 pub(crate) mod text_view;
 pub(crate) mod toolbar;
 pub(crate) mod undo;

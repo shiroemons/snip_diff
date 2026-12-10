@@ -339,7 +339,7 @@ fn run(mut steps: VecDeque<Step>, passed: bool) {
 
 /// 差分の計算が終わってから `then` を呼ぶ。`DIFF_WAIT_TRIES` 回待っても終わらなければ、そのまま呼ぶ
 /// （古い差分を見た検査が落ちる）。
-fn when_settled(tries: u32, then: impl FnOnce() + Send + 'static) {
+pub(super) fn when_settled(tries: u32, then: impl FnOnce() + Send + 'static) {
     let busy = read(WindowController::diff_in_flight).unwrap_or(false);
     if busy && tries < DIFF_WAIT_TRIES {
         after(SETTLE, move || when_settled(tries + 1, then));
@@ -410,7 +410,7 @@ fn perform(controller: &WindowController, action: Action) {
 
 /// 台本が押すメニューのキー。
 #[derive(Clone, Copy, Debug)]
-enum MenuKey {
+pub(super) enum MenuKey {
     F7,
     ShiftF7,
     OptionCommandDown,
@@ -477,7 +477,7 @@ fn unshifted_plus_key() -> (u32, u16) {
 ///
 /// ウィンドウに直接渡すとメニューの照合を通らないので、メインメニューに渡す。照合の後の項目の検証と
 /// アクションの送り先（レスポンダーチェーン）は、実際の打鍵と同じ経路を通る。
-fn press(controller: &WindowController, key: MenuKey) {
+pub(super) fn press(controller: &WindowController, key: MenuKey) {
     ANNOUNCED.set(None);
     let (character, code, modifiers) = key.parts();
     let text =
@@ -519,7 +519,7 @@ impl MenuAction {
 }
 
 /// `action` を送るメニューの項目と、それを含むメニュー。
-fn find_menu_item(action: Sel) -> Option<(Retained<NSMenu>, isize)> {
+pub(super) fn find_menu_item(action: Sel) -> Option<(Retained<NSMenu>, isize)> {
     let mtm = MainThreadMarker::new()?;
     let main = NSApplication::sharedApplication(mtm).mainMenu()?;
     main.itemArray()
@@ -535,7 +535,7 @@ fn find_menu_item(action: Sel) -> Option<(Retained<NSMenu>, isize)> {
 }
 
 /// メニューの項目を、クリックしたときと同じく実行する。先に項目の検証を走らせ、選べなければ実行しない。
-fn click_menu_item(action: Sel) -> bool {
+pub(super) fn click_menu_item(action: Sel) -> bool {
     let Some((menu, index)) = find_menu_item(action) else {
         return false;
     };
@@ -653,7 +653,7 @@ pub(super) fn announced(text: &str) {
 
 /// 移動の後、`side` の差分ペインがキーボードの入力を受け、カーソルが `line` 行目の先頭にあり、`text` を
 /// 読み上げたか。
-fn expect_at(
+pub(super) fn expect_at(
     controller: &WindowController,
     side: Side,
     line: u32,
@@ -698,7 +698,7 @@ fn expect_revealed(controller: &WindowController) -> Result<(), String> {
     ))
 }
 
-fn paste(controller: &WindowController, side: Side, text: &str) {
+pub(super) fn paste(controller: &WindowController, side: Side, text: &str) {
     let pasted = ffi::pasteboard::with_private_string(&NSString::from_str(text), |pasteboard| {
         controller.paste_replace(side, pasteboard);
     });
@@ -859,7 +859,7 @@ fn finish(passed: bool) {
 }
 
 /// メインスレッドのウィンドウから値を読む。
-fn read<R>(read: impl FnOnce(&WindowController) -> R) -> Option<R> {
+pub(super) fn read<R>(read: impl FnOnce(&WindowController) -> R) -> Option<R> {
     let mut value = None;
     with_current(|controller| value = Some(read(controller)));
     value

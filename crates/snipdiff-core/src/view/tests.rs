@@ -386,7 +386,10 @@ fn assert_edit_reproduces(update: &PaneUpdate, old: &[u16], new: &[u16]) {
 
 fn plain_pane(side: Side, text: &[u16]) -> PaneModel {
     let line_count = LineIndex::new(text).line_count();
-    PaneModel::new(side, (1..=line_count).map(ViewLine::unchanged).collect(), 0)
+    let lines = (1..=line_count)
+        .map(|line| ViewLine::unchanged(side, line))
+        .collect();
+    PaneModel::new(side, lines, 0)
 }
 
 fn diff_plain(old: &str, new: &str) -> PaneUpdate {

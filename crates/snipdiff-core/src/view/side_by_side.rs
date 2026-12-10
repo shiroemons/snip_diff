@@ -27,13 +27,10 @@ pub fn project_side_by_side(
 ) -> SideBySideModel {
     let mut left = PaneBuilder::new(Side::Original, original);
     let mut right = PaneBuilder::new(Side::Modified, modified);
-    let mut previous_end = (1, 1);
-    for change in &diff.changes {
-        let Some(line_ranges) = validated_ranges(change, &left, &right, previous_end) else {
-            continue;
-        };
+    for (change, line_ranges) in
+        validated_changes(&diff.changes, original.line_count(), modified.line_count())
+    {
         apply_change(change, line_ranges, &mut left, &mut right);
-        previous_end = (line_ranges.0.end_exclusive, line_ranges.1.end_exclusive);
     }
     // 正しい差分なら左右の段数は一致する。食い違うのは壊れた差分のときだけなので、末尾のすき間で
     // 揃えて、スクロール同期が段の写しで済むという前提を守る。
@@ -62,7 +59,9 @@ impl<'a> PaneBuilder<'a> {
         Self {
             side,
             index,
-            lines: (1..=line_count).map(ViewLine::unchanged).collect(),
+            lines: (1..=line_count)
+                .map(|line| ViewLine::unchanged(side, line))
+                .collect(),
             gaps: vec![0; line_count as usize + 1],
         }
     }
@@ -159,21 +158,31 @@ impl<'a> PaneBuilder<'a> {
     }
 }
 
-/// 変更の行の範囲を、行数の内側で、前の変更の後ろに来るように丸める。前の変更と重なるなら `None`。
-fn validated_ranges(
-    change: &DetailedLineRangeMapping,
-    left: &PaneBuilder<'_>,
-    right: &PaneBuilder<'_>,
-    previous_end: (u32, u32),
-) -> Option<(LineRange, LineRange)> {
+/// 射影に使う変更と、その左右の行の範囲（上から順）。
+///
+/// 行の範囲は行数の内側に丸め、前の変更と重なる変更（壊れた差分）は捨てる。範囲外の `NSRange` を
+/// 作らず、どの射影でも同じ変更を同じ範囲で扱うため。
+pub(super) fn validated_changes(
+    changes: &[DetailedLineRangeMapping],
+    original_count: u32,
+    modified_count: u32,
+) -> Vec<(&DetailedLineRangeMapping, (LineRange, LineRange))> {
     let clamp = |range: LineRange, line_count: u32| {
         let start = range.start.clamp(1, line_count + 1);
         LineRange::new(start, range.end_exclusive.clamp(start, line_count + 1))
     };
-    let original = clamp(change.original, left.line_count());
-    let modified = clamp(change.modified, right.line_count());
-    (original.start >= previous_end.0 && modified.start >= previous_end.1)
-        .then_some((original, modified))
+    let mut previous_end = (1, 1);
+    let mut validated = Vec::with_capacity(changes.len());
+    for change in changes {
+        let original = clamp(change.original, original_count);
+        let modified = clamp(change.modified, modified_count);
+        if original.start < previous_end.0 || modified.start < previous_end.1 {
+            continue;
+        }
+        previous_end = (original.end_exclusive, modified.end_exclusive);
+        validated.push((change, (original, modified)));
+    }
+    validated
 }
 
 const fn contains(range: LineRange, line: u32) -> bool {

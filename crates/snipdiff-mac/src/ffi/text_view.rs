@@ -13,8 +13,8 @@ use std::cell::Cell;
 use objc2::rc::Retained;
 use objc2::{DefinedClass as _, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
-    NSPasteboard, NSPasteboardType, NSPasteboardTypeString, NSResponder, NSText, NSTextContainer,
-    NSTextView, NSView,
+    NSEvent, NSPasteboard, NSPasteboardType, NSPasteboardTypeString, NSResponder, NSText,
+    NSTextContainer, NSTextView, NSView,
 };
 use objc2_foundation::{
     MainThreadMarker, NSArray, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize,
@@ -66,6 +66,19 @@ define_class!(
             guarded("writeSelectionToPasteboard:types:", || {
                 self.write_selection_as_plain_text(pboard)
             })
+        }
+
+        // 差分ペインの折りたたみの帯は、テキストにない段（すき間）に描いた絵なので、押したことは
+        // ここで拾う。帯の上でなければ、選択などはテキストビューに任せる。
+        #[unsafe(method(mouseDown:))]
+        fn mouse_down(&self, event: &NSEvent) {
+            let handled = guarded("mouseDown:", || {
+                crate::window::fold_band_clicked(self, event.locationInWindow())
+            });
+            if !handled {
+                // SAFETY: 親クラスの同じメソッドを、受け取った引数のまま呼ぶ。
+                unsafe { msg_send![super(self), mouseDown: event] }
+            }
         }
 
         // 文書の先頭のすき間の分だけ、テキストコンテナを下げる。行の y（line fragment の矩形は

@@ -52,29 +52,63 @@ pub struct CharRange {
     pub kind: CharRangeKind,
 }
 
+/// 折りたたみの帯。すき間の最後の 1 段に描き、隠した行の数を出す（設計書 4 章）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Fold {
+    /// 折りたたんだ範囲の添字（`Projection::regions` の並びの位置）。帯を押したときに、どの範囲を
+    /// 開くかを決めるのに使う。
+    pub region: u32,
+    /// 隠した行の数。
+    pub hidden: u32,
+}
+
 /// 表示モデルの 1 行。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ViewLine {
-    /// その側のテキストでの行番号（1 始まり）。ルーラーに出す行番号。
+    /// `source` の側のテキストでの行番号（1 始まり）。ルーラーに出す行番号。
     pub line: u32,
+    /// どちらの側のテキストの行か。Side by Side ではペインの側と同じで、Unified では削除した行が
+    /// 元の側、ほかの行が変更後の側になる。行の色・印・ハイライトはこの側で決める。
+    pub source: Side,
+    /// Unified の変更のない行の、元の側での行番号（ガターの左の列に出す）。ほかの行は `None`。
+    pub counterpart: Option<u32>,
     /// 行の種類。
     pub kind: LineKind,
-    /// この行の直前のすき間の段数（0 ならすき間なし）。
+    /// この行の直前のすき間の段数（0 ならすき間なし）。折りたたみの帯の段も含む。
     pub gap_before: u32,
+    /// 直前のすき間の最後の段に描く折りたたみの帯。帯の段は `gap_before` に含まれる。
+    pub fold_before: Option<Fold>,
     /// 行の中の文字範囲（左から順）。`kind` が `LineKind::Modified` の行にだけ入る。
     pub char_ranges: Vec<CharRange>,
 }
 
 impl ViewLine {
-    /// 変更なしで、すき間も文字範囲もない行。
+    /// `source` の側の行 `line` で、変更なしで、すき間も文字範囲もない行。
     #[must_use]
-    pub const fn unchanged(line: u32) -> Self {
+    pub const fn unchanged(source: Side, line: u32) -> Self {
         Self {
             line,
+            source,
+            counterpart: None,
             kind: LineKind::Unchanged,
             gap_before: 0,
+            fold_before: None,
             char_ranges: Vec::new(),
         }
+    }
+
+    /// 斜線で塗るすき間の段数（折りたたみの帯の段を除く）。
+    #[must_use]
+    pub const fn blank_rows(&self) -> u32 {
+        blank_rows(self.gap_before, self.fold_before)
+    }
+}
+
+/// すき間の段数 `gap` のうち、斜線で塗る段数。帯は最後の 1 段を使う。
+const fn blank_rows(gap: u32, fold: Option<Fold>) -> u32 {
+    match fold {
+        Some(_) => gap.saturating_sub(1),
+        None => gap,
     }
 }
 
@@ -109,6 +143,7 @@ pub struct PaneModel {
     side: Side,
     lines: Vec<ViewLine>,
     trailing_gap: u32,
+    trailing_fold: Option<Fold>,
     /// 各表示行の段（`lines` と同じ長さ）。
     line_rows: Vec<u32>,
     total_rows: u32,
@@ -132,9 +167,18 @@ impl PaneModel {
             side,
             lines,
             trailing_gap,
+            trailing_fold: None,
             line_rows,
             total_rows: row.saturating_add(trailing_gap),
         }
+    }
+
+    /// 末尾のすき間の最後の段に、折りたたみの帯を描く（末尾の行を隠したとき）。帯の段は
+    /// `trailing_gap` に含めておく。
+    #[must_use]
+    pub const fn with_trailing_fold(mut self, fold: Option<Fold>) -> Self {
+        self.trailing_fold = fold;
+        self
     }
 
     /// どちら側のペインか。
@@ -167,6 +211,12 @@ impl PaneModel {
         self.trailing_gap
     }
 
+    /// 表示行と末尾のすき間の段数に分ける（射影で行を並べ直すため）。
+    #[must_use]
+    pub fn into_lines(self) -> (Vec<ViewLine>, u32) {
+        (self.lines, self.trailing_gap)
+    }
+
     /// 全体の段数（表示行とすき間の合計）。Side by Side では左右で同じになる。
     #[must_use]
     pub const fn total_rows(&self) -> u32 {
@@ -180,6 +230,41 @@ impl PaneModel {
             return self.trailing_gap;
         }
         self.line(line).map_or(0, |view_line| view_line.gap_before)
+    }
+
+    /// 表示行 `line` の直前のすき間の最後の段に描く折りたたみの帯。`line_count() + 1` は末尾。
+    #[must_use]
+    pub fn fold_before(&self, line: u32) -> Option<Fold> {
+        if line == self.line_count() + 1 {
+            return self.trailing_fold;
+        }
+        self.line(line)?.fold_before
+    }
+
+    /// 表示行 `line` の直前のすき間のうち、斜線で塗る段数（折りたたみの帯の段を除く）。
+    #[must_use]
+    pub fn blank_rows_before(&self, line: u32) -> u32 {
+        blank_rows(self.gap_before(line), self.fold_before(line))
+    }
+
+    /// 段 `row` が折りたたみの帯なら、帯の直後の表示行の番号（末尾なら `line_count() + 1`）と帯。
+    #[must_use]
+    pub fn fold_at_row(&self, row: u32) -> Option<(u32, Fold)> {
+        let RowHit::Gap { before, offset } = self.hit_row(row) else {
+            return None;
+        };
+        let fold = self.fold_before(before)?;
+        (offset + 1 == self.gap_before(before)).then_some((before, fold))
+    }
+
+    /// 折りたたみの帯の並び（帯の直後の表示行の番号と帯、上から順）。
+    pub fn folds(&self) -> impl Iterator<Item = (u32, Fold)> + '_ {
+        let trailing = self.trailing_fold.map(|fold| (self.line_count() + 1, fold));
+        self.lines
+            .iter()
+            .zip(1..)
+            .filter_map(|(view_line, line)| Some((line, view_line.fold_before?)))
+            .chain(trailing)
     }
 
     /// 表示行 `line` の段。`line_count() + 1` は末尾のすき間の後ろ（= `total_rows()`）を返す。
@@ -321,7 +406,7 @@ mod tests {
             .zip(1..)
             .map(|(&gap_before, line)| ViewLine {
                 gap_before,
-                ..ViewLine::unchanged(line)
+                ..ViewLine::unchanged(Side::Original, line)
             })
             .collect();
         PaneModel::new(Side::Original, lines, trailing_gap)

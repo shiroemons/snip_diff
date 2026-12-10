@@ -11,15 +11,19 @@ use std::cell::OnceCell;
 use std::ops::{Range, RangeInclusive};
 use std::sync::Arc;
 
+use objc2::runtime::AnyObject;
 use objc2_app_kit::{NSBezierPath, NSColor, NSGraphicsContext, NSLayoutManager, NSTextContainer};
-use objc2_foundation::{NSPoint, NSRange, NSRect, NSSize};
+use objc2_foundation::{
+    NSAttributedStringKey, NSDictionary, NSPoint, NSRange, NSRect, NSSize, NSString,
+};
 use snipdiff_core::text::LineIndex;
 use snipdiff_core::view::{
-    BackgroundCommand, ColorRole, DrawList, DrawOptions, LineKind, PaneModel, PaneText,
-    RenderWhitespace, Side, ViewLine, WhitespaceKind, draw_pane,
+    BackgroundCommand, ColorRole, DrawList, DrawOptions, Fold, Layout, LineSources, PaneModel,
+    PaneText, ProjectedPane, RenderWhitespace, Side, ViewLine, WhitespaceKind, draw_pane,
 };
 
 use crate::colors::Palette;
+use crate::ffi;
 use crate::ffi::diff_layout as layout_ffi;
 
 /// すき間の斜線の間隔（pt）。Monaco の `diagonalFill` は 8px 四方の繰り返しの中に 2 本の帯を持ち、
@@ -31,6 +35,9 @@ const DIAGONAL_WIDTH: f64 = 1.4;
 const EMPTY_RANGE_WIDTH: f64 = 3.0;
 /// 空白の印（·）の半径。
 const DOT_RADIUS: f64 = 1.0;
+/// 折りたたみの帯の上下の影の線の太さ（pt）。Monaco の帯は内側の影（`box-shadow: inset 0 ±5px 5px -7px`）で、
+/// 縁に 1px ほどの線として見える。
+const FOLD_BAND_EDGE: f64 = 1.0;
 
 /// 現行の既定の描画の設定（renderWhitespace は all、tabSize は 4）。
 pub(crate) const DEFAULT_DRAW_OPTIONS: DrawOptions = DrawOptions {
@@ -45,25 +52,38 @@ pub(crate) const DEFAULT_DRAW_OPTIONS: DrawOptions = DrawOptions {
 #[derive(Debug)]
 pub(crate) struct PaneRender {
     pub(crate) model: PaneModel,
+    /// ペインのテキスト（表示行を LF でつないだもの）。
     pub(crate) text: Arc<[u16]>,
-    pub(crate) index: LineIndex,
+    pub(crate) index: Arc<LineIndex>,
+    /// 表示行と、元にした左右のテキストの行の対応。`None` なら、ペインのテキストはその側の全文。
+    /// 色は、`Some` のときだけ表示行から元の行へ引き直す（Unified と折りたたみ）。
+    pub(crate) sources: Option<Arc<LineSources>>,
+    /// 射影した表示の形。Unified の行番号は 2 列にする。
+    pub(crate) layout: Layout,
 }
 
 impl PaneRender {
+    /// 射影したペイン `pane`（表示の形は `layout`）の表示のデータ。
+    pub(crate) fn projected(pane: ProjectedPane, layout: Layout) -> Self {
+        Self {
+            model: pane.model,
+            text: pane.text.text,
+            index: pane.text.index,
+            sources: pane.sources,
+            layout,
+        }
+    }
+
     /// 空のテキスト（空の行が 1 行だけ）の表示のデータ。
     pub(crate) fn empty(side: Side) -> Self {
         let text: Arc<[u16]> = Arc::from([]);
-        let index = LineIndex::new(&text);
-        let line = ViewLine {
-            line: 1,
-            kind: LineKind::Unchanged,
-            gap_before: 0,
-            char_ranges: Vec::new(),
-        };
+        let index = Arc::new(LineIndex::new(&text));
         Self {
-            model: PaneModel::new(side, vec![line], 0),
+            model: PaneModel::new(side, vec![ViewLine::unchanged(side, 1)], 0),
             text,
             index,
+            sources: None,
+            layout: Layout::SideBySide,
         }
     }
 
@@ -419,6 +439,8 @@ const fn floor_row(row: f64) -> u32 {
 pub(crate) struct DrawContext<'a> {
     pub(crate) geometry: Geometry<'a>,
     pub(crate) palette: &'a Palette,
+    /// 折りたたみの帯の文字の書式。
+    pub(crate) band_attributes: &'a NSDictionary<NSAttributedStringKey, AnyObject>,
     pub(crate) options: DrawOptions,
     /// テキストビューの幅。行の背景とすき間は、この幅いっぱいに塗る。
     pub(crate) view_width: f64,
@@ -437,7 +459,7 @@ impl DrawContext<'_> {
     }
 }
 
-/// 背景（行の背景・文字範囲・空の範囲の印・すき間の斜線）を描く。文字より先に描く。
+/// 背景（行の背景・文字範囲・空の範囲の印・すき間の斜線・折りたたみの帯）を描く。文字より先に描く。
 pub(crate) fn draw_background(context: &DrawContext<'_>, glyphs: NSRange) {
     let geometry = &context.geometry;
     let chars = layout_ffi::char_range_for_glyphs(geometry.layout, glyphs);
@@ -445,12 +467,19 @@ pub(crate) fn draw_background(context: &DrawContext<'_>, glyphs: NSRange) {
     let mut spans: Option<LineSpans<'_>> = None;
     for command in &list.backgrounds {
         // 文書の端のすき間は、テキストビューの背景の描画で描く（`draw_edge_gaps`）。
-        if let BackgroundCommand::GapFill { before_line, .. } = command
-            && geometry.render.gap_drawn_by_view(*before_line)
-        {
+        if gap_line(command).is_some_and(|line| geometry.render.gap_drawn_by_view(line)) {
             continue;
         }
         fill_background(context, &mut spans, command);
+    }
+}
+
+/// すき間に描く命令（斜線と折りたたみの帯）なら、そのすき間の直後の表示行。
+const fn gap_line(command: &BackgroundCommand) -> Option<u32> {
+    match command {
+        BackgroundCommand::GapFill { before_line, .. }
+        | BackgroundCommand::FoldBand { before_line, .. } => Some(*before_line),
+        _ => None,
     }
 }
 
@@ -493,12 +522,9 @@ pub(crate) fn draw_edge_gaps(context: &DrawContext<'_>) {
             context.options,
         );
         for command in &list.backgrounds {
-            let by_view = match command {
-                BackgroundCommand::GapFill { before_line, .. } => {
-                    render.gap_drawn_by_view(*before_line) && (*before_line == 1 || end_laid_out)
-                }
-                _ => empty,
-            };
+            let by_view = gap_line(command).map_or(empty, |line| {
+                render.gap_drawn_by_view(line) && (line == 1 || end_laid_out)
+            });
             if by_view {
                 fill_background(context, &mut spans, command);
             }
@@ -553,14 +579,47 @@ fn fill_background<'g>(
             role,
             ..
         } => fill_gap(context, *before_line, *rows, *role),
+        BackgroundCommand::FoldBand {
+            before_line, fold, ..
+        } => draw_fold_band(context, *before_line, *fold),
     }
+}
+
+/// すき間の上端の y。すき間の段は、斜線の段（上）と折りたたみの帯の段（最後の 1 段）の順に並ぶ。
+fn gap_top_of(geometry: &Geometry<'_>, before_line: u32) -> f64 {
+    geometry.gap_top(before_line, geometry.render.model.gap_before(before_line))
 }
 
 fn fill_gap(context: &DrawContext<'_>, before_line: u32, rows: u32, role: ColorRole) {
     let geometry = &context.geometry;
-    let top = geometry.gap_top(before_line, rows);
+    let top = gap_top_of(geometry, before_line);
     let rect = context.full_width(top, geometry.rows_height(rows));
     fill_diagonal(rect, context.palette.color(role));
+}
+
+/// 折りたたみの帯を描く。現行（Monaco 単体）と同じく背景は塗らず、上下の縁に影の線を引き、
+/// 「⋯ N 行を非表示」を本文の左端に置く。
+fn draw_fold_band(context: &DrawContext<'_>, before_line: u32, fold: Fold) {
+    let geometry = &context.geometry;
+    let blank = geometry.render.model.blank_rows_before(before_line);
+    let top = gap_top_of(geometry, before_line) + geometry.rows_height(blank);
+    let height = geometry.line_height;
+    context.palette.fold_band_shadow().setFill();
+    for y in [top, top + height - FOLD_BAND_EDGE] {
+        NSBezierPath::fillRect(context.full_width(y, FOLD_BAND_EDGE));
+    }
+    // 横にスクロールしても描き直さずに済むよう、文書の座標の決まった位置（行の先頭）に描く。
+    let x = geometry.origin.x + geometry.container.lineFragmentPadding();
+    ffi::appkit::draw_string(
+        &NSString::from_str(&fold_label(fold.hidden)),
+        NSPoint::new(x, top),
+        context.band_attributes,
+    );
+}
+
+/// 帯の文言。
+pub(crate) fn fold_label(hidden: u32) -> String {
+    format!("⋯ {hidden} 行を非表示")
 }
 
 /// すき間を斜線（／）で塗る。
@@ -664,11 +723,15 @@ mod tests {
     fn 行の範囲の文字は改行まで含み_末尾のすき間は最後の行になる() {
         let text = utf16("a\nbb\nccc");
         let index = LineIndex::new(&text);
-        let lines = (1..=3).map(ViewLine::unchanged).collect();
+        let lines = (1..=3)
+            .map(|line| ViewLine::unchanged(Side::Original, line))
+            .collect();
         let render = PaneRender {
             model: PaneModel::new(Side::Original, lines, 2),
             text,
-            index,
+            index: Arc::new(index),
+            sources: None,
+            layout: Layout::SideBySide,
         };
         assert_eq!(render.chars_of_lines(&(2..3)), NSRange::new(2, 3));
         // 4 は末尾のすき間（line_count + 1）。
@@ -720,7 +783,9 @@ mod tests {
         let render = PaneRender {
             model: left,
             text: original,
-            index: original_index,
+            index: Arc::new(original_index),
+            sources: None,
+            layout: Layout::SideBySide,
         };
         // 左の 2 行目（"b"、オフセット 2）の前に、右の 2 行分の空きが入る。
         assert_eq!(render.gap_rows_before(2), 2);
@@ -730,11 +795,15 @@ mod tests {
     fn unchanged_render(text: &str, trailing: u32) -> PaneRender {
         let text = utf16(text);
         let index = LineIndex::new(&text);
-        let lines = (1..=index.line_count()).map(ViewLine::unchanged).collect();
+        let lines = (1..=index.line_count())
+            .map(|line| ViewLine::unchanged(Side::Original, line))
+            .collect();
         PaneRender {
             model: PaneModel::new(Side::Original, lines, trailing),
             text,
-            index,
+            index: Arc::new(index),
+            sources: None,
+            layout: Layout::SideBySide,
         }
     }
 
@@ -756,7 +825,9 @@ mod tests {
         let render = PaneRender {
             model: left,
             text: original,
-            index: original_index,
+            index: Arc::new(original_index),
+            sources: None,
+            layout: Layout::SideBySide,
         };
         assert_eq!(render.gap_rows_before(0), 0);
         assert_eq!(render.edge_rows(), (2, 0));

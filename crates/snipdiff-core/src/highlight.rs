@@ -27,7 +27,7 @@ mod tests;
 mod unicode_classes;
 
 pub use document::{Document, LineTokens, MAX_LINE_LEN, Token};
-pub use paint::{EditWindow, PaneStyles};
+pub use paint::{EditWindow, PaneStyles, ProjectedSources};
 pub use parallel::{Parallel, ScopedThreads, WORKER_STACK_SIZE, Work};
 pub use session::{HighlightRequest, HighlightResult, Session};
 pub use styles::{StyleId, StylePair, StyleTable};

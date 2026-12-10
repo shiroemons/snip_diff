@@ -7,6 +7,7 @@ use std::ops::Range;
 
 use super::draw::ColorRole;
 use super::model::{LineKind, PaneModel, Side};
+use super::projection::line_numbers;
 
 /// 行数が少なくても確保する桁数。行が増えるたびにガターの幅が変わり、文字が横に動かないように。
 pub const MIN_GUTTER_DIGITS: u32 = 3;
@@ -56,17 +57,19 @@ impl ChangeSign {
 pub struct GutterLine {
     /// 表示行の番号（行の位置を求めるのに使う）。
     pub line: u32,
-    /// 出す行番号（その側のテキストでの行番号）。
+    /// 出す行番号（元にした側のテキストでの行番号）。
     pub number: u32,
+    /// Unified の 2 列に出す行番号（元の側, 変更後の側）。行のない列は `None`。Side by Side は 1 列で、
+    /// `number` を使う。
+    pub columns: (Option<u32>, Option<u32>),
     /// 変更の印。変更のない行は `None`。
     pub sign: Option<ChangeSign>,
 }
 
 /// 差分ペインの表示行 `lines`（1 始まり、`end` は含まない）のガター。末尾のすき間
-/// （`line_count() + 1`）と範囲の外の行は含めない。すき間には何も出さない。
+/// （`line_count() + 1`）と範囲の外の行は含めない。すき間と折りたたみの帯には何も出さない。
 #[must_use]
 pub fn diff_gutter(model: &PaneModel, lines: Range<u32>) -> Vec<GutterLine> {
-    let side = model.side();
     let end = lines.end.min(model.line_count() + 1);
     (lines.start.max(1)..end)
         .filter_map(|line| {
@@ -74,7 +77,8 @@ pub fn diff_gutter(model: &PaneModel, lines: Range<u32>) -> Vec<GutterLine> {
             Some(GutterLine {
                 line,
                 number: view_line.line,
-                sign: ChangeSign::of(view_line.kind, side),
+                columns: line_numbers(view_line),
+                sign: ChangeSign::of(view_line.kind, view_line.source),
             })
         })
         .collect()

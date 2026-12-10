@@ -1,24 +1,21 @@
-//! 差分の計算の 3 段: 行の索引・差分・Side by Side の射影（設計書 6 章の 3）。
+//! 差分の計算の 3 段: 行の索引・差分・射影（設計書 6 章の 3）。
 //!
 //! アプリのワーカーと core のベンチ（`examples/diff_bench.rs`）の両方から呼ぶ。ベンチが測る範囲を
 //! アプリの core の部分とそろえるためで、段を足すときはここに足す（ベンチに写すと、写した側だけが
 //! 取り残される）。
+//!
+//! 射影は、表示の版（`ViewSpec`）に合わせる。結果には差分そのものも入れ、表示の形の切り替えや
+//! 折りたたみの展開のときは、差分を計算し直さずに射影だけをやり直せるようにする（設計書 4 章）。
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::diff::{DetailedLineRangeMapping, DiffOptions, Timeout, compute_lines_diff};
+use crate::diff::{DetailedLineRangeMapping, DiffOptions, LinesDiff, Timeout, compute_lines_diff};
 use crate::engine::Cancelled;
 use crate::text::LineIndex;
-use crate::view::{Hunk, SideBySideModel, hunks, project_side_by_side};
+use crate::view::{FoldState, Layout, Projection, UnchangedRegion, fold_regions, project};
 
-/// 片側のテキストと、その行頭位置の索引。
-#[derive(Debug)]
-pub struct SideText {
-    /// LF に正規化した UTF-16。計算に渡した `Arc` をそのまま持つ（写さない）。
-    pub text: Arc<[u16]>,
-    pub index: LineIndex,
-}
+pub use crate::view::SideText;
 
 /// 段ごとの時間。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -26,6 +23,7 @@ pub struct StageTimings {
     /// 行の索引と、差分に渡す行の切り出し。
     pub index: Duration,
     pub diff: Duration,
+    /// 折りたたむ範囲の決定と射影。
     pub project: Duration,
 }
 
@@ -37,15 +35,34 @@ impl StageTimings {
     }
 }
 
+/// 射影の指定（表示の版）。計算を頼むときに渡し、結果と一緒に返る。
+#[derive(Clone, Debug, Default)]
+pub struct ViewSpec {
+    /// 表示の形。
+    pub layout: Layout,
+    /// 変更のない範囲を折りたたむか（Compact か、設定の hideUnchangedRegions）。
+    pub folding: bool,
+    /// 前の世代の折りたたみの状態。見えていた行を見えたままにするのに使う。
+    pub previous: Option<FoldState>,
+    /// 表示の版。利用者が表示の形や折りたたみの展開を変えるたびに増やす。届いた結果の版が今の版と
+    /// 違えば、届いた差分から射影し直す（計算中の操作が、届いた結果で元に戻らないように）。
+    pub version: u64,
+}
+
 /// 3 段の結果。
 #[derive(Debug)]
-pub struct SideBySideDiff {
+pub struct DiffResult {
     pub original: SideText,
     pub modified: SideText,
-    pub model: SideBySideModel,
+    /// 差分。射影し直すときに使う。
+    pub diff: Arc<LinesDiff>,
+    /// 折りたたむ範囲（折りたたまないなら空）。
+    pub regions: Arc<[UnchangedRegion]>,
+    /// 差分ペインに写した結果。
+    pub projection: Projection,
+    /// 射影に使った表示の版（`ViewSpec::version`）。
+    pub spec_version: u64,
     pub stats: DiffStats,
-    /// 変更のまとまりの並び（変更箇所の移動に使う）。
-    pub hunks: Vec<Hunk>,
     /// 時間の上限に当たって、範囲をまとめた粗い結果か（「簡易表示」）。
     pub hit_timeout: bool,
     pub timings: StageTimings,
@@ -75,48 +92,67 @@ impl DiffStats {
     }
 }
 
-/// 左右のテキスト（LF に正規化した UTF-16）から、行の索引・差分・Side by Side の射影を作る。
+/// 差分 `diff` の折りたたむ範囲を決め、`spec` の表示の形で射影する。射影し直すときにも使う。
+#[must_use]
+pub fn reproject(
+    diff: &LinesDiff,
+    original: &SideText,
+    modified: &SideText,
+    spec: &ViewSpec,
+) -> (Arc<[UnchangedRegion]>, Projection) {
+    let regions: Arc<[UnchangedRegion]> = if spec.folding {
+        fold_regions(&diff.changes, original, modified, spec.previous.as_ref()).into()
+    } else {
+        Arc::from([])
+    };
+    let projection = project(diff, original, modified, spec.layout, &regions);
+    (regions, projection)
+}
+
+/// 左右のテキスト（LF に正規化した UTF-16）から、行の索引・差分・射影を作る。
 ///
 /// # Errors
 ///
 /// `cancel` が無効になったら（新しい世代が来たら）、差分の途中で止めて `Cancelled` を返す。
 /// 取り消しを見るのは差分の段だけで、索引と射影は小さいので止めない。
-pub fn compute_side_by_side(
+pub fn compute_diff(
     original: Arc<[u16]>,
     modified: Arc<[u16]>,
     options: &DiffOptions,
+    spec: &ViewSpec,
     cancel: &dyn Timeout,
-) -> Result<SideBySideDiff, Cancelled> {
+) -> Result<DiffResult, Cancelled> {
     let started = Instant::now();
-    let original_index = LineIndex::new(&original);
-    let modified_index = LineIndex::new(&modified);
-    let original_lines: Vec<&[u16]> = original_index.lines(&original).collect();
-    let modified_lines: Vec<&[u16]> = modified_index.lines(&modified).collect();
+    let original = SideText {
+        index: Arc::new(LineIndex::new(&original)),
+        text: original,
+    };
+    let modified = SideText {
+        index: Arc::new(LineIndex::new(&modified)),
+        text: modified,
+    };
+    let original_lines: Vec<&[u16]> = original.index.lines(&original.text).collect();
+    let modified_lines: Vec<&[u16]> = modified.index.lines(&modified.text).collect();
     let indexed = Instant::now();
 
     let diff =
         compute_lines_diff(&original_lines, &modified_lines, options, cancel).ok_or(Cancelled)?;
     let diffed = Instant::now();
-
-    let model = project_side_by_side(&diff, &original_index, &modified_index);
-    let hunks = hunks(&diff.changes, &model);
-    let projected = Instant::now();
-
     // 行の切り出しはテキストを借りているので、テキストを結果に移す前に手放す。
     drop((original_lines, modified_lines));
-    Ok(SideBySideDiff {
-        original: SideText {
-            text: original,
-            index: original_index,
-        },
-        modified: SideText {
-            text: modified,
-            index: modified_index,
-        },
-        model,
+
+    let (regions, projection) = reproject(&diff, &original, &modified, spec);
+    let projected = Instant::now();
+
+    Ok(DiffResult {
         stats: DiffStats::new(&diff.changes),
-        hunks,
         hit_timeout: diff.hit_timeout,
+        original,
+        modified,
+        diff: Arc::new(diff),
+        regions,
+        projection,
+        spec_version: spec.version,
         timings: StageTimings {
             index: indexed - started,
             diff: diffed - indexed,
@@ -129,6 +165,7 @@ pub fn compute_side_by_side(
 mod tests {
     use super::*;
     use crate::diff::InfiniteTimeout;
+    use crate::view::{Side, project_side_by_side};
 
     fn utf16(text: &str) -> Arc<[u16]> {
         text.encode_utf16().collect()
@@ -149,15 +186,27 @@ mod tests {
         }
     }
 
+    fn compute(original: &str, modified: &str, spec: &ViewSpec) -> DiffResult {
+        compute_diff(
+            utf16(original),
+            utf16(modified),
+            &OPTIONS,
+            spec,
+            &InfiniteTimeout,
+        )
+        .expect("取り消していないのに結果がない")
+    }
+
     #[test]
     fn the_result_matches_running_the_three_stages_one_by_one() {
         let original = utf16("a\nb\nc\nd\n");
         let modified = utf16("a\nB\nc\nd\ne\n");
 
-        let result = compute_side_by_side(
+        let result = compute_diff(
             Arc::clone(&original),
             Arc::clone(&modified),
             &OPTIONS,
+            &ViewSpec::default(),
             &InfiniteTimeout,
         )
         .expect("取り消していないのに結果がない");
@@ -168,14 +217,18 @@ mod tests {
         let modified_lines: Vec<&[u16]> = modified_index.lines(&modified).collect();
         let diff = compute_lines_diff(&original_lines, &modified_lines, &OPTIONS, &InfiniteTimeout)
             .expect("取り消していないのに結果がない");
+        let (left, right) =
+            project_side_by_side(&diff, &original_index, &modified_index).into_panes();
+        let projection = &result.projection;
         assert_eq!(
-            result.model,
-            project_side_by_side(&diff, &original_index, &modified_index)
+            projection.pane(Side::Original).map(|pane| &pane.model),
+            Some(&left)
         );
+        assert_eq!(projection.modified.model, right);
+        assert_eq!(*result.diff, diff);
         assert_eq!(result.hit_timeout, diff.hit_timeout);
-        assert_eq!(result.hunks, hunks(&diff.changes, &result.model));
-        assert_eq!(result.original.index, original_index);
-        assert_eq!(result.modified.index, modified_index);
+        assert_eq!(*result.original.index, original_index);
+        assert_eq!(*result.modified.index, modified_index);
     }
 
     #[test]
@@ -183,22 +236,28 @@ mod tests {
         let original = utf16("left\n");
         let modified = utf16("right\n");
 
-        let result = compute_side_by_side(
+        let result = compute_diff(
             Arc::clone(&original),
             Arc::clone(&modified),
             &OPTIONS,
+            &ViewSpec::default(),
             &InfiniteTimeout,
         )
         .expect("取り消していないのに結果がない");
 
         assert!(Arc::ptr_eq(&result.original.text, &original));
         assert!(Arc::ptr_eq(&result.modified.text, &modified));
+        // 折りたたまない Side by Side の差分ペインは、左右のテキストをそのまま使う。
+        let projection = &result.projection;
+        let left = projection
+            .pane(Side::Original)
+            .expect("Side by Side の左がない");
+        assert!(Arc::ptr_eq(&left.text.text, &original));
+        assert!(Arc::ptr_eq(&projection.modified.text.text, &modified));
     }
 
     fn stats_of(original: &str, modified: &str) -> DiffStats {
-        compute_side_by_side(utf16(original), utf16(modified), &OPTIONS, &InfiniteTimeout)
-            .expect("取り消していないのに結果がない")
-            .stats
+        compute(original, modified, &ViewSpec::default()).stats
     }
 
     #[test]
@@ -238,16 +297,11 @@ mod tests {
     #[test]
     fn hunks_follow_the_changes_with_their_top_rows() {
         // 2 行目の書き換えと、末尾の 1 行の追加の 2 か所。追加は左のすき間（段 4）に並ぶ。
-        let hunks = compute_side_by_side(
-            utf16("a\nb\nc\nd\n"),
-            utf16("a\nB\nc\nd\ne\n"),
-            &OPTIONS,
-            &InfiniteTimeout,
-        )
-        .expect("取り消していないのに結果がない")
-        .hunks;
+        let result = compute("a\nb\nc\nd\n", "a\nB\nc\nd\ne\n", &ViewSpec::default());
 
-        let ranges: Vec<_> = hunks
+        let ranges: Vec<_> = result
+            .projection
+            .hunks
             .iter()
             .map(|hunk| (hunk.original.clone(), hunk.modified.clone(), hunk.top_row))
             .collect();
@@ -255,11 +309,51 @@ mod tests {
     }
 
     #[test]
+    fn the_spec_version_comes_back_with_the_projection() {
+        let spec = ViewSpec {
+            layout: Layout::Unified,
+            version: 7,
+            ..ViewSpec::default()
+        };
+        let result = compute("a\nb\n", "a\nc\n", &spec);
+
+        assert_eq!(result.spec_version, 7);
+        assert_eq!(result.projection.layout, Layout::Unified);
+        assert!(result.projection.pane(Side::Original).is_none());
+    }
+
+    #[test]
+    fn folding_hides_unchanged_lines_far_from_the_changes() {
+        let lines: Vec<String> = (1..=20).map(|line| format!("line {line}")).collect();
+        let original = lines.join("\n");
+        let modified = original.replace("line 10", "LINE 10");
+        let spec = ViewSpec {
+            folding: true,
+            ..ViewSpec::default()
+        };
+        let result = compute(&original, &modified, &spec);
+
+        // 10 行目の前後 3 行（7〜13 行目）を残し、1〜6 行目と 14〜20 行目を隠す。
+        assert_eq!(result.regions.len(), 2);
+        let right = &result.projection.modified.model;
+        assert_eq!(right.line_count(), 7);
+        assert_eq!(right.line(1).map(|line| line.line), Some(7));
+        assert_eq!(
+            right
+                .folds()
+                .map(|(_, fold)| fold.hidden)
+                .collect::<Vec<_>>(),
+            [6, 7]
+        );
+    }
+
+    #[test]
     fn a_cancelled_computation_returns_cancelled() {
-        let result = compute_side_by_side(
+        let result = compute_diff(
             utf16("a\nb\n"),
             utf16("a\nc\n"),
             &OPTIONS,
+            &ViewSpec::default(),
             &AlreadyCancelled,
         );
 

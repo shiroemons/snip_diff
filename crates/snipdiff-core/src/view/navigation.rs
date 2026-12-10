@@ -1,12 +1,11 @@
 //! 変更箇所の移動（次の変更 / 前の変更。F7 / ⇧F7）と、移った先の読み上げの文（設計書 13 章）。
 //!
-//! 移動先は、差分の結果の変更のまとまり（ハンク）の並びから決める。表示の上端の段は、左右の段が
-//! そろった Side by Side の表示モデルから求める。
+//! 移動先は、差分の結果の変更のまとまり（ハンク）の並びから決める。まとまりの並びは射影
+//! （`project`）が表示の形と折りたたみに合わせて作る。
 
 use std::ops::Range;
 
-use super::model::{Side, SideBySideModel};
-use crate::diff::DetailedLineRangeMapping;
+use super::model::Side;
 
 /// 変更のまとまり 1 つ。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -15,7 +14,11 @@ pub struct Hunk {
     pub original: Range<u32>,
     /// 右の行の範囲。追加がなければ空。
     pub modified: Range<u32>,
-    /// 先頭の段。左右の段はそろっているので、どちらのペインでも同じ段に当たる。
+    /// 移った先でカーソルを置く表示行（左の差分ペイン、右の差分ペインの順）。その側に行がなければ、
+    /// すき間の直後の表示行（末尾の後ろなら表示行の数 + 1）。Unified では 2 つとも、1 枚のペインで
+    /// まとまりの最初の行。
+    pub starts: [u32; 2],
+    /// 先頭の段。Side by Side の左右の段はそろっているので、どちらのペインでも同じ段に当たる。
     pub top_row: u32,
 }
 
@@ -32,39 +35,14 @@ impl Hunk {
         self.modified.end - self.modified.start
     }
 
-    /// `side` の側の行の範囲。
+    /// `side` の差分ペインで、移った先でカーソルを置く表示行。
     #[must_use]
-    pub const fn lines(&self, side: Side) -> &Range<u32> {
+    pub const fn start(&self, side: Side) -> u32 {
         match side {
-            Side::Original => &self.original,
-            Side::Modified => &self.modified,
+            Side::Original => self.starts[0],
+            Side::Modified => self.starts[1],
         }
     }
-}
-
-/// 差分の結果の変更から、移動に使うまとまりの並びを作る。
-#[must_use]
-pub fn hunks(changes: &[DetailedLineRangeMapping], model: &SideBySideModel) -> Vec<Hunk> {
-    changes
-        .iter()
-        .map(|change| {
-            let original = change.original.start..change.original.end_exclusive;
-            let modified = change.modified.start..change.modified.end_exclusive;
-            // 行のある側の先頭の段で決める。行のない側のすき間は、前の変更のすき間と続いている
-            // ことがあり、その先頭はこのまとまりの先頭とは限らない。
-            let top_row = [(Side::Original, &original), (Side::Modified, &modified)]
-                .into_iter()
-                .filter(|(_, lines)| !lines.is_empty())
-                .map(|(side, lines)| model.pane(side).row_of_line(lines.start))
-                .min()
-                .unwrap_or_else(|| model.original().gap_start_row(original.start));
-            Hunk {
-                original,
-                modified,
-                top_row,
-            }
-        })
-        .collect()
 }
 
 /// 移動の向き。
@@ -130,9 +108,8 @@ pub fn announcement(hunks: &[Hunk], index: usize) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::diff::{LineRange, LinesDiff};
-    use crate::text::LineIndex;
-    use crate::view::project_side_by_side;
+    use crate::diff::{DetailedLineRangeMapping, LineRange, LinesDiff};
+    use crate::view::{Layout, SideText, project};
 
     fn change(original: Range<u32>, modified: Range<u32>) -> DetailedLineRangeMapping {
         DetailedLineRangeMapping {
@@ -142,19 +119,22 @@ mod tests {
         }
     }
 
-    fn utf16(text: &str) -> Vec<u16> {
-        text.encode_utf16().collect()
+    fn text(text: &str) -> SideText {
+        SideText::new(text.encode_utf16().collect())
     }
 
-    /// 左右のテキストと変更から、Side by Side の表示モデルとまとまりを作る。
-    fn hunks_of(left: &str, right: &str, changes: Vec<DetailedLineRangeMapping>) -> Vec<Hunk> {
-        let (left, right) = (utf16(left), utf16(right));
+    /// 左右のテキストと変更から、表示の形 `layout` のまとまりを作る（折りたたまない）。
+    fn hunks_of(
+        left: &str,
+        right: &str,
+        changes: Vec<DetailedLineRangeMapping>,
+        layout: Layout,
+    ) -> Vec<Hunk> {
         let diff = LinesDiff {
             changes,
             hit_timeout: false,
         };
-        let model = project_side_by_side(&diff, &LineIndex::new(&left), &LineIndex::new(&right));
-        hunks(&diff.changes, &model)
+        project(&diff, &text(left), &text(right), layout, &[]).hunks
     }
 
     fn at_rows(rows: &[u32]) -> Vec<Hunk> {
@@ -162,6 +142,7 @@ mod tests {
             .map(|&top_row| Hunk {
                 original: 1..1,
                 modified: 1..1,
+                starts: [1, 1],
                 top_row,
             })
             .collect()
@@ -174,12 +155,30 @@ mod tests {
             "a\nb\nc\nd\ne",
             "a\nB\nc\ne\nx",
             vec![change(2..3, 2..3), change(4..5, 4..4), change(6..6, 5..6)],
+            Layout::SideBySide,
         );
         let tops: Vec<u32> = hunks.iter().map(|hunk| hunk.top_row).collect();
         // 段は 0 始まり。削除の後ろは右にすき間が 1 段入るので、追加は段 5 に来る。
         assert_eq!(tops, [1, 3, 5]);
         assert_eq!((hunks[1].removed(), hunks[1].added()), (1, 0));
-        assert_eq!(hunks[2].lines(Side::Original), &(6..6));
+        // 行のない側は、すき間の直後の表示行（末尾の後ろなら表示行の数 + 1）。
+        assert_eq!(hunks[1].start(Side::Modified), 4);
+        assert_eq!(hunks[2].start(Side::Original), 6);
+    }
+
+    #[test]
+    fn unifiedではまとまりの最初の行に移る() {
+        // Unified の並び: a, b(削除), B(追加), c, d(削除), e, x(追加)。
+        let hunks = hunks_of(
+            "a\nb\nc\nd\ne",
+            "a\nB\nc\ne\nx",
+            vec![change(2..3, 2..3), change(4..5, 4..4), change(6..6, 5..6)],
+            Layout::Unified,
+        );
+        let starts: Vec<[u32; 2]> = hunks.iter().map(|hunk| hunk.starts).collect();
+        assert_eq!(starts, [[2, 2], [5, 5], [7, 7]]);
+        let tops: Vec<u32> = hunks.iter().map(|hunk| hunk.top_row).collect();
+        assert_eq!(tops, [1, 4, 6]);
     }
 
     #[test]
@@ -214,11 +213,13 @@ mod tests {
             Hunk {
                 original: 2..4,
                 modified: 2..5,
+                starts: [2, 2],
                 top_row: 1,
             },
             Hunk {
                 original: 7..7,
                 modified: 8..9,
+                starts: [7, 8],
                 top_row: 8,
             },
         ];

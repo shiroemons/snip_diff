@@ -59,6 +59,16 @@ define_class!(
                     });
                     return true;
                 }
+                // 表示 > Unified / Side by Side は、今の表示の形に印を付ける。どちらも選べる。
+                if action == sel!(selectViewMode:) {
+                    let checked = app::view_mode_checked(self.ivars(), item.tag());
+                    item.setState(if checked {
+                        NSControlStateValueOn
+                    } else {
+                        NSControlStateValueOff
+                    });
+                    return true;
+                }
                 // 差分パネルの最小化と最大化は、今その畳み方なら印を付ける（選ぶと元に戻す）。
                 if action == sel!(toggleDiffMinimized:) || action == sel!(toggleDiffMaximized:) {
                     item.setState(if app::panel_checked(self.ivars(), action) {
@@ -96,6 +106,28 @@ define_class!(
                     app::select_language(self.ivars(), tag);
                 }
             });
+        }
+
+        // SAFETY: 上のとおり。
+        #[unsafe(method(selectViewMode:))]
+        fn select_view_mode(&self, sender: Option<&AnyObject>) {
+            guarded("selectViewMode:", || {
+                if let Some(tag) = own_tag(sender) {
+                    app::select_view_mode(self.ivars(), tag);
+                }
+            });
+        }
+
+        // SAFETY: 上のとおり。
+        #[unsafe(method(expandFold:))]
+        fn expand_fold(&self, _sender: Option<&AnyObject>) {
+            guarded("expandFold:", || app::expand_fold(self.ivars()));
+        }
+
+        // SAFETY: 上のとおり。
+        #[unsafe(method(expandAllFolds:))]
+        fn expand_all_folds(&self, _sender: Option<&AnyObject>) {
+            guarded("expandAllFolds:", || app::expand_all_folds(self.ivars()));
         }
 
         // SAFETY: 上のとおり。

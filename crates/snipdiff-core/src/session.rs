@@ -10,7 +10,7 @@
 use crate::diff::DiffOptions;
 use crate::highlight::Language;
 use crate::text::{Eol, EolCounts};
-use crate::view::{RenderWhitespace, Side};
+use crate::view::{Layout, RenderWhitespace, Side};
 
 /// Monaco の差分エディタの既定の時間の上限（`maxComputationTime`）。上限に当たったら簡易表示にする。
 pub const MAX_COMPUTATION_TIME_MS: u64 = 5_000;
@@ -172,9 +172,11 @@ pub enum Effect {
     SwapInputs,
     /// その側のコピー時の改行コードが変わった。
     EolChanged(Side),
-    /// 差分の計算か射影に効く設定が変わったので、今の入力で計算し直す。テキストを変える依頼の後の
-    /// 計算は、入力の変更の通知から送るので、ここでは頼まない。
+    /// 差分の計算に効く設定が変わったので、今の入力で計算し直す（射影もやり直す）。テキストを変える
+    /// 依頼の後の計算は、入力の変更の通知から送るので、ここでは頼まない。
     Recompute,
+    /// 表示の形か折りたたみが変わったので、表示中の差分から射影し直す（差分は計算し直さない）。
+    Reproject,
     /// 言語が変わったので、ハイライトをやり直す。
     Rehighlight,
     /// 文字の大きさ・タブ幅・折り返しが変わったので、レイアウトし直す。
@@ -227,6 +229,21 @@ impl Session {
     #[must_use]
     pub const fn eol(&self, side: Side) -> Eol {
         self.eol[slot(side)]
+    }
+
+    /// 差分ペインの形。
+    #[must_use]
+    pub const fn layout(&self) -> Layout {
+        match self.options.view_mode {
+            ViewMode::SideBySide => Layout::SideBySide,
+            ViewMode::Unified => Layout::Unified,
+        }
+    }
+
+    /// 変更のない範囲を折りたたむか。Compact は折りたたみを含む（現行の ComparisonPanel.tsx と同じ）。
+    #[must_use]
+    pub const fn folding(&self) -> bool {
+        self.options.compact || self.options.hide_unchanged_regions
     }
 
     /// 差分のワーカーに渡す設定。
@@ -323,12 +340,12 @@ fn push_changes(before: &Session, after: &Session, effects: &mut Vec<Effect>) {
         unicode_highlight,
     } = after.options;
     let old = &before.options;
-    if ignore_whitespace != old.ignore_whitespace
-        || view_mode != old.view_mode
-        || compact != old.compact
-        || hide_unchanged_regions != old.hide_unchanged_regions
-    {
+    // Compact は文字単位の差分をワーカーで計算するので、計算し直す（射影もやり直す）。
+    let recompute = ignore_whitespace != old.ignore_whitespace || compact != old.compact;
+    if recompute {
         effects.push(Effect::Recompute);
+    } else if view_mode != old.view_mode || hide_unchanged_regions != old.hide_unchanged_regions {
+        effects.push(Effect::Reproject);
     }
     if before.language != after.language {
         effects.push(Effect::Rehighlight);
@@ -521,10 +538,9 @@ mod tests {
     }
 
     #[test]
-    fn options_that_change_the_diff_or_projection_recompute() {
+    fn options_that_change_the_diff_recompute() {
         for command in [
             Command::SetIgnoreWhitespace(true),
-            Command::SetViewMode(ViewMode::Unified),
             Command::SetCompact(true),
         ] {
             let mut session = session();
@@ -532,6 +548,26 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_view_mode_only_reprojects() {
+        let mut session = session();
+
+        assert_eq!(
+            session.apply(Command::SetViewMode(ViewMode::Unified)),
+            [Effect::Reproject]
+        );
+        assert_eq!(session.layout(), Layout::Unified);
+    }
+
+    #[test]
+    fn compact_implies_folding() {
+        let mut session = session();
+        assert!(!session.folding());
+
+        given(&mut session, Command::SetCompact(true));
+
+        assert!(session.folding());
+    }
     #[test]
     fn ignoring_whitespace_reaches_the_diff_options() {
         let mut session = session();

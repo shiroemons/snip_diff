@@ -17,6 +17,7 @@
 //! | `SNIPDIFF_E2E=chrome` | 読み込みの後に、両側を名前のないペーストボードから置き換え（左は CRLF）、入力ペインの上のバー・ステータスバー・ツールバーの部品を、クリックと同じくアクションをレスポンダーチェーンに送って動かす。改行コードの選択と取り消し、空白無視の切り替え、片側のクリアと取り消し、言語の選択（ステータスバーとメニュー）、変換中の表示を、1 手ごとに実行ループを挟んで確かめる。統計は同じ入力と設定で core が数えた値と比べる。手ごとに 1 か 0 を出し（`CHROME_*`）、全部が 1 なら `CHROME_SCENARIO=1` を出して終了する |
 //! | `SNIPDIFF_E2E=commands` | 読み込みの後に、左への貼り付けて置換（CRLF の多い文字列を名前のないペーストボードから）→ 取り消し → やり直し → 左右の入れ替え → 取り消し → クリア → 取り消し → 変換中のままクリアを、1 手ごとに実行ループを挟んで行う。左右の文字列・コピーの改行コード（入力ペインと差分ペイン）・差分に送った入力・変換中の文字の有無が期待どおりかを手ごとに 1 か 0 で出し（`COMMANDS_*`）、全部が 1 なら `COMMANDS_SCENARIO=1` を出して終了する。右の入力は空でないこと |
 //! | `SNIPDIFF_E2E=view` | 行番号のガター・変更箇所の移動・表示メニューの文字の大きさと差分パネルの畳み方を確かめる。読み込んだままの状態で、4 枚のペインの本文がガターに隠れていないかを見た後、両側を名前のないペーストボードから置き換える。入力ペインの行番号が 1 行目から行の高さずつ並ぶか、差分ペインの行番号と +/- の印が差分のとおりで、すき間を飛ばして左右の同じ段に並ぶか、Enter の直後（同じ実行ループ）に行数が変わるか、行数の桁でガターが広がるか、広がった後と、幅の違う左右でスクロールを合わせた後に本文がガターに隠れないかを確かめる。変更箇所の移動は、F7・⇧F7・⌥⌘↓・⌥⌘↑ をメインメニューのキーの照合に渡し、移った差分ペイン・カーソルの行・読み上げの文と、表示の外の変更へスクロールしたかを確かめる。⌘+・⇧ なしの + のキー・⌘-・⌘0 で、4 枚のペインの文字と行の高さと行番号の書式が新しい大きさにそろうか、取り消しとやり直しで戻った文字も今の大きさになるかを確かめる。差分パネルの最小化と最大化はメニューの項目を実行し、畳み方・メニューの印・キーボードの入力の移り先・元の高さに戻るかと、最小化の間の F7 で戻るかを確かめる。1 手ごとに実行ループを挟み、差分の計算が終わるのを待って確かめる。手ごとに 1 か 0 を出し（`VIEW_*`）、全部が 1 なら `VIEW_SCENARIO=1` を出して終了する |
+//! | `SNIPDIFF_E2E=fold` | Unified と折りたたみを確かめる。両側を名前のないペーストボードから置き換え（右は 1 行を書き換え、言語は JavaScript）、設定の hideUnchangedRegions を既定値の反映で切り替えて、帯の隠した行の数・表示行の数・行番号を見る。帯のクリック（帯の段の位置を本文の行と同じ計算で求めて渡す）、表示 > すべて展開、編集の後の引き継ぎ、折りたたみ直し、表示 > Unified（左のペインを隠し、行番号を 2 列にする）と Unified での帯のクリック、表示 > Side by Side、折りたたんだ表示での F7 を、1 手ごとに実行ループを挟んで確かめる。手ごとに 1 か 0 を出し（`FOLD_*`）、全部が 1 なら `FOLD_SCENARIO=1` を出して終了する |
 //! | `SNIPDIFF_LANGUAGE=javascript` | `highlight` 以外の台本で、読み込みの後に言語を JavaScript にしてから進める |
 //! | `SNIPDIFF_HIGHLIGHT_NEXT` | `highlight` で、全行を解析し終えるたびに右の入力をこのパスの並び（`:` 区切り）の次のファイルに差し替え、差し替えてから左右の全行を解析し終えるまで（差分の計算を含む）を `HL_NEXT_FULL_MS` に出す。同じプロセスで操作を続けた後のメモリを測るために使う |
 //! | `SNIPDIFF_HIGHLIGHT_NEXT_BY=paste` | `SNIPDIFF_HIGHLIGHT_NEXT` の差し替えを、`setString:` でなく ⌘A → ⌘V と同じ道（選択してから `readSelectionFromPasteboard:`）で行う。取り消しのために残る元の全文の分もメモリに入る |
@@ -62,6 +63,7 @@ use crate::window::{ApplyReport, WindowController, with_current};
 
 mod chrome;
 mod commands;
+mod fold;
 mod view;
 
 /// 読み込んでから打ち始めるまでの待ち（Electron 版の計測は 5 秒待つが、差分の再計算の待ちがないので短くする）。
@@ -96,6 +98,7 @@ enum Scenario {
     Commands,
     Chrome,
     View,
+    Fold,
 }
 
 /// スクロールの台本の段階。
@@ -230,6 +233,7 @@ pub(crate) fn start(mtm: MainThreadMarker) {
         Ok("commands") => Scenario::Commands,
         Ok("chrome") => Scenario::Chrome,
         Ok("view") => Scenario::View,
+        Ok("fold") => Scenario::Fold,
         _ => Scenario::Load,
     };
     let (left, right) = match (
@@ -466,6 +470,9 @@ fn finish_measurement(drawing: Drawing) {
         }
         Some(Scenario::Chrome) if waiting.kind == WaitingKind::Load => {
             after(SETTLE, chrome::start);
+        }
+        Some(Scenario::Fold) if waiting.kind == WaitingKind::Load => {
+            after(SETTLE, fold::start);
         }
         Some(Scenario::View) if waiting.kind == WaitingKind::Load => {
             after(SETTLE, view::start);

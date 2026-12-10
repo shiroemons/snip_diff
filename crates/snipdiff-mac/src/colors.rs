@@ -1,7 +1,8 @@
 //! 色の役割と色の対応表（設計書 5 章）。
 //!
 //! 描画命令は色の役割だけを持ち、色の値はこの 1 か所で決める。値は Monaco 0.54 の vs / vs-dark の
-//! 既定値（`diffEditor.*` と `editorWhitespace.foreground` と `editorLineNumber.foreground`）。
+//! 既定値（`diffEditor.*` と `editorWhitespace.foreground` と `editorLineNumber.foreground` と
+//! `foreground`）。
 
 use objc2::rc::Retained;
 use objc2_app_kit::NSColor;
@@ -44,6 +45,10 @@ pub(crate) const fn palette(role: ColorRole) -> (Rgba, Rgba) {
         ColorRole::DiagonalFill => (Rgba::hex(0x2222_2233), Rgba::hex(0xcccc_cc33)),
         ColorRole::Whitespace => (Rgba::hex(0x3333_3333), Rgba::hex(0xe3e4_e229)),
         ColorRole::LineNumber => (Rgba::hex(0x2378_93ff), Rgba::hex(0x8585_85ff)),
+        // 帯の文字は diffEditor.unchangedRegionForeground（既定は foreground）。背景の
+        // unchangedRegionBackground は sideBar.background を指すが、Monaco 単体にはその色がなく
+        // 透明になる（現行の見た目）ので、背景は塗らない。
+        ColorRole::FoldBand => (Rgba::hex(0x6161_61ff), Rgba::hex(0xcccc_ccff)),
     }
 }
 
@@ -57,6 +62,8 @@ pub(crate) struct Palette {
     diagonal_fill: Retained<NSColor>,
     whitespace: Retained<NSColor>,
     line_number: Retained<NSColor>,
+    fold_band: Retained<NSColor>,
+    fold_band_shadow: Retained<NSColor>,
 }
 
 impl Palette {
@@ -73,6 +80,8 @@ impl Palette {
             diagonal_fill: make(ColorRole::DiagonalFill),
             whitespace: make(ColorRole::Whitespace),
             line_number: make(ColorRole::LineNumber),
+            fold_band: make(ColorRole::FoldBand),
+            fold_band_shadow: ffi::color::dynamic_color(FOLD_BAND_SHADOW.0, FOLD_BAND_SHADOW.1),
         }
     }
 
@@ -85,9 +94,18 @@ impl Palette {
             ColorRole::DiagonalFill => &self.diagonal_fill,
             ColorRole::Whitespace => &self.whitespace,
             ColorRole::LineNumber => &self.line_number,
+            ColorRole::FoldBand => &self.fold_band,
         }
     }
+
+    /// 折りたたみの帯の上下の縁の影の色。
+    pub(crate) fn fold_band_shadow(&self) -> &NSColor {
+        &self.fold_band_shadow
+    }
 }
+
+/// 折りたたみの帯の縁の影（ライト, ダーク）。Monaco の `diffEditor.unchangedRegionShadow`。
+const FOLD_BAND_SHADOW: (Rgba, Rgba) = (Rgba::hex(0x7373_73bf), Rgba::hex(0x0000_00ff));
 
 /// ステータスバーの追加の行数の文字色（ライト, ダーク）。現行の index.css の `--diff-add-text`。
 const STAT_ADDED: (Rgba, Rgba) = (Rgba::hex(0x1163_29ff), Rgba::hex(0x3fb9_50ff));
@@ -117,7 +135,7 @@ mod tests {
 
     #[test]
     fn 色の値は_monaco_の既定値と同じ() {
-        // 出典: 設計書 5 章の表（Monaco 0.54 の vs / vs-dark）と editorColorRegistry.js。
+        // 出典: 設計書 5 章の表（Monaco 0.54 の vs / vs-dark）と editorColorRegistry.js・baseColors.js。
         let expected = [
             (
                 ColorRole::InsertedLineBackground,
@@ -154,10 +172,20 @@ mod tests {
                 rgba(0x23, 0x78, 0x93, 0xff),
                 rgba(0x85, 0x85, 0x85, 0xff),
             ),
+            (
+                ColorRole::FoldBand,
+                rgba(0x61, 0x61, 0x61, 0xff),
+                rgba(0xcc, 0xcc, 0xcc, 0xff),
+            ),
         ];
         for (role, light, dark) in expected {
             assert_eq!(palette(role), (light, dark), "{role:?} の色が違う");
         }
+        // diffEditor.unchangedRegionShadow（registrations.contribution.js）。
+        assert_eq!(
+            FOLD_BAND_SHADOW,
+            (rgba(0x73, 0x73, 0x73, 0xbf), rgba(0, 0, 0, 0xff))
+        );
     }
 
     #[test]

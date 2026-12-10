@@ -15,7 +15,9 @@ use objc2_foundation::{
     NSAttributedStringKey, NSDictionary, NSIntersectionRect, NSPoint, NSRect, NSSize, NSString,
 };
 use snipdiff_core::text::LineIndex;
-use snipdiff_core::view::{ChangeSign, ColorRole, MIN_GUTTER_DIGITS, diff_gutter, gutter_digits};
+use snipdiff_core::view::{
+    ChangeSign, ColorRole, Layout, MIN_GUTTER_DIGITS, diff_gutter, gutter_digits,
+};
 
 use crate::colors::Palette;
 use crate::diff_view::line_top;
@@ -29,6 +31,8 @@ use crate::text_style::TextStyle;
 const LEFT_PAD_DIGITS: f64 = 1.0;
 /// 行番号と +/- の印の間（桁）。
 const SIGN_GAP_DIGITS: f64 = 0.5;
+/// Unified の 2 列の行番号の間（桁）。
+const COLUMN_GAP_DIGITS: f64 = 1.0;
 /// ガターの右の余白（桁）。本文の側にも行の余白（lineFragmentPadding）がある。
 const RIGHT_PAD_DIGITS: f64 = 1.0;
 
@@ -41,9 +45,17 @@ pub(crate) struct Gutter {
     source: Source,
     palette: Rc<Palette>,
     style: RefCell<GutterStyle>,
-    /// 幅を決めた行数（`None` はまだ決めていない）。行番号の位置は行の高さが固定なので、行数と
-    /// スクロールの位置だけで決まる。行数が同じ編集では描き直さない。
-    line_count: Cell<Option<u32>>,
+    /// 幅を決めた行数と行番号の列の数（`None` はまだ決めていない）。行番号の位置は行の高さが固定なので、
+    /// 行数・列の数・スクロールの位置だけで決まる。どちらも同じ編集では描き直さない。
+    shape: Cell<Option<Shape>>,
+}
+
+/// ガターの幅を決めるもの。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Shape {
+    line_count: u32,
+    /// 行番号の列の数（Unified の差分ペインは 2）。
+    columns: u32,
 }
 
 #[derive(Debug)]
@@ -80,6 +92,8 @@ impl GutterStyle {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct GutterRow {
     pub(crate) number: u32,
+    /// Unified の 2 列に出す行番号（元の側, 変更後の側）。1 列のガターは `None`。
+    pub(crate) columns: Option<(Option<u32>, Option<u32>)>,
     pub(crate) sign: Option<ChangeSign>,
     /// 行の上端の y（ルーラーの座標）。
     pub(crate) top: f64,
@@ -142,7 +156,7 @@ impl Gutter {
             source,
             palette,
             style,
-            line_count: Cell::new(None),
+            shape: Cell::new(None),
         }
     }
 
@@ -164,17 +178,35 @@ impl Gutter {
         })
     }
 
-    fn line_count_now(&self) -> u32 {
+    fn shape_now(&self) -> Shape {
         match &self.source {
-            Source::Input { storage, index } => Self::input_index(storage, index).line_count(),
-            Source::Diff(layout) => layout.render().index.line_count(),
+            Source::Input { storage, index } => Shape {
+                line_count: Self::input_index(storage, index).line_count(),
+                columns: 1,
+            },
+            Source::Diff(layout) => {
+                let render = layout.render();
+                Shape {
+                    line_count: render.index.line_count(),
+                    columns: if render.layout == Layout::Unified {
+                        2
+                    } else {
+                        1
+                    },
+                }
+            }
         }
     }
 
-    /// ガターの幅。行数の桁数（`MIN_GUTTER_DIGITS` 以上）で決める。
-    fn thickness(&self, line_count: u32) -> f64 {
+    /// ガターの幅。行数の桁数（`MIN_GUTTER_DIGITS` 以上）と列の数で決める。Unified の 2 列は、どちらの
+    /// 列も表示行の数の桁数を取る（片側の行数は表示行の数を超えないので足り、編集で列の幅が動かない）。
+    fn thickness(&self, shape: Shape) -> f64 {
         let style = self.style.borrow();
-        let mut digits = f64::from(gutter_digits(line_count)) + LEFT_PAD_DIGITS + RIGHT_PAD_DIGITS;
+        let number = f64::from(gutter_digits(shape.line_count));
+        let mut digits = number + LEFT_PAD_DIGITS + RIGHT_PAD_DIGITS;
+        if shape.columns > 1 {
+            digits += COLUMN_GAP_DIGITS + number;
+        }
         if self.has_signs() {
             digits += SIGN_GAP_DIGITS + 1.0;
         }
@@ -212,6 +244,7 @@ impl Gutter {
                 lines_of(&index)
                     .map(|line| GutterRow {
                         number: line,
+                        columns: None,
                         sign: None,
                         top: to_ruler(line_top(&self.layout, &index, origin.y, line)),
                     })
@@ -219,10 +252,12 @@ impl Gutter {
             }
             Source::Diff(layout) => {
                 let render = layout.render();
+                let unified = render.layout == Layout::Unified;
                 diff_gutter(&render.model, lines_of(&render.index))
                     .into_iter()
                     .map(|line| GutterRow {
                         number: line.number,
+                        columns: unified.then_some(line.columns),
                         sign: line.sign,
                         top: to_ruler(line_top(&self.layout, &render.index, origin.y, line.line)),
                     })
@@ -233,15 +268,15 @@ impl Gutter {
 }
 
 impl GutterRuler {
-    /// 行数が変わっていれば幅を決め直して描き直す。描画の外（編集の後・差し替えの後）で呼ぶ。
-    fn line_count_changed(&self, line_count: u32) {
+    /// 行数か列の数が変わっていれば幅を決め直して描き直す。描画の外（編集の後・差し替えの後）で呼ぶ。
+    fn shape_changed(&self, shape: Shape) {
         let gutter = self.ivars();
-        if gutter.line_count.replace(Some(line_count)) == Some(line_count) {
+        if gutter.shape.replace(Some(shape)) == Some(shape) {
             return;
         }
         let scroll = self.scrollView();
         let left = scroll.as_deref().map(text_left);
-        self.setRuleThickness(gutter.thickness(line_count));
+        self.setRuleThickness(gutter.thickness(shape));
         // 幅を変えると本文の左の余白は変わるが、スクロールの位置は古い余白のまま残る。そのままでは
         // 本文の先頭がガターの下に隠れる（広がったとき）か、余計に空く（狭まったとき）ので、
         // 見えていた本文の位置を保つ。
@@ -262,20 +297,18 @@ impl GutterRuler {
 
     /// 入力ペインの文字が変わった後に呼ぶ。`text` は今の全文（あれば写さずに使う）。
     pub(crate) fn text_changed(&self, text: Option<&[u16]>) {
-        let Source::Input { storage, index } = &self.ivars().source else {
+        let Source::Input { index, .. } = &self.ivars().source else {
             return;
         };
         if let Some(text) = text {
             *index.borrow_mut() = Some(LineIndex::new(text));
         }
-        let line_count = Gutter::input_index(storage, index).line_count();
-        self.line_count_changed(line_count);
+        self.shape_changed(self.ivars().shape_now());
     }
 
     /// 差分ペインの表示モデルを差し替えた後に呼ぶ。`changed` は見えている行が変わったか。
     pub(crate) fn render_changed(&self, changed: bool) {
-        let line_count = self.ivars().line_count_now();
-        self.line_count_changed(line_count);
+        self.shape_changed(self.ivars().shape_now());
         if changed {
             self.setNeedsDisplay(true);
         }
@@ -286,14 +319,18 @@ impl GutterRuler {
         let gutter = self.ivars();
         *gutter.style.borrow_mut() = GutterStyle::new(style, &gutter.palette);
         // 行数が同じでも桁の幅が変わるので、幅を決め直させる。
-        gutter.line_count.set(None);
-        self.line_count_changed(gutter.line_count_now());
+        gutter.shape.set(None);
+        self.shape_changed(gutter.shape_now());
     }
 
     /// 最初の幅。
     pub(crate) fn set_initial_thickness(&self) {
-        self.setRuleThickness(self.ivars().thickness(1));
-        self.ivars().line_count.set(Some(1));
+        let shape = Shape {
+            line_count: 1,
+            columns: 1,
+        };
+        self.setRuleThickness(self.ivars().thickness(shape));
+        self.ivars().shape.set(Some(shape));
     }
 
     /// 見えている範囲の行（計測とシナリオテスト用）。
@@ -305,7 +342,7 @@ impl GutterRuler {
     /// 幅を決めた行数（シナリオテスト用）。
     #[cfg(feature = "e2e-driver")]
     pub(crate) fn line_count(&self) -> Option<u32> {
-        self.ivars().line_count.get()
+        self.ivars().shape.get().map(|shape| shape.line_count)
     }
 
     /// 行番号の書式の桁の幅と行の高さ（シナリオテスト用）。
@@ -349,11 +386,21 @@ pub(crate) fn draw(ruler: &GutterRuler, dirty: NSRect) {
     let style = gutter.style.borrow();
     let width = bounds.size.width;
     let digits = gutter
-        .line_count
+        .shape
         .get()
-        .map_or(MIN_GUTTER_DIGITS, gutter_digits);
-    let number_right = (LEFT_PAD_DIGITS + f64::from(digits)) * style.digit_width;
-    let sign_x = SIGN_GAP_DIGITS.mul_add(style.digit_width, number_right);
+        .map_or(MIN_GUTTER_DIGITS, |shape| gutter_digits(shape.line_count));
+    let column_width = f64::from(digits) * style.digit_width;
+    let first_right = LEFT_PAD_DIGITS.mul_add(style.digit_width, column_width);
+    let second_right = COLUMN_GAP_DIGITS.mul_add(style.digit_width, first_right + column_width);
+    let draw_number = |number: u32, right: f64, top: f64| {
+        let number_digits = number.checked_ilog10().map_or(1, |log| log + 1);
+        let x = f64::from(number_digits).mul_add(-style.digit_width, right);
+        ffi::appkit::draw_string(
+            &NSString::from_str(&number.to_string()),
+            NSPoint::new(x, top),
+            &style.attributes,
+        );
+    };
     for row in rows {
         if let Some(sign) = row.sign {
             gutter.palette.color(sign.line_background()).setFill();
@@ -362,18 +409,25 @@ pub(crate) fn draw(ruler: &GutterRuler, dirty: NSRect) {
                 NSSize::new(width, style.line_height),
             ));
         }
-        let number = row.number.to_string();
-        let number_digits = row.number.checked_ilog10().map_or(1, |log| log + 1);
-        let x = f64::from(number_digits).mul_add(-style.digit_width, number_right);
-        ffi::appkit::draw_string(
-            &NSString::from_str(&number),
-            NSPoint::new(x, row.top),
-            &style.attributes,
-        );
+        let numbers_right = if let Some((original, modified)) = row.columns {
+            if let Some(number) = original {
+                draw_number(number, first_right, row.top);
+            }
+            if let Some(number) = modified {
+                draw_number(number, second_right, row.top);
+            }
+            second_right
+        } else {
+            draw_number(row.number, first_right, row.top);
+            first_right
+        };
         if let Some(sign) = row.sign {
             ffi::appkit::draw_string(
                 &NSString::from_str(sign.symbol().encode_utf8(&mut [0; 4])),
-                NSPoint::new(sign_x, row.top),
+                NSPoint::new(
+                    SIGN_GAP_DIGITS.mul_add(style.digit_width, numbers_right),
+                    row.top,
+                ),
                 &style.attributes,
             );
         }
