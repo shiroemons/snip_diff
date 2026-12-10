@@ -7,8 +7,10 @@
 //!   文書の先頭の段落の前の間隔を捨て、文字のない最後の行（extra line fragment）の後ろの間隔を
 //!   入れない。そこで、1 行目の前のすき間はテキストコンテナの上の余白で、空の最後の行の後ろの
 //!   すき間はビューの下の余白で取り、どちらもビューの背景として描く。
+//! - 不可視・紛らわしい文字の枠（設計書 5 章の前景）: 文字を描いた後に、描き直す範囲の分だけ描く。
+//!   枠の元（検出の結果と、表示中のテキストとの位置の対応）は、ウィンドウが渡してビューが持つ。
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use objc2::rc::Retained;
 use objc2::{DefinedClass as _, MainThreadOnly, define_class, msg_send};
@@ -23,6 +25,7 @@ use objc2_foundation::{
 use super::diff_layout::DiffLayoutManager;
 use super::guarded;
 use snipdiff_core::text::Eol;
+use snipdiff_core::unicode::PaneMarks;
 
 #[derive(Debug)]
 pub(crate) struct TextViewIvars {
@@ -31,6 +34,8 @@ pub(crate) struct TextViewIvars {
     eol: Cell<Eol>,
     /// 文書の端のすき間の高さ（pt）。入力ペインは両方 0。
     edges: Cell<EdgeGaps>,
+    /// 枠を描く文字。検出の結果がまだないか、検出しない設定なら `None`。
+    unicode: RefCell<Option<PaneMarks>>,
 }
 
 /// 差分ペインの文書の端のすき間の高さ（pt）。
@@ -111,16 +116,22 @@ define_class!(
             guarded("drawViewBackgroundInRect:", || self.draw_edge_gaps());
         }
 
-        // 計測用。入力ペインに文字が描かれた時刻と、描画の時間を取る（設計書 16 章の「入力ペインの描画」と
-        // 「スクロール」）。
-        #[cfg(feature = "e2e-driver")]
+        // 文字を描いた後に、不可視・紛らわしい文字の枠を描く。計測用のビルドでは、入力ペインに文字が
+        // 描かれた時刻と描画の時間も取る（設計書 16 章の「入力ペインの描画」と「スクロール」）。
         #[unsafe(method(drawRect:))]
         fn draw_rect(&self, dirty: NSRect) {
+            #[cfg(feature = "e2e-driver")]
             let started = std::time::Instant::now();
             // SAFETY: 親クラスの同じメソッドを、受け取った引数のまま呼ぶ。
             unsafe { msg_send![super(self), drawRect: dirty] }
-            let drawing = started.elapsed();
-            guarded("drawRect:", || crate::e2e::view_drawn(self, drawing));
+            guarded("drawRect:", || self.draw_unicode_marks(dirty));
+            cfg_select! {
+                feature = "e2e-driver" => {
+                    let drawing = started.elapsed();
+                    guarded("drawRect:", || crate::e2e::view_drawn(self, drawing));
+                }
+                _ => {}
+            }
         }
     }
 );
@@ -135,6 +146,7 @@ impl SnipTextView {
             // ウィンドウが session の値を写すまでの初期値。
             eol: Cell::new(Eol::Lf),
             edges: Cell::default(),
+            unicode: RefCell::new(None),
         });
         // SAFETY: initWithFrame:textContainer: は NSTextView の指定イニシャライザで、
         // 引数の型は宣言と一致している。テキストコンテナを渡すので TextKit 1 で動く。
@@ -148,6 +160,49 @@ impl SnipTextView {
 
     pub(crate) fn set_eol(&self, eol: Eol) {
         self.ivars().eol.set(eol);
+    }
+
+    /// 枠を描く文字を差し替え、見えている範囲を描き直す。
+    pub(crate) fn set_unicode_marks(&self, marks: Option<PaneMarks>) {
+        self.ivars().unicode.replace(marks);
+        self.setNeedsDisplayInRect(self.visibleRect());
+    }
+
+    /// 表示中のテキストに編集が 1 つ加わった（`EditWindow::record` と同じ引数）。描き直しは、
+    /// 編集した行を AppKit が描き直すので頼まない。
+    pub(crate) fn record_unicode_edit(&self, at: usize, removed: usize, inserted: usize) {
+        if let Some(marks) = self.ivars().unicode.borrow_mut().as_mut() {
+            marks.record(at, removed, inserted);
+        }
+    }
+
+    /// 全文で枠を描く文字の範囲と、その文字。枠の元がなければ `None`。
+    #[cfg(feature = "e2e-driver")]
+    pub(crate) fn unicode_mark_ranges(&self) -> Option<Vec<(std::ops::Range<usize>, u32)>> {
+        let length = self.string().length();
+        self.ivars().unicode.borrow().as_ref().map(|marks| {
+            marks
+                .in_range(0..length)
+                .into_iter()
+                .map(|mark| (mark.range, mark.code_point))
+                .collect()
+        })
+    }
+
+    fn draw_unicode_marks(&self, dirty: NSRect) {
+        let marks = self.ivars().unicode.borrow();
+        let Some(marks) = marks.as_ref() else {
+            return;
+        };
+        // SAFETY: テキストビューはレイアウトマネージャーとテキストコンテナを保持しないが、ペイン
+        // （`TextPane`）がビューと同じ間だけ保持しているので、描いている間は生きている。
+        let layout = unsafe { self.layoutManager() };
+        // SAFETY: 同上。
+        let container = unsafe { self.textContainer() };
+        let (Some(layout), Some(container)) = (layout, container) else {
+            return;
+        };
+        crate::unicode::draw_marks(self, &layout, &container, marks, dirty);
     }
 
     /// 文書の端のすき間の高さを変える。

@@ -30,6 +30,7 @@ use snipdiff_core::session::{
 };
 use snipdiff_core::status::{DiffStatus, UPDATING_AFTER};
 use snipdiff_core::text::{self, Eol};
+use snipdiff_core::unicode::{PaneMarks, UnicodeScan};
 use snipdiff_core::view::{
     Anchor, Direction, FoldState, Hunk, Layout, OverviewSpan, Projection, REVEAL_LINES, Side,
     SideText, UnchangedRegion, announcement, diff_pane, overview_spans, project, step,
@@ -55,6 +56,7 @@ use crate::highlight::{HighlightWorker, Painter, StyleColors};
 use crate::input;
 use crate::overview::{self, OVERVIEW_WIDTH, RowScale};
 use crate::text_style::TextStyle;
+use crate::unicode::{UnicodeRequest, UnicodeWorker};
 
 /// 差分パネルの初期の高さ（現行の `usePanelResize` と同じ）。
 pub(crate) const DIFF_PANEL_HEIGHT: f64 = 350.0;
@@ -172,6 +174,23 @@ impl TextPane {
         self.scroll.setHasVerticalRuler(true);
         self.scroll.setRulersVisible(true);
         ruler
+    }
+
+    /// 文字の範囲を描く矩形（ビューの座標）。
+    #[cfg(feature = "e2e-driver")]
+    pub(crate) fn char_rect(&self, chars: Range<usize>) -> NSRect {
+        let glyphs = ffi::diff_layout::glyph_range_for_chars(
+            &self.layout,
+            NSRange::new(chars.start, chars.len()),
+        );
+        let rect = self
+            .layout
+            .boundingRectForGlyphRange_inTextContainer(glyphs, &self.container);
+        let origin = self.view.textContainerOrigin();
+        NSRect::new(
+            NSPoint::new(rect.origin.x + origin.x, rect.origin.y + origin.y),
+            rect.size,
+        )
     }
 
     /// 表示範囲に掛かる文字の範囲。まだレイアウトしていない所は、レイアウトせずに除く。
@@ -636,6 +655,8 @@ pub(crate) struct WindowController {
     /// 言語・改行コード・表示の設定の正本（設計書 2.2 節）。AppKit を呼ぶ間は借用を持たない。
     session: RefCell<Session>,
     highlight: Highlighting,
+    /// 不可視・紛らわしい文字の検出（設計書 8 章）。
+    unicode: UnicodeState,
     status_bar: StatusBar,
     toolbar: Toolbar,
     /// ステータスバーの状態の材料（設計書 6 章の 4）。
@@ -726,6 +747,15 @@ struct NavigationMark {
     location: usize,
 }
 
+/// 不可視・紛らわしい文字の検出の状態（設計書 8 章）。
+#[derive(Debug)]
+struct UnicodeState {
+    worker: UnicodeWorker,
+    /// 左右で最後に届いた結果。差分の新しい世代を表示するときに、差分ペインへ当て直す。入力ペインとの
+    /// 位置の対応は、ハイライトと同じく `Highlighting::pending` でつなぐ。
+    latest: RefCell<[Option<UnicodeScan>; 2]>,
+}
+
 /// ハイライトの状態（設計書 7 章）。
 #[derive(Debug)]
 struct Highlighting {
@@ -738,6 +768,21 @@ struct Highlighting {
     colors: Rc<StyleColors>,
     /// スクロールで送り直すのを、同じランループの中で 1 回にまとめる印。
     resubmit_scheduled: Cell<bool>,
+}
+
+impl Highlighting {
+    fn new(colors: Rc<StyleColors>) -> Self {
+        Self {
+            worker: HighlightWorker::new(deliver_highlight),
+            latest: RefCell::new([None, None]),
+            pending: [
+                Cell::new(EditWindow::IDENTITY),
+                Cell::new(EditWindow::IDENTITY),
+            ],
+            colors,
+            resubmit_scheduled: Cell::new(false),
+        }
+    }
 }
 
 impl WindowController {
@@ -821,15 +866,10 @@ impl WindowController {
                 displayed: Cell::new(Generation(0)),
                 syncing: Cell::new(false),
                 session: RefCell::new(session),
-                highlight: Highlighting {
-                    worker: HighlightWorker::new(deliver_highlight),
+                highlight: Highlighting::new(Rc::clone(&colors)),
+                unicode: UnicodeState {
+                    worker: UnicodeWorker::new(deliver_unicode),
                     latest: RefCell::new([None, None]),
-                    pending: [
-                        Cell::new(EditWindow::IDENTITY),
-                        Cell::new(EditWindow::IDENTITY),
-                    ],
-                    colors: Rc::clone(&colors),
-                    resubmit_scheduled: Cell::new(false),
                 },
                 status_bar,
                 toolbar,
@@ -882,6 +922,7 @@ impl WindowController {
         if self.language().is_some() {
             self.submit_highlight();
         }
+        self.submit_unicode();
         cfg_select! {
             feature = "e2e-driver" => { crate::e2e::submitted(self); }
             _ => {}
@@ -986,6 +1027,7 @@ impl WindowController {
         pending.set(window);
         let input = self.input_pane(side);
         input.pane.painter.record_edit(at, removed, inserted);
+        input.pane.view.record_unicode_edit(at, removed, inserted);
         input.gutter.mark_stale();
     }
 
@@ -1283,10 +1325,7 @@ impl WindowController {
                 Effect::Reproject => self.reproject_shown(),
                 Effect::Rehighlight => self.rehighlight(),
                 Effect::Relayout => self.relayout(),
-                // 空白・制御文字・Unicode の印の描き方を変えるコマンドは、まだ送る所がない。
-                Effect::Redraw => {
-                    crate::diag::log!("まだ実行できない依頼: {effect:?}");
-                }
+                Effect::Redraw => self.redraw_marks(),
             }
         }
         // メニュー以外（取り消し・バー・ツールバー）から変わった設定も、部品の表示に写す。
@@ -1740,6 +1779,128 @@ impl WindowController {
         self.highlight.latest.borrow()[slot(side)].clone()
     }
 
+    /// 空白・制御文字・Unicode の印の設定が変わった。検出の設定が変わったなら前の結果の枠を消して
+    /// 調べ直し、どの場合も 4 枚のペインを描き直す。
+    fn redraw_marks(&self) {
+        let options = self.session.borrow().options().unicode_highlight;
+        let stale = self
+            .unicode
+            .latest
+            .borrow()
+            .iter()
+            .flatten()
+            .any(|scan| scan.options != options);
+        if stale {
+            *self.unicode.latest.borrow_mut() = [None, None];
+            for side in SIDES {
+                self.input_pane(side).pane.view.set_unicode_marks(None);
+                self.diff_pane(side).pane.view.set_unicode_marks(None);
+                self.input_pane(side).bar.show_crowded(None);
+            }
+            self.submit_unicode();
+        }
+        for side in SIDES {
+            for view in [
+                &self.input_pane(side).pane.view,
+                &self.diff_pane(side).pane.view,
+            ] {
+                view.setNeedsDisplayInRect(view.visibleRect());
+            }
+        }
+    }
+
+    /// 今の入力を検出のワーカーに送る。変わっていない側は、ワーカーが調べ直さない。
+    fn submit_unicode(&self) {
+        let options = self.session.borrow().options().unicode_highlight;
+        let texts = self.texts.borrow();
+        let request = UnicodeRequest {
+            texts: [Arc::clone(&texts.original), Arc::clone(&texts.modified)],
+            options,
+        };
+        drop(texts);
+        self.unicode.worker.submit(request);
+    }
+
+    /// ワーカーの検出の結果をメインスレッドで受け取る。
+    fn unicode_received(&self, scan: UnicodeScan) {
+        // 設定を変えた後に届いた、前の設定の結果は使わない。
+        if scan.options != self.session.borrow().options().unicode_highlight {
+            return;
+        }
+        let side = scan.side;
+        self.unicode.latest.borrow_mut()[slot(side)] = Some(scan);
+        self.mark_input(side);
+        if self.unified_shown() {
+            self.mark_diff(Side::Modified);
+        } else {
+            self.mark_diff(side);
+        }
+        self.input_pane(side)
+            .bar
+            .show_crowded(self.latest_unicode(side).and_then(|scan| scan.crowded));
+    }
+
+    fn latest_unicode(&self, side: Side) -> Option<UnicodeScan> {
+        self.unicode.latest.borrow()[slot(side)].clone()
+    }
+
+    /// 入力ペインに最新の検出の結果を当てる。位置の対応はハイライトの色と同じく作る（`paint_input`）。
+    fn mark_input(&self, side: Side) {
+        let Some(scan) = self.latest_unicode(side) else {
+            return;
+        };
+        let submitted = {
+            let texts = self.texts.borrow();
+            Arc::clone(match side {
+                Side::Original => &texts.original,
+                Side::Modified => &texts.modified,
+            })
+        };
+        let window = EditWindow::between(&scan.text, &submitted)
+            .then(self.highlight.pending[slot(side)].get());
+        self.input_pane(side)
+            .pane
+            .view
+            .set_unicode_marks(Some(PaneMarks::direct(scan, window)));
+    }
+
+    /// 差分ペインに最新の検出の結果を当てる。射影したペインは、表示行から元の行へ引き直す
+    /// （`paint_diff` と同じ）。
+    fn mark_diff(&self, pane_side: Side) {
+        let pane = self.diff_pane(pane_side);
+        let render = pane.layout.render();
+        let marks = match &render.sources {
+            None => self.latest_unicode(pane_side).map(|scan| {
+                let window = EditWindow::between(&scan.text, &render.text);
+                PaneMarks::direct(scan, window)
+            }),
+            Some(lines) => {
+                let shown = self.shown.borrow();
+                let Some(shown) = shown.as_ref() else {
+                    return;
+                };
+                let texts = [&shown.original, &shown.modified];
+                let sides = SIDES.map(|side| {
+                    self.latest_unicode(side).map(|scan| {
+                        let window = EditWindow::between(&scan.text, &texts[slot(side)].text);
+                        (scan, window)
+                    })
+                });
+                sides.iter().any(Option::is_some).then(|| {
+                    let map = ProjectedSources {
+                        lines: Arc::clone(lines),
+                        pane: Arc::clone(&render.index),
+                        sides: texts.map(|text| Arc::clone(&text.index)),
+                    };
+                    PaneMarks::projected(map, sides)
+                })
+            }
+        };
+        if marks.is_some() {
+            pane.pane.view.set_unicode_marks(marks);
+        }
+    }
+
     pub(crate) const fn input_pane(&self, side: Side) -> &InputPane {
         match side {
             Side::Original => &self.before,
@@ -1858,8 +2019,10 @@ impl WindowController {
         // ハイライトの結果は入力の版で持つので、新しい表示との位置の対応を作り直す。
         if layout == Layout::SideBySide {
             self.paint_diff(Side::Original);
+            self.mark_diff(Side::Original);
         }
         self.paint_diff(Side::Modified);
+        self.mark_diff(Side::Modified);
         // 行数やすき間が変わると、同じ y に来る段が左右でずれるので、左に合わせ直す。
         self.sync_scroll(Side::Original);
         // 前の世代で置いたカーソルの位置は、新しいまとまりの並びとは対応しない。
@@ -2085,6 +2248,25 @@ impl WindowController {
     /// 差分ペインの行番号のガター。
     pub(crate) fn diff_gutter(&self, side: Side) -> &GutterRuler {
         &self.diff_pane(side).gutter
+    }
+
+    /// 差分ペインのテキストビューと TextKit の部品。
+    pub(crate) fn diff_text_pane(&self, side: Side) -> &TextPane {
+        &self.diff_pane(side).pane
+    }
+
+    /// 左右とも、今の入力を今の設定で検出した結果が届いているか。
+    pub(crate) fn unicode_settled(&self) -> bool {
+        let texts = self.texts.borrow();
+        let options = self.session.borrow().options().unicode_highlight;
+        let latest = self.unicode.latest.borrow();
+        [&texts.original, &texts.modified]
+            .into_iter()
+            .zip(latest.iter())
+            .all(|(text, scan)| {
+                scan.as_ref()
+                    .is_some_and(|scan| Arc::ptr_eq(&scan.text, text) && scan.options == options)
+            })
     }
 
     /// 差分ペインのスクロールビュー。
@@ -2480,6 +2662,14 @@ fn side_by_side(
 
 /// ハイライトのキューのスレッドと、左右を並行して解析する GCD の作業スレッドから呼ばれる。メインキューに
 /// 回し、メインスレッドで色を当てる。
+fn deliver_unicode(scan: UnicodeScan) {
+    DispatchQueue::main().exec_async(move || {
+        ffi::guarded("Unicode の検出の結果の反映", || {
+            with_current(|controller| controller.unicode_received(scan));
+        });
+    });
+}
+
 fn deliver_highlight(result: HighlightResult) {
     DispatchQueue::main().exec_async(move || {
         ffi::guarded("ハイライトの結果の反映", || {

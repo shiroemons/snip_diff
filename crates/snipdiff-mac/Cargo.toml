@@ -17,6 +17,7 @@ path = "src/main.rs"
 e2e-driver = [
     "objc2-foundation/NSProcessInfo",
     "objc2-app-kit/NSBitmapImageRep",
+    "objc2-app-kit/NSColorSpace",
     "objc2-app-kit/NSImageRep",
     "objc2-app-kit/NSScreen",
 ]

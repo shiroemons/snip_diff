@@ -87,7 +87,7 @@ pub struct LineSources {
 
 impl LineSources {
     /// 次の表示行が `side` の行 `line` から来る。前のまとまりに続くならまとめる。
-    fn push(&mut self, side: Side, line: u32) {
+    pub(crate) fn push(&mut self, side: Side, line: u32) {
         let display = self.runs.last().map_or(1, |run| run.display + run.len);
         if let Some(run) = self.runs.last_mut()
             && run.side == side

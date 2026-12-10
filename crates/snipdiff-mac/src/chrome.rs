@@ -11,7 +11,7 @@ use objc2::{MainThreadOnly as _, sel};
 use objc2_app_kit::{
     NSAutoresizingMaskOptions, NSBezelStyle, NSBox, NSBoxType, NSButton, NSButtonType,
     NSCellImagePosition, NSColor, NSControl, NSControlSize, NSControlStateValueOff,
-    NSControlStateValueOn, NSFont, NSImage, NSPopUpButton, NSProgressIndicator,
+    NSControlStateValueOn, NSFont, NSImage, NSLineBreakMode, NSPopUpButton, NSProgressIndicator,
     NSProgressIndicatorStyle, NSSegmentedControl, NSTextField, NSToolbar, NSToolbarDisplayMode,
     NSToolbarItem, NSView, NSWindow,
 };
@@ -20,6 +20,7 @@ use snipdiff_core::compute::DiffStats;
 use snipdiff_core::highlight::Language;
 use snipdiff_core::status::DiffStatus;
 use snipdiff_core::text::Eol;
+use snipdiff_core::unicode::Crowded;
 use snipdiff_core::view::{Layout, Side};
 
 use crate::colors;
@@ -119,6 +120,8 @@ pub(crate) struct InputBar {
         expect(dead_code, reason = "e2e の台本でだけ送り先を確かめる")
     )]
     paste: Retained<NSButton>,
+    /// 不可視・紛らわしい文字が多すぎて枠を省いたときの知らせ（Monaco の帯に当たる）。普段は隠す。
+    crowded: Retained<NSTextField>,
 }
 
 impl InputBar {
@@ -132,7 +135,8 @@ impl InputBar {
         heading.setFont(Some(&NSFont::boldSystemFontOfSize(
             NSFont::smallSystemFontSize(),
         )));
-        place_left(&view, &heading, PADDING);
+        let heading_end = place_at(&view, &heading, PADDING);
+        view.addSubview(&heading);
 
         let clear = icon_button(
             mtm,
@@ -157,16 +161,49 @@ impl InputBar {
         for control in controls {
             right = place_right(&view, control, right) - GAP;
         }
+        // 見出しと右の部品の間を埋め、バーが狭ければ末尾を省く（全文はツールチップで読める）。
+        let crowded = label(mtm, "");
+        crowded.setTextColor(Some(&NSColor::systemOrangeColor()));
+        crowded.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+        let left = heading_end + GAP + GAP;
+        crowded.sizeToFit();
+        let height = crowded.frame().size.height;
+        crowded.setFrame(NSRect::new(
+            NSPoint::new(left, centered_y(&view, height)),
+            NSSize::new((right - left).max(0.0), height),
+        ));
+        crowded.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
+        crowded.setHidden(true);
+        view.addSubview(&crowded);
         Self {
             view,
             eol,
             clear,
             paste,
+            crowded,
         }
     }
 
     pub(crate) fn show_eol(&self, eol: Eol) {
         self.eol.selectItemWithTag(tag_of(&EOLS, &eol));
+    }
+
+    /// 枠を省いたことを知らせる。`None` なら隠す。
+    pub(crate) fn show_crowded(&self, crowded: Option<Crowded>) {
+        let Some(crowded) = crowded else {
+            self.crowded.setHidden(true);
+            return;
+        };
+        let message = NSString::from_str(crowded.message());
+        self.crowded.setStringValue(&message);
+        self.crowded.setToolTip(Some(&message));
+        self.crowded.setHidden(false);
+    }
+
+    /// 枠を省いた知らせの文言（隠しているなら `None`）。
+    #[cfg(feature = "e2e-driver")]
+    pub(crate) fn crowded_text(&self) -> Option<String> {
+        (!self.crowded.isHidden()).then(|| self.crowded.stringValue().to_string())
     }
 }
 

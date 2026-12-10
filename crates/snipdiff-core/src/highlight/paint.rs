@@ -99,6 +99,48 @@ impl EditWindow {
     pub const fn is_identity(self) -> bool {
         self.0.is_none()
     }
+
+    /// base の範囲を current の範囲に写す。窓に掛かる範囲（編集で変わったかもしれない文字）は `None`。
+    /// 窓の端に接するだけの範囲は写す。
+    #[must_use]
+    pub fn to_current(self, base: Range<usize>) -> Option<Range<usize>> {
+        let Some(window) = self.0 else {
+            return Some(base);
+        };
+        if base.end <= window.start {
+            Some(base)
+        } else if base.start >= window.base_end {
+            let shift = |at: usize| at - window.base_end + window.end;
+            Some(shift(base.start)..shift(base.end))
+        } else {
+            None
+        }
+    }
+
+    /// current の範囲を、base でそれを覆う範囲に直す。窓に掛かる端は、窓の外側の端に広げる。
+    #[must_use]
+    pub fn to_base(self, current: Range<usize>) -> Range<usize> {
+        let Some(window) = self.0 else {
+            return current;
+        };
+        // 始まりは窓の後ろかを先に見る。消しただけの編集（current の窓が空）では、窓の位置から始まる
+        // 文字は窓の後ろの文字なので、base でも消した文字の後ろに写す。
+        let start = if current.start >= window.end {
+            current.start - window.end + window.base_end
+        } else if current.start <= window.start {
+            current.start
+        } else {
+            window.start
+        };
+        let end = if current.end <= window.start {
+            current.end
+        } else if current.end >= window.end {
+            current.end - window.end + window.base_end
+        } else {
+            window.base_end
+        };
+        start..end.max(start)
+    }
 }
 
 /// ペイン 1 枚に描く色。
@@ -449,6 +491,42 @@ mod tests {
             "置き換えた所だけが窓"
         );
         assert!(holds(window, &base, &current), "窓の外は同じ");
+    }
+
+    #[test]
+    fn 範囲を写すと_窓の外は同じ文字を指し_窓に掛かる範囲は写さない() {
+        let mut random = Lcg(5);
+        for _ in 0..200 {
+            let base = units(&"wxyz\n".repeat(20));
+            let mut current = base.clone();
+            let (at, removed, inserted) = random.edit(&mut current);
+            let mut window = EditWindow::IDENTITY;
+            window.record(at, removed, inserted);
+            for start in 0..base.len() {
+                let range = start..start + 1;
+                match window.to_current(range.clone()) {
+                    Some(mapped) => assert_eq!(
+                        current[mapped.clone()],
+                        base[range.clone()],
+                        "{window:?}: {range:?} → {mapped:?}"
+                    ),
+                    None => assert!(
+                        start < at + removed && start + 1 > at,
+                        "窓の外なのに写さない: {window:?} {range:?}"
+                    ),
+                }
+            }
+            // 窓の外の current の文字は、base に直して写し戻すと元の文字に戻る。窓の中（入れた文字）は
+            // base に対応する文字がない。
+            for start in (0..current.len()).filter(|&start| start < at || start >= at + inserted) {
+                let back = window.to_base(start..start + 1);
+                assert_eq!(
+                    window.to_current(back.clone()),
+                    Some(start..start + 1),
+                    "{window:?}: {start} → {back:?}"
+                );
+            }
+        }
     }
 
     #[test]

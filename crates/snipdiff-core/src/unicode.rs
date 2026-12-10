@@ -14,6 +14,7 @@ mod control;
 mod describe;
 mod detect;
 mod lookup;
+mod marks;
 mod tables;
 mod translations;
 mod word;
@@ -27,4 +28,5 @@ pub use detect::{
     BOM, HighlightKind, HighlightRange, MAX_HIGHLIGHTS, TokenKind, UnicodeHighlights,
     compute_highlights,
 };
+pub use marks::{Crowded, Mark, PaneMarks, UnicodeScan};
 pub use tables::{MONACO_VERSION, UCD_VERSION};

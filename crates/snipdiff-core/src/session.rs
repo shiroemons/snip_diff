@@ -158,6 +158,8 @@ pub enum Command {
     SetTabSize(u8),
     SetInsertSpaces(bool),
     SetRenderWhitespace(RenderWhitespace),
+    SetRenderControlCharacters(bool),
+    SetUnicodeHighlight(UnicodeHighlight),
     /// 設定の既定値を、今のセッションにも反映する（設計書 11 章）。`DefaultEol::Auto` は、左右の
     /// 改行コードを変えない（テキストは LF で持つので、検出し直せない。今の値が貼り付けのときの検出の結果）。
     ApplyDefaults(Defaults),
@@ -308,6 +310,8 @@ impl Session {
             Command::SetTabSize(size) => self.options.tab_size = size,
             Command::SetInsertSpaces(spaces) => self.options.insert_spaces = spaces,
             Command::SetRenderWhitespace(mode) => self.options.render_whitespace = mode,
+            Command::SetRenderControlCharacters(on) => self.options.render_control_characters = on,
+            Command::SetUnicodeHighlight(highlight) => self.options.unicode_highlight = highlight,
             Command::ApplyDefaults(defaults) => {
                 self.options = defaults.options;
                 self.language = defaults.language;
@@ -635,6 +639,26 @@ mod tests {
             session.apply(Command::SetRenderWhitespace(RenderWhitespace::Trailing)),
             [Effect::Redraw]
         );
+    }
+
+    #[test]
+    fn the_control_character_and_unicode_options_redraw() {
+        let highlight = UnicodeHighlight {
+            non_basic_ascii: true,
+            ..session().options().unicode_highlight
+        };
+        let mut session = session();
+
+        assert_eq!(
+            session.apply(Command::SetRenderControlCharacters(false)),
+            [Effect::Redraw]
+        );
+        assert_eq!(
+            session.apply(Command::SetUnicodeHighlight(highlight)),
+            [Effect::Redraw]
+        );
+        assert!(!session.options().render_control_characters);
+        assert_eq!(session.options().unicode_highlight, highlight);
     }
 
     #[test]

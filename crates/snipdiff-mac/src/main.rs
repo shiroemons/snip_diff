@@ -23,6 +23,7 @@ mod highlight;
 mod input;
 mod overview;
 mod text_style;
+mod unicode;
 mod updater;
 mod window;
 
