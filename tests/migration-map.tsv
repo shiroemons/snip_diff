@@ -352,11 +352,11 @@ unit	app/renderer/features/diff/utils/diffUtils.test.ts	diffUtils > getTextFromM
 unit	app/renderer/features/diff/utils/diffUtils.test.ts	diffUtils > getTextFromModel > should return empty string when endLine is invalid (<=0)	drop		Monaco の範囲引数の防御の検査
 unit	app/renderer/features/diff/utils/diffUtils.test.ts	diffUtils > getTextFromModel > should return empty string when endColumn is invalid (<=0)	drop		Monaco の範囲引数の防御の検査
 unit	app/renderer/features/diff/utils/diffUtils.test.ts	diffUtils > getTextFromModel > should return text from valid range	drop		Monaco の getValueInRange を呼ぶだけの配線
-unit	app/renderer/features/diff/utils/diffUtils.test.ts	diffUtils > splitRangeToSingleLine > should return empty array when range is empty (same position)	core		view: 空の範囲は行内ハイライトに分割されない
-unit	app/renderer/features/diff/utils/diffUtils.test.ts	diffUtils > splitRangeToSingleLine > should return single range when range is on same line	core		view: 同一行の範囲はそのまま 1 つのハイライトになる
-unit	app/renderer/features/diff/utils/diffUtils.test.ts	diffUtils > splitRangeToSingleLine > should split multi-line range into single-line ranges	core		view: 複数行の範囲が行ごとの範囲に分割される
-unit	app/renderer/features/diff/utils/diffUtils.test.ts	diffUtils > splitRangeToSingleLine > should skip empty lines (where startColumn === endColumn)	core		view: 空の行の範囲はハイライトから除かれる
-unit	app/renderer/features/diff/utils/diffUtils.test.ts	diffUtils > splitRangeToSingleLine > should handle range spanning two lines	core		view: 2 行にまたがる範囲が行ごとに分割される
+unit	app/renderer/features/diff/utils/diffUtils.test.ts	diffUtils > splitRangeToSingleLine > should return empty array when range is empty (same position)	core	snipdiff_core::diff::tests::compact::split_drops_an_empty_range	view: 空の範囲は行内ハイライトに分割されない
+unit	app/renderer/features/diff/utils/diffUtils.test.ts	diffUtils > splitRangeToSingleLine > should return single range when range is on same line	core	snipdiff_core::diff::tests::compact::split_keeps_a_single_line_range	view: 同一行の範囲はそのまま 1 つのハイライトになる
+unit	app/renderer/features/diff/utils/diffUtils.test.ts	diffUtils > splitRangeToSingleLine > should split multi-line range into single-line ranges	core	snipdiff_core::diff::tests::compact::split_divides_a_multi_line_range_by_line	view: 複数行の範囲が行ごとの範囲に分割される
+unit	app/renderer/features/diff/utils/diffUtils.test.ts	diffUtils > splitRangeToSingleLine > should skip empty lines (where startColumn === endColumn)	core	snipdiff_core::diff::tests::compact::split_skips_an_empty_middle_line	view: 空の行の範囲はハイライトから除かれる
+unit	app/renderer/features/diff/utils/diffUtils.test.ts	diffUtils > splitRangeToSingleLine > should handle range spanning two lines	core	snipdiff_core::diff::tests::compact::split_handles_a_range_over_two_lines	view: 2 行にまたがる範囲が行ごとに分割される
 unit	app/renderer/stores/diffStore.test.ts	diffStore > initializeSession > should create initial session	core		session: 初期セッションは左右が空のバッファー
 unit	app/renderer/stores/diffStore.test.ts	diffStore > initializeSession > should create session with empty buffers	core		session: 初期セッションは左右が空のバッファー
 unit	app/renderer/stores/diffStore.test.ts	diffStore > initializeSession > should create session with default options	core		session: 初期セッションは既定の設定値で作られる

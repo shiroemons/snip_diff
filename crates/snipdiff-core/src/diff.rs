@@ -1,14 +1,17 @@
 //! 行と文字の差分。Monaco 0.54 の `DefaultLinesDiffComputer` を移植する（設計書 3 章）。
+//! Compact モードの文字範囲（jsdiff の `diffChars` で比べ直す）もここで求める（compact.rs）。
 //!
 //! 移動の検出（`computeMoves`）は現行の差分エディタが使っていないので移植しない。
 //! 差分エディタが結果を表示の前に整える処理（`diffEditorViewModel` の `normalizeDocumentDiff`）も、
-//! 表示の側の処理なのでここには含めない。
+//! 表示の側の処理なので差分の結果には含めない（Compact は現行と同じく、整えた後の範囲を使う）。
 
+mod compact;
 mod computer;
 mod dynamic_programming;
 mod fdlibm;
 mod heuristics;
 mod js;
+mod jsdiff;
 mod line_sequence;
 mod myers;
 mod path_pool;
@@ -19,6 +22,10 @@ mod tests;
 mod timeout;
 mod types;
 
+pub use compact::{
+    CompactLimits, CompactRange, CompactRangeKind, CompactRanges, CompactText,
+    compute_compact_ranges, compute_compact_ranges_with,
+};
 pub use timeout::{Clock, SystemClock};
 pub use types::{
     DetailedLineRangeMapping, DiffOptions, InfiniteTimeout, LineRange, LinesDiff, Position, Range,

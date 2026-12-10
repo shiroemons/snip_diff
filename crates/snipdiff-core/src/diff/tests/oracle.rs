@@ -1,4 +1,5 @@
-//! 小さいランダムな入力で、Monaco（tools/diff-oracle）と結果を突き合わせる。
+//! 小さいランダムな入力で、Monaco（tools/diff-oracle）と結果を突き合わせる。差分の結果に加えて、Compact の
+//! 文字範囲（Monaco の差分と jsdiff の `diffChars` から、現行と同じ手順で作る装飾）も突き合わせる。
 //!
 //! Node が要るので、通常の `cargo test` では動かさない（`#[ignore]`）。実行方法:
 //!
@@ -21,8 +22,12 @@ use std::process::{Command, Stdio};
 
 use serde_json::Value;
 
+use super::compact::{Document, UNLIMITED, decorations_json};
 use super::{as_slices, decode_line, to_oracle_json};
-use crate::diff::{DiffOptions, InfiniteTimeout, compute_lines_diff};
+use crate::diff::{
+    DiffOptions, InfiniteTimeout, SystemClock, compute_compact_ranges, compute_compact_ranges_with,
+    compute_lines_diff,
+};
 
 /// xorshift64*。外部の crate に頼らず、種から同じ入力を作り直せるようにする。
 struct Random(u64);
@@ -181,12 +186,13 @@ fn env_number(name: &str, default: u64) -> u64 {
         .unwrap_or(default)
 }
 
-fn run_oracle(input: &Value) -> Value {
+/// `node oracle.mjs <command>` に `input` を渡し、出力を返す。
+fn run_oracle(command: &str, input: &Value) -> Value {
     let oracle_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tools/diff-oracle");
     let node = std::env::var("SNIPDIFF_NODE").unwrap_or_else(|_| "node".to_owned());
     let mut child = Command::new(node)
         .arg("oracle.mjs")
-        .arg("diff")
+        .arg(command)
         .current_dir(&oracle_dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -230,7 +236,7 @@ fn random_inputs_match_monaco() {
         }));
     }
 
-    let expected = run_oracle(&serde_json::json!({ "cases": cases }));
+    let expected = run_oracle("diff", &serde_json::json!({ "cases": cases }));
     let expected = expected["results"].as_array().expect("results がない");
     assert_eq!(expected.len(), cases.len(), "oracle の結果の数が違う");
 
@@ -290,5 +296,128 @@ fn random_inputs_match_monaco() {
     );
     println!(
         "種 {seed} の {count} 件が Monaco と一致した（うち Monaco の内部の検査が失敗した組: {monaco_assertion_failures} 件）"
+    );
+}
+
+/// Monaco のモデル（`PieceTreeTextBufferBuilder`）に入れると行が変わる文書を、変わらない文書に直す。行が入力と
+/// 変わると、oracle が装飾を作れない（tools/diff-oracle/oracle.mjs の `createModel`）。
+/// - 1 行目の先頭の U+FEFF は、先頭の 1 つを BOM として外して持つ。
+/// - 全文が上位サロゲート 1 つだけの文書は、2 つに増える（`acceptChunk` が末尾の上位サロゲートを持ち越し、
+///   `_finish` が空の塊を作るときと、最後の塊に足すときの 2 回足す）。Monaco の不具合で、移植の対象外。
+fn fit_monaco_model(document: &mut [Vec<u16>]) {
+    if let Some(first) = document.first_mut() {
+        let bom = first.iter().take_while(|&&unit| unit == 0xFEFF).count();
+        first.drain(..bom);
+    }
+    if let [line] = document
+        && let [unit] = line.as_slice()
+        && (0xD800..=0xDBFF).contains(unit)
+    {
+        line.push(0x61);
+    }
+}
+
+#[test]
+#[ignore = "Node と tools/diff-oracle の npm ci が要る。実行方法はこのファイルの冒頭を見る"]
+fn random_inputs_match_compact() {
+    let seed = env_number("SNIPDIFF_ORACLE_SEED", 1);
+    let count = env_number("SNIPDIFF_ORACLE_CASES", 2000);
+    // 種 0 は xorshift が 0 のまま進まないので避ける。
+    let mut random = Random(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+
+    let mut cases = Vec::new();
+    for _ in 0..count {
+        let mut original = random_document(&mut random);
+        let mut modified = derive_document(&mut random, &original);
+        fit_monaco_model(&mut original);
+        fit_monaco_model(&mut modified);
+        cases.push(serde_json::json!({
+            "original": original.iter().map(|l| encode_line(l)).collect::<Vec<_>>(),
+            "modified": modified.iter().map(|l| encode_line(l)).collect::<Vec<_>>(),
+            "options": { "ignoreTrimWhitespace": random.chance(50) },
+        }));
+    }
+
+    let expected = run_oracle("compact", &serde_json::json!({ "cases": cases }));
+    let expected = expected["results"].as_array().expect("results がない");
+    assert_eq!(expected.len(), cases.len(), "oracle の結果の数が違う");
+
+    let mut failures = Vec::new();
+    // 製品の上限で粗く塗る文字の変更がある組。jsdiff との一致は上限なしで確かめ、こちらは数だけ出す。
+    let mut coarse_cases = 0;
+    for (case, expected) in cases.iter().zip(expected) {
+        let expected = expected.get("error").map_or_else(
+            || {
+                serde_json::json!({
+                    "hitTimeout": expected["hitTimeout"],
+                    "changes": expected["changes"],
+                    "decorations": expected["decorations"],
+                })
+            },
+            |error| serde_json::json!({ "error": error }),
+        );
+        let decode = |side: &str| -> Vec<Vec<u16>> {
+            case[side]
+                .as_array()
+                .expect("行がない")
+                .iter()
+                .map(decode_line)
+                .collect()
+        };
+        let (original, modified) = (decode("original"), decode("modified"));
+        let options = DiffOptions {
+            ignore_trim_whitespace: case["options"]["ignoreTrimWhitespace"]
+                .as_bool()
+                .unwrap_or(false),
+            max_computation_time_ms: 0,
+            extend_to_subwords: false,
+        };
+        let diff = compute_lines_diff(
+            &as_slices(&original),
+            &as_slices(&modified),
+            &options,
+            &InfiniteTimeout,
+        )
+        .expect("取り消していないのに結果がない");
+        let (original, modified) = (
+            Document::from_lines(&original),
+            Document::from_lines(&modified),
+        );
+        let ranges = compute_compact_ranges_with(
+            &diff,
+            original.side(),
+            modified.side(),
+            &UNLIMITED,
+            &InfiniteTimeout,
+            &SystemClock::new(),
+        )
+        .expect("取り消していないのに結果がない");
+        let mut actual = to_oracle_json(&diff);
+        actual["decorations"] = decorations_json(&ranges);
+        if actual != expected {
+            failures.push(format!(
+                "入力: {case}\n  期待: {expected}\n  実際: {actual}"
+            ));
+        }
+        let production =
+            compute_compact_ranges(&diff, original.side(), modified.side(), &InfiniteTimeout)
+                .expect("取り消していないのに結果がない");
+        if production.coarse_char_changes > 0 {
+            coarse_cases += 1;
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "種 {seed} の {} / {count} 件が現行の Compact と違う（最初の 5 件）:\n{}",
+        failures.len(),
+        failures
+            .iter()
+            .take(5)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n"),
+    );
+    println!(
+        "種 {seed} の {count} 件が現行の Compact と一致した（製品の上限で粗く塗る文字の変更がある組: {coarse_cases} 件）"
     );
 }

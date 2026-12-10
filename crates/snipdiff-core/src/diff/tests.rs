@@ -1,6 +1,7 @@
 //! 差分の振る舞いの試験。正解は tools/diff-oracle が版を固定した Monaco から作った
 //! tests/fixtures/diff の JSON（作り直しと確認の方法は tools/diff-oracle/oracle.mjs の冒頭を見る）。
 
+mod compact;
 mod oracle;
 
 use std::cell::Cell;

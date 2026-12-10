@@ -1,5 +1,6 @@
-//! 対角線ごとの経路の表。Myers（Monaco の `FastArrayNegativeIndices` に置く `SnakePath`）が使う。
-//! 段階 2 では jsdiff の bestPath と部品のつながりにも使う（jsdiff 用の操作は、そのときにここへ足す）。
+//! 対角線ごとの経路の表。Myers（Monaco の `FastArrayNegativeIndices` に置く `SnakePath`）と、
+//! jsdiff の `bestPath` の部品のつながり（`lastComponent` から `previousComponent` へ。jsdiff.rs）が使う。
+//! jsdiff の `oldPos` は経路でなく枠ごとの値なので、表には置かず jsdiff.rs の側で持つ。
 //!
 //! 経路は前の段へつながる一方向のリストで、ほかの対角線の経路と前の部分を共有する。JS では届かなくなった
 //! 段を GC が後で片付けるが、Rust で `Rc` にすると、計算を止めるときに生きている段を 1 つずつ解放する
@@ -13,7 +14,8 @@
 //!   `Vec` の解放だけで済む。
 //!
 //! 持ち分の数を間違えると、使っている段が使い回されて、差分が黙って壊れる。そこで持ち分を数える処理は
-//! このモジュールの中に閉じ込め、外には対角線を指す操作（`share`・`extend`・`walk`）だけを出す。
+//! このモジュールの中に閉じ込め、外には対角線を指す操作（`share`・`extend`・`replace_head`・`clear`・
+//! `head`・`walk`）だけを出す。
 
 use std::num::NonZeroU32;
 
@@ -88,6 +90,40 @@ impl<T: Copy> PathTable<T> {
         Ok(())
     }
 
+    /// 対角線 `from` の経路の先頭の段だけを `value` の段に替えた経路を、`k` に置く。新しい段は `from` の
+    /// 先頭の段の前の段につなぎ、`from` の経路は変えない（jsdiff の `addToPath` が、最後の部品と同じ種類の
+    /// 部品を数を 1 つ増やして作り直すとき。最後の部品はほかの対角線と共有していることがあるので、書き換えない）。
+    /// `from` の経路が空なら、空の経路の先に足す。
+    ///
+    /// `Err` のときの扱いは `extend` と同じ。
+    pub(super) fn replace_head(&mut self, k: isize, from: isize, value: T) -> Result<(), Full> {
+        let prev = self
+            .slot(from)
+            .and_then(|head| self.nodes[head.index()].prev.as_ref())
+            .map(|prev| prev.0);
+        let prev = prev.map(|id| self.retain_id(id));
+        let path = self.push(prev, value)?;
+        self.set(k, Some(path));
+        Ok(())
+    }
+
+    /// 対角線 `k` の枠を空にする（jsdiff が `bestPath[k]` に `undefined` を入れるとき）。
+    pub(super) fn clear(&mut self, k: isize) {
+        let (slots, i) = if k < 0 {
+            (&mut self.negative, k.unsigned_abs() - 1)
+        } else {
+            (&mut self.positive, k.unsigned_abs())
+        };
+        if let Some(old) = slots.get_mut(i).and_then(Option::take) {
+            self.release(old);
+        }
+    }
+
+    /// 対角線 `k` の経路の先頭の段の値。空の経路なら `None`。
+    pub(super) fn head(&self, k: isize) -> Option<&T> {
+        self.walk(k).next()
+    }
+
     /// 対角線 `k` の経路の値を、終点から前へ順に返す。
     pub(super) fn walk(&self, k: isize) -> impl Iterator<Item = &T> {
         let mut next = self.slot(k);
@@ -110,9 +146,14 @@ impl<T: Copy> PathTable<T> {
     /// 対角線 `k` の経路の持ち分を 1 つ増やして返す。
     fn retain(&mut self, k: isize) -> Option<PathRef> {
         let id = self.slot(k)?.0;
+        Some(self.retain_id(id))
+    }
+
+    /// 段 `id` の持ち分を 1 つ増やして返す。
+    fn retain_id(&mut self, id: NonZeroU32) -> PathRef {
         let node = &mut self.nodes[PathRef(id).index()];
         node.refs = node.refs.strict_add(1);
-        Some(PathRef(id))
+        PathRef(id)
     }
 
     /// 段を足す。`prev` の持ち分は、そのまま新しい段に移る。
@@ -178,6 +219,11 @@ impl<T: Copy> PathTable<T> {
     /// 生きている段の数。
     pub(super) const fn live(&self) -> usize {
         self.nodes.len() - self.free.len()
+    }
+
+    /// 表に置いた段の数。空きの段を先に使い回すので、生きている段の数の最大と同じ。
+    pub(super) const fn allocated(&self) -> usize {
+        self.nodes.len()
     }
 
     /// 持ち分の数が、枠と生きている段の `prev` から数え直した数と一致し、空きの一覧が持ち分 0 の段と
@@ -258,6 +304,15 @@ mod tests {
             self.slots.insert(k, Rc::new(ModelNode { prev, value }));
         }
 
+        fn replace_head(&mut self, k: isize, from: isize, value: u32) {
+            let prev = self.slots.get(&from).and_then(|head| head.prev.clone());
+            self.slots.insert(k, Rc::new(ModelNode { prev, value }));
+        }
+
+        fn clear(&mut self, k: isize) {
+            self.slots.remove(&k);
+        }
+
         fn walk(&self, k: isize) -> Vec<u32> {
             let mut values = Vec::new();
             let mut next = self.slots.get(&k).map(Rc::as_ref);
@@ -269,8 +324,8 @@ mod tests {
         }
     }
 
-    /// share・extend・上書きを乱択で並べ、どの対角線の経路も Rc の模型と同じになる。最後に枠を
-    /// すべて手放すと、生きている段は 0 に戻る（手放し忘れがない）。
+    /// `share`・`extend`・`replace_head`・`clear`・上書きを乱択で並べ、どの対角線の経路も Rc の模型と同じになる。
+    /// 最後に枠をすべて手放すと、生きている段は 0 に戻る（手放し忘れがない）。
     #[test]
     fn random_operations_match_the_rc_model_and_release_everything() {
         let mut state = 0x9e37_79b9_u32;
@@ -292,7 +347,7 @@ mod tests {
                 2 => k,
                 _ => diagonal(next(13)),
             };
-            match next(3) {
+            match next(5) {
                 0 => {
                     table.share(k, from);
                     model.share(k, from);
@@ -302,6 +357,17 @@ mod tests {
                         .extend(k, Some(from), step)
                         .expect("段は u32 に収まる");
                     model.extend(k, Some(from), step);
+                }
+                2 => {
+                    table
+                        .replace_head(k, from, step)
+                        .expect("段は u32 に収まる");
+                    model.replace_head(k, from, step);
+                }
+                3 if next(4) == 0 => {
+                    // 空にするのは少なめにする（経路が伸びず、共有が減るため）。
+                    table.clear(k);
+                    model.clear(k);
                 }
                 _ => {
                     table.extend(k, None, step).expect("段は u32 に収まる");
@@ -314,6 +380,11 @@ mod tests {
             for k in -7..=7 {
                 let walked: Vec<u32> = table.walk(k).copied().collect();
                 assert_eq!(walked, model.walk(k), "step={step} k={k}");
+                assert_eq!(
+                    table.head(k).copied(),
+                    walked.first().copied(),
+                    "step={step} k={k} の先頭の段"
+                );
             }
         }
         table.assert_consistent();
