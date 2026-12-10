@@ -72,9 +72,12 @@ impl PaneRender {
     }
 
     /// `offset` の文字を含む行の前のすき間の段数。`offset` が行頭でなければ 0。
+    ///
+    /// 1 行目の前（文書の先頭）は 0 を返す。TextKit は文書の先頭の段落の前の間隔を、いったん
+    /// 行の矩形に含めて提案しても最後に捨てるので、テキストビューの上の余白で取る（`edge_rows`）。
     pub(crate) fn gap_rows_before(&self, offset: usize) -> u32 {
         let line = self.index.line_of_offset(offset);
-        if self.index.line_start(line) == offset {
+        if line > 1 && self.index.line_start(line) == offset {
             self.model.gap_before(line)
         } else {
             0
@@ -82,13 +85,47 @@ impl PaneRender {
     }
 
     /// `offset` の文字を含む行の後ろのすき間の段数。最後の行の後ろにだけ、末尾のすき間を入れる。
+    ///
+    /// 最後の行が空なら 0 を返す。その行は文字のない extra line fragment で、TextKit はその後ろの
+    /// 間隔を入れないので、テキストビューの下の余白で取る（`edge_rows`）。
     pub(crate) fn gap_rows_after(&self, offset: usize) -> u32 {
         let last = self.index.line_count();
-        if self.index.line_of_offset(offset) == last {
+        if !self.ends_with_empty_line() && self.index.line_of_offset(offset) == last {
             self.model.trailing_gap()
         } else {
             0
         }
+    }
+
+    /// テキストビューの余白で取るすき間の段数（1 行目の前、空の最後の行の後ろ）。
+    pub(crate) fn edge_rows(&self) -> (u32, u32) {
+        let bottom = if self.ends_with_empty_line() {
+            self.model.trailing_gap()
+        } else {
+            0
+        };
+        (self.model.gap_before(1), bottom)
+    }
+
+    /// すき間（`before_line` の直前。末尾のすき間は `line_count() + 1`）を、グリフの範囲ごとの描画で
+    /// なく、テキストビューの背景として描くか。1 行目の前と、空の最後の行の前後が当たる。前者は
+    /// どの行の矩形にも入らず、後者は extra line fragment（グリフがない）の中と後ろにある。
+    pub(crate) fn gap_drawn_by_view(&self, before_line: u32) -> bool {
+        before_line == 1 || (self.ends_with_empty_line() && before_line >= self.index.line_count())
+    }
+
+    /// 2 行以上の文書の、空の最後の行の前後に、テキストビューの背景で描くすき間があるか。
+    /// 1 行だけの空の文書は、`draw_edge_gaps` が丸ごと描く。
+    fn has_end_gaps(&self) -> bool {
+        let count = self.index.line_count();
+        count > 1
+            && self.ends_with_empty_line()
+            && (self.model.gap_before(count) > 0 || self.model.trailing_gap() > 0)
+    }
+
+    /// 最後の行に文字がないか（空の文書か、改行で終わる）。その行は extra line fragment になる。
+    fn ends_with_empty_line(&self) -> bool {
+        self.index.line_start(self.index.line_count()) == self.text.len()
     }
 
     /// 表示行の範囲（1 始まり、`end` は含まない）の文字の範囲。末尾のすき間（`line_count() + 1`）は
@@ -153,6 +190,16 @@ impl Geometry<'_> {
             self.layout.extraLineFragmentUsedRect()
         };
         self.origin.y + used.origin.y
+    }
+
+    /// 空の最後の行の前後のすき間（テキストビューの背景で描く）の上端の y。なければ `None`。
+    /// 末尾までレイアウトが済んでから呼ぶ。
+    pub(crate) fn end_gaps_top(&self) -> Option<f64> {
+        let render = self.render;
+        let count = render.index.line_count();
+        render
+            .has_end_gaps()
+            .then(|| self.gap_top(count, render.model.gap_before(count)))
     }
 
     /// 表示行 `line` の前のすき間（末尾のすき間は `line_count() + 1`）の上端の y。
@@ -385,54 +432,125 @@ pub(crate) fn draw_background(context: &DrawContext<'_>, glyphs: NSRange) {
     let geometry = &context.geometry;
     let chars = layout_ffi::char_range_for_glyphs(geometry.layout, glyphs);
     let list = geometry.render.draw_list(chars, context.options);
-    let height = geometry.line_height;
     let mut spans: Option<LineSpans<'_>> = None;
     for command in &list.backgrounds {
-        match command {
-            BackgroundCommand::LineBackground { line, role, .. } => {
-                context.fill(context.full_width(geometry.line_top(*line), height), *role);
-            }
-            BackgroundCommand::TextBackground {
-                line,
-                range,
-                to_line_end,
-                role,
-                ..
-            } => {
-                let (x, glyph_width) = spans_of(&mut spans, geometry, *line).span(range.clone());
-                let width = if *to_line_end {
-                    context.view_width - x
-                } else {
-                    glyph_width
-                };
-                let rect = NSRect::new(
-                    NSPoint::new(x, geometry.line_top(*line)),
-                    NSSize::new(width, height),
-                );
-                context.fill(rect, *role);
-            }
-            BackgroundCommand::EmptyRangeMarker {
-                line, offset, role, ..
-            } => {
-                let (x, _) = spans_of(&mut spans, geometry, *line).span(*offset..*offset);
-                let rect = NSRect::new(
-                    NSPoint::new(x, geometry.line_top(*line)),
-                    NSSize::new(EMPTY_RANGE_WIDTH, height),
-                );
-                context.fill(rect, *role);
-            }
-            BackgroundCommand::GapFill {
-                before_line,
-                rows,
-                role,
-                ..
-            } => {
-                let top = geometry.gap_top(*before_line, *rows);
-                let rect = context.full_width(top, geometry.rows_height(*rows));
-                fill_diagonal(rect, context.palette.color(*role));
+        // 文書の端のすき間は、テキストビューの背景の描画で描く（`draw_edge_gaps`）。
+        if let BackgroundCommand::GapFill { before_line, .. } = command
+            && geometry.render.gap_drawn_by_view(*before_line)
+        {
+            continue;
+        }
+        fill_background(context, &mut spans, command);
+    }
+}
+
+/// 文書の端のすき間（`PaneRender::gap_drawn_by_view`）を描く。グリフの範囲ごとの描画とは別に、
+/// テキストビューの背景の描画から呼ぶ。
+///
+/// 空の文書はグリフが 1 つもなく、グリフの範囲ごとの描画が呼ばれないので、行の背景と空の範囲の
+/// 印もここで描く。
+pub(crate) fn draw_edge_gaps(context: &DrawContext<'_>) {
+    let render = context.geometry.render;
+    let empty = render.text.is_empty();
+    // 空の最後の行の前後のすき間は、末尾までレイアウトが済むまで位置が決まらない（extra line
+    // fragment の矩形がまだなく、y が 0 になる）。済むまでは飛ばし、済んだときに描き直させる
+    // （`DiffLayoutManager` の layoutManager:didCompleteLayoutForTextContainer:atEnd:）。
+    let end_laid_out = context.geometry.layout.firstUnlaidCharacterIndex() >= render.text.len();
+    // 描画のたびに（スクロールのたびにも）呼ばれるので、描くものがない端の命令は作らない。
+    let top = empty || render.model.gap_before(1) > 0;
+    let end = end_laid_out && render.has_end_gaps();
+    if !top && !end {
+        return;
+    }
+    let count = render.index.line_count();
+    // 端の行の命令だけを作る（各行の命令の前に、その行の直前のすき間の命令が来る）。色の役割は
+    // core の描画命令から取る。
+    let edges = if count <= 2 {
+        [1..count + 2, 0..0]
+    } else {
+        [
+            if top { 1..2 } else { 0..0 },
+            if end { count..count + 2 } else { 0..0 },
+        ]
+    };
+    let mut spans: Option<LineSpans<'_>> = None;
+    for lines in edges.into_iter().filter(|lines| !lines.is_empty()) {
+        let list = draw_pane(
+            &render.model,
+            render.pane_text(),
+            lines,
+            &[],
+            context.options,
+        );
+        for command in &list.backgrounds {
+            let by_view = match command {
+                BackgroundCommand::GapFill { before_line, .. } => {
+                    render.gap_drawn_by_view(*before_line) && (*before_line == 1 || end_laid_out)
+                }
+                _ => empty,
+            };
+            if by_view {
+                fill_background(context, &mut spans, command);
             }
         }
     }
+}
+
+/// 背景の命令を 1 つ描く。
+fn fill_background<'g>(
+    context: &'g DrawContext<'g>,
+    spans: &mut Option<LineSpans<'g>>,
+    command: &BackgroundCommand,
+) {
+    let geometry = &context.geometry;
+    let height = geometry.line_height;
+    match command {
+        BackgroundCommand::LineBackground { line, role, .. } => {
+            context.fill(context.full_width(geometry.line_top(*line), height), *role);
+        }
+        BackgroundCommand::TextBackground {
+            line,
+            range,
+            to_line_end,
+            role,
+            ..
+        } => {
+            let (x, glyph_width) = spans_of(spans, geometry, *line).span(range.clone());
+            let width = if *to_line_end {
+                context.view_width - x
+            } else {
+                glyph_width
+            };
+            let rect = NSRect::new(
+                NSPoint::new(x, geometry.line_top(*line)),
+                NSSize::new(width, height),
+            );
+            context.fill(rect, *role);
+        }
+        BackgroundCommand::EmptyRangeMarker {
+            line, offset, role, ..
+        } => {
+            let (x, _) = spans_of(spans, geometry, *line).span(*offset..*offset);
+            let rect = NSRect::new(
+                NSPoint::new(x, geometry.line_top(*line)),
+                NSSize::new(EMPTY_RANGE_WIDTH, height),
+            );
+            context.fill(rect, *role);
+        }
+        BackgroundCommand::GapFill {
+            before_line,
+            rows,
+            role,
+            ..
+        } => fill_gap(context, *before_line, *rows, *role),
+    }
+}
+
+fn fill_gap(context: &DrawContext<'_>, before_line: u32, rows: u32, role: ColorRole) {
+    let geometry = &context.geometry;
+    let top = geometry.gap_top(before_line, rows);
+    let rect = context.full_width(top, geometry.rows_height(rows));
+    fill_diagonal(rect, context.palette.color(role));
 }
 
 /// すき間を斜線（／）で塗る。
@@ -597,5 +715,71 @@ mod tests {
         // 左の 2 行目（"b"、オフセット 2）の前に、右の 2 行分の空きが入る。
         assert_eq!(render.gap_rows_before(2), 2);
         assert_eq!(render.gap_rows_before(1), 0);
+    }
+
+    fn unchanged_render(text: &str, trailing: u32) -> PaneRender {
+        let text = utf16(text);
+        let index = LineIndex::new(&text);
+        let lines = (1..=index.line_count()).map(ViewLine::unchanged).collect();
+        PaneRender {
+            model: PaneModel::new(Side::Original, lines, trailing),
+            text,
+            index,
+        }
+    }
+
+    #[test]
+    fn 文書の先頭のすき間は段落の間隔でなくビューの上の余白で取る() {
+        let original = utf16("a\nb");
+        let modified = utf16("x\ny\na\nb");
+        let original_index = LineIndex::new(&original);
+        let modified_index = LineIndex::new(&modified);
+        let diff = snipdiff_core::diff::LinesDiff {
+            changes: vec![snipdiff_core::diff::DetailedLineRangeMapping {
+                original: snipdiff_core::diff::LineRange::new(1, 1),
+                modified: snipdiff_core::diff::LineRange::new(1, 3),
+                inner_changes: None,
+            }],
+            hit_timeout: false,
+        };
+        let (left, _) = project_side_by_side(&diff, &original_index, &modified_index).into_panes();
+        let render = PaneRender {
+            model: left,
+            text: original,
+            index: original_index,
+        };
+        assert_eq!(render.gap_rows_before(0), 0);
+        assert_eq!(render.edge_rows(), (2, 0));
+        assert!(render.gap_drawn_by_view(1));
+        assert!(!render.gap_drawn_by_view(2));
+    }
+
+    #[test]
+    fn 空の最後の行の後ろのすき間はビューの下の余白で取る() {
+        let render = unchanged_render("a\n", 3);
+        assert_eq!(render.gap_rows_after(0), 0);
+        assert_eq!(render.gap_rows_after(2), 0);
+        assert_eq!(render.edge_rows(), (0, 3));
+        // 空の最後の行（2 行目）の前と、末尾のすき間（3）は、ビューの背景で描く。
+        assert!(render.gap_drawn_by_view(2));
+        assert!(render.gap_drawn_by_view(3));
+        assert!(render.has_end_gaps());
+        assert!(!unchanged_render("a\n", 0).has_end_gaps());
+
+        // 空の文書は 1 行だけで、背景の描画が行の背景も含めて丸ごと描く。
+        let empty = unchanged_render("", 2);
+        assert_eq!(empty.edge_rows(), (0, 2));
+        assert!(empty.gap_drawn_by_view(2));
+        assert!(!empty.has_end_gaps());
+    }
+
+    #[test]
+    fn 文字のある最後の行の後ろのすき間は段落の間隔で取る() {
+        let render = unchanged_render("a\nb", 2);
+        assert_eq!(render.gap_rows_after(2), 2);
+        assert_eq!(render.edge_rows(), (0, 0));
+        assert!(!render.gap_drawn_by_view(2));
+        assert!(!render.gap_drawn_by_view(3));
+        assert!(!render.has_end_gaps());
     }
 }

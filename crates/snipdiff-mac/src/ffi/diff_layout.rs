@@ -149,6 +149,22 @@ define_class!(
                 unsafe { super::line_layout::fix_line(metrics, spacing, fragment, used, baseline) }
             }
         }
+
+        // 空の最後の行の前後のすき間は、末尾までレイアウトが済むまで位置が決まらず、テキストビューの
+        // 背景の描画で飛ばしている（`diff_view::draw_edge_gaps`）。済んだときに描き直させる。
+        #[unsafe(method(layoutManager:didCompleteLayoutForTextContainer:atEnd:))]
+        fn did_complete_layout(
+            &self,
+            _layout: &NSLayoutManager,
+            _container: Option<&NSTextContainer>,
+            at_end: bool,
+        ) {
+            if at_end {
+                guarded("didCompleteLayoutForTextContainer:atEnd:", || {
+                    self.redraw_end_gaps();
+                });
+            }
+        }
     }
 
     impl DiffLayoutManager {
@@ -214,6 +230,33 @@ impl DiffLayoutManager {
             origin,
             line_height: self.ivars().metrics.height,
         }))
+    }
+
+    /// 文書の端のすき間を描く。テキストビューの背景の描画から呼ぶ。
+    pub(crate) fn draw_edge_gaps(&self, origin: NSPoint) {
+        self.with_context(origin, diff_view::draw_edge_gaps);
+    }
+
+    /// 空の最後の行の前後のすき間が見えていれば、そこから下を描き直させる。
+    fn redraw_end_gaps(&self) {
+        // SAFETY: メインスレッドで、レイアウトマネージャーにつないだテキストビューを読むだけ。
+        let Some(view) = (unsafe { self.firstTextView(self.mtm()) }) else {
+            return;
+        };
+        let Some(Some(top)) = self.with_geometry(view.textContainerOrigin(), |geometry| {
+            geometry.end_gaps_top()
+        }) else {
+            return;
+        };
+        let visible = view.visibleRect();
+        let bottom = visible.origin.y + visible.size.height;
+        if bottom > top {
+            let y = top.max(visible.origin.y);
+            view.setNeedsDisplayInRect(NSRect::new(
+                NSPoint::new(visible.origin.x, y),
+                NSSize::new(visible.size.width, bottom - y),
+            ));
+        }
     }
 
     fn with_context(&self, origin: NSPoint, draw: impl FnOnce(&DrawContext<'_>)) {
@@ -288,6 +331,14 @@ pub(crate) fn bounds_being_drawn(view: &NSView) -> Option<NSRect> {
 
 /// 文字の範囲のレイアウトを無効にする（すき間の高さが変わった行に使う）。
 pub(crate) fn invalidate_layout(layout: &NSLayoutManager, chars: NSRange) {
+    // 改行で終わる文書の最後の空の行は長さ 0 の範囲になり、そのままでは何も無効にならず、その行
+    // （extra line fragment）が前のすき間の高さのまま残る。直前の改行から無効にして、最後の行と
+    // ともにレイアウトし直させる。
+    let chars = if chars.length == 0 && chars.location > 0 {
+        NSRange::new(chars.location - 1, 1)
+    } else {
+        chars
+    };
     // SAFETY: 実際に無効にした範囲は受け取らない（null を渡してよい引数）。
     unsafe { layout.invalidateLayoutForCharacterRange_actualCharacterRange(chars, ptr::null_mut()) }
 }

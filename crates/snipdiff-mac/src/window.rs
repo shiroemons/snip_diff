@@ -32,7 +32,7 @@ use crate::ffi::diff_layout::{DiffLayoutIvars, DiffLayoutManager};
 use crate::ffi::input_delegate::{InputDelegate, InputIvars};
 use crate::ffi::line_layout::InputLayoutDelegate;
 use crate::ffi::notify::BoundsObserver;
-use crate::ffi::text_view::SnipTextView;
+use crate::ffi::text_view::{EdgeGaps, SnipTextView};
 use crate::highlight::{HighlightWorker, Painter, StyleColors};
 use crate::text_style::{self, TextStyle};
 
@@ -282,6 +282,14 @@ impl DiffPane {
         let new = Rc::new(new);
         // 差し替えの途中で AppKit がすき間を問い合わせても新しい世代を読むよう、先に入れ替える。
         self.layout.set_render(Rc::clone(&new));
+        // 文書の端のすき間はテキストビューの余白で取る（`PaneRender::edge_rows`）。テキストの差し替えの
+        // 後で決め直すビューの高さに入るよう、差し替えより先に変える。
+        let (top, bottom) = new.edge_rows();
+        let row = style.metrics.height;
+        self.pane.view.set_edge_gaps(EdgeGaps {
+            top: f64::from(top) * row,
+            bottom: f64::from(bottom) * row,
+        });
         if let Some(edit) = &update.text_edit {
             let replacement = ffi::appkit::attributed_string(
                 &new.text[edit.new_range.clone()],
