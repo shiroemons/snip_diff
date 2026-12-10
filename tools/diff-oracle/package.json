@@ -10,7 +10,9 @@
   },
   "scripts": {
     "fixtures": "node oracle.mjs fixtures ../../tests/fixtures/diff",
-    "check": "node oracle.mjs check ../../tests/fixtures/diff"
+    "check": "node oracle.mjs check ../../tests/fixtures/diff",
+    "unicode-fixtures": "node unicode-oracle.mjs fixtures ../../tests/fixtures/unicode",
+    "unicode-check": "node unicode-oracle.mjs check ../../tests/fixtures/unicode"
   },
   "dependencies": {
     "diff": "8.0.2",
