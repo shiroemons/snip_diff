@@ -15,6 +15,7 @@ const _: () = assert!(
 
 pub mod compute;
 pub mod diff;
+pub mod edit;
 pub mod engine;
 pub mod highlight;
 pub mod session;
