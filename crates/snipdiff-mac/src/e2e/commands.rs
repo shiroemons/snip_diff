@@ -1,5 +1,5 @@
 //! `commands` の台本: 貼り付けて置換・クリア・左右の入れ替えと、その取り消し（設計書 2.2 節、6 章の 7、
-//! 9 章）と、入力ペインのドロップの型（6 章の 6）。
+//! 9 章）と、大きな文字列の貼り付けの確認（6 章の 5）・ドロップの型（6 章の 6）。
 //!
 //! メニューの項目と同じ `WindowController` の関数を呼び、1 手ごとに実行ループを挟んで、左右の文字列・
 //! コピーの改行コード・差分に送った入力・変換中の文字の有無を確かめる。貼り付けて置換は名前のない
@@ -20,6 +20,10 @@ use crate::window::{WindowController, with_current};
 const PASTED: &str = "貼り付け 1\r\n貼り付け 2\r\n貼り付け 3\n";
 /// 全文を置き換える前に、左の末尾で変換中にしておく文字。
 const MARKED: &str = "にほん";
+/// 大きな貼り付けの確認を確かめる文字列。台本では確認の上限を `LARGE_LIMIT` に下げて、これを
+/// 大きな文字列として扱う（本物の上限の 10 MB を貼ると、計算と描画で台本が遅くなる）。
+const LARGE: &str = "大きな貼り付け 1\n大きな貼り付け 2\n";
+const LARGE_LIMIT: usize = 16;
 
 #[derive(Clone, Copy, Debug)]
 enum Action {
@@ -32,6 +36,10 @@ enum Action {
     ClearWhileMarked,
     /// 右の入力に ⌘V と同じ道で貼り付ける（改行コードは変えない）。
     KeyPasteRight,
+    /// 大きな文字列を、左に貼り付けて置換する。値は確認の答え。
+    LargePasteLeft(bool),
+    /// 右の全文を選んでから、大きな文字列を ⌘V と同じ道で貼る。値は確認の答え。
+    LargeKeyPasteRight(bool),
 }
 
 /// 確かめる状態。
@@ -83,6 +91,7 @@ pub(super) fn start() {
     let [left, right] = initial.texts.clone();
     let [left_eol, right_eol] = initial.eols.map(|[input, _]| input);
     let pasted: Vec<u16> = PASTED.replace("\r\n", "\n").encode_utf16().collect();
+    let large: Vec<u16> = LARGE.encode_utf16().collect();
     let after_paste = State::new([pasted.clone(), right.clone()], [Eol::Crlf, right_eol]);
     let steps = [
         (
@@ -119,7 +128,28 @@ pub(super) fn start() {
         (
             "COMMANDS_KEY_PASTE_INTO_EMPTY",
             Action::KeyPasteRight,
-            State::new([pasted.clone(), pasted], [Eol::Crlf, right_eol]),
+            State::new([pasted.clone(), pasted.clone()], [Eol::Crlf, right_eol]),
+        ),
+        // 大きな文字列は確かめてから貼る。キャンセルしたら何も変えない。
+        (
+            "COMMANDS_LARGE_PASTE_CANCEL",
+            Action::LargePasteLeft(false),
+            State::new([pasted.clone(), pasted.clone()], [Eol::Crlf, right_eol]),
+        ),
+        (
+            "COMMANDS_LARGE_KEY_PASTE_CANCEL",
+            Action::LargeKeyPasteRight(false),
+            State::new([pasted.clone(), pasted.clone()], [Eol::Crlf, right_eol]),
+        ),
+        (
+            "COMMANDS_LARGE_PASTE_ACCEPT",
+            Action::LargePasteLeft(true),
+            State::new([large.clone(), pasted], [Eol::Lf, right_eol]),
+        ),
+        (
+            "COMMANDS_LARGE_KEY_PASTE_ACCEPT",
+            Action::LargeKeyPasteRight(true),
+            State::new([large.clone(), large], [Eol::Lf, right_eol]),
         ),
     ];
     // 最初の左の改行コードは LF の想定。CRLF だと、貼り付けで改行コードが変わったかを確かめられない。
@@ -159,6 +189,13 @@ fn run(mut steps: VecDeque<Step>, passed: bool) {
         match step.action {
             Action::PasteLeft => ok &= check_pasted(Side::Original, true),
             Action::KeyPasteRight => ok &= check_pasted(Side::Modified, false),
+            Action::LargePasteLeft(_) | Action::LargeKeyPasteRight(_) => {
+                let asked = crate::large_paste::script::asked();
+                if asked != 1 {
+                    crate::diag::log!("{}: 確かめた回数が 1 回でない: {asked}", step.name);
+                    ok = false;
+                }
+            }
             _ => {}
         }
         report_check(step.name, ok);
@@ -211,6 +248,25 @@ fn perform(controller: &WindowController, action: Action) {
             if !ffi::pasteboard::paste_string(view, &NSString::from_str(PASTED)) {
                 crate::diag::log!("⌘V と同じ道で貼り付けられなかった");
             }
+        }
+        Action::LargePasteLeft(answer) => {
+            crate::large_paste::script::set(LARGE_LIMIT, answer);
+            let pasted = ffi::pasteboard::with_private_string(&NSString::from_str(LARGE), |pb| {
+                controller.paste_replace(Side::Original, pb);
+            });
+            crate::large_paste::script::clear();
+            if pasted.is_none() {
+                crate::diag::log!("名前のないペーストボードに載せられなかった");
+            }
+        }
+        Action::LargeKeyPasteRight(answer) => {
+            let view = &controller.input_pane(Side::Modified).pane.view;
+            controller.window().makeFirstResponder(Some(view));
+            view.setSelectedRange(NSRange::new(0, view.string().length()));
+            crate::large_paste::script::set(LARGE_LIMIT, answer);
+            // 貼らなかったときは false が返るので、結果は状態で確かめる。
+            ffi::pasteboard::paste_string(view, &NSString::from_str(LARGE));
+            crate::large_paste::script::clear();
         }
     }
 }

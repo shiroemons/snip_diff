@@ -4,9 +4,9 @@ use objc2::rc::Retained;
 use objc2_app_kit::{
     NSPasteboard, NSPasteboardType, NSPasteboardTypeFileURL, NSPasteboardTypeString,
 };
-use objc2_foundation::NSArray;
 #[cfg(feature = "e2e-driver")]
 use objc2_foundation::NSString;
+use objc2_foundation::{NSArray, NSUTF8StringEncoding};
 
 use super::appkit;
 
@@ -34,6 +34,16 @@ pub(crate) fn has_string(pasteboard: &NSPasteboard) -> bool {
     pasteboard
         .availableTypeFromArray(&NSArray::from_slice(&[string_type]))
         .is_some()
+}
+
+/// ペーストボードの文字列の UTF-8 でのバイト数（ファイルにしたときの大きさ）。文字列の型がなければ
+/// `None`。
+pub(crate) fn string_utf8_len(pasteboard: &NSPasteboard) -> Option<usize> {
+    // SAFETY: 読み取るだけの extern static で、AppKit の読み込み後は常に有効。
+    let string_type = unsafe { NSPasteboardTypeString };
+    pasteboard
+        .stringForType(string_type)
+        .map(|string| string.lengthOfBytesUsingEncoding(NSUTF8StringEncoding))
 }
 
 /// ペーストボードの文字列を UTF-16 で読む。文字列の型がなければ `None`。

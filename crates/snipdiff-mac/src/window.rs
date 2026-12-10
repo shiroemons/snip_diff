@@ -1042,7 +1042,11 @@ impl WindowController {
 
     /// `side` の全文を、ペーストボードの文字列で置き換える（貼り付けて置換。設計書 6 章の 7）。
     /// 改行は LF にし、その側の改行コードを貼った文字列の多い方に合わせる。文字列がなければ何もしない。
+    /// 大きな文字列は確かめてから貼る（設計書 6 章の 5）。
     pub(crate) fn paste_replace(&self, side: Side, pasteboard: &NSPasteboard) {
+        if !crate::large_paste::confirm(self.window.mtm(), pasteboard) {
+            return;
+        }
         let Some(pasted) = ffi::pasteboard::read_string(pasteboard) else {
             return;
         };

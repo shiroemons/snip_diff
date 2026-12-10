@@ -65,6 +65,8 @@ features = [
     # 変更箇所の移動の読み上げ（NSAccessibilityAnnouncementRequestedNotification）。
     "NSAccessibility",
     "NSAccessibilityConstants",
+    # 大きな文字列を貼り付ける前の確認（設計書 6 章の 5）。
+    "NSAlert",
     "NSAppearance",
     "NSApplication",
     "NSAttributedString",

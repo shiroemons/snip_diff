@@ -8,15 +8,16 @@ use objc2::{AnyThread as _, MainThreadOnly as _};
 use objc2_app_kit::{
     NSAccessibilityAnnouncementKey, NSAccessibilityAnnouncementRequestedNotification,
     NSAccessibilityPostNotificationWithUserInfo, NSAccessibilityPriorityKey,
-    NSAccessibilityPriorityLevel, NSBackingStoreType, NSBaselineOffsetAttributeName, NSColor,
-    NSFont, NSFontAttributeName, NSFontCascadeListAttribute, NSFontDescriptor, NSFontWeightRegular,
+    NSAccessibilityPriorityLevel, NSAlert, NSAlertFirstButtonReturn, NSBackingStoreType,
+    NSBaselineOffsetAttributeName, NSColor, NSFont, NSFontAttributeName,
+    NSFontCascadeListAttribute, NSFontDescriptor, NSFontWeightRegular,
     NSForegroundColorAttributeName, NSMenuItem, NSPanel, NSParagraphStyle,
     NSParagraphStyleAttributeName, NSStringDrawing as _, NSTextView, NSWindow, NSWindowStyleMask,
 };
 use objc2_foundation::{
     MainThreadMarker, NSArray, NSAttributedString, NSAttributedStringKey, NSDictionary,
     NSMutableAttributedString, NSNumber, NSObject, NSObjectNSDelayedPerforming as _, NSPoint,
-    NSRange, NSRect, NSSize, NSString, NSValue,
+    NSRange, NSRect, NSSize, NSString, NSValue, ns_string,
 };
 
 /// 標準のスタイル（タイトル・閉じる・しまう・拡大縮小）のウィンドウを作る。
@@ -38,6 +39,25 @@ pub(crate) fn new_window(mtm: MainThreadMarker, size: NSSize) -> Retained<NSWind
     // AppKit 側で解放されると Retained と二重解放になるため、自動解放を止める。
     unsafe { window.setReleasedWhenClosed(false) };
     window
+}
+
+/// 確認のダイアログを出し、利用者が最初のボタン（`proceed`）を選んだら `true`。2 つ目のボタン
+/// （`cancel`）には esc を割り当てる。英語の「Cancel」でないと、AppKit は esc を自動では付けない。
+pub(crate) fn confirm(
+    mtm: MainThreadMarker,
+    message: &str,
+    detail: &str,
+    proceed: &str,
+    cancel: &str,
+) -> bool {
+    let alert = NSAlert::new(mtm);
+    alert.setMessageText(&NSString::from_str(message));
+    alert.setInformativeText(&NSString::from_str(detail));
+    alert.addButtonWithTitle(&NSString::from_str(proceed));
+    alert
+        .addButtonWithTitle(&NSString::from_str(cancel))
+        .setKeyEquivalent(ns_string!("\u{1b}"));
+    alert.runModal() == NSAlertFirstButtonReturn
 }
 
 /// タイトル付きで、閉じる・大きさを変えられるパネルを作る（キーボードショートカット一覧）。

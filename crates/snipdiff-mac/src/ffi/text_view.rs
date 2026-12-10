@@ -87,6 +87,18 @@ define_class!(
             super::pasteboard::droppable_types()
         }
 
+        // ⌘V（paste:）はここを通る。大きな文字列は確かめてから貼る（設計書 6 章の 5）。
+        // SAFETY: シグネチャは NSTextView の readSelectionFromPasteboard: と一致している。
+        #[unsafe(method(readSelectionFromPasteboard:))]
+        fn read_selection_from_pasteboard(&self, pboard: &NSPasteboard) -> bool {
+            // 確かめる処理で panic したら、貼り付けを止めない側に倒す。
+            let proceed = guarded_or("readSelectionFromPasteboard:", true, || {
+                crate::large_paste::confirm(self.mtm(), pboard)
+            });
+            // SAFETY: 親クラスの同じメソッドを、受け取った引数のまま呼ぶ。
+            proceed && unsafe { msg_send![super(self), readSelectionFromPasteboard: pboard] }
+        }
+
         // Finder からのファイルのドラッグにはファイル名の文字列の型も付くことがあるので、型を絞るだけ
         // では断れない。ファイルの URL を含むドラッグは、文字列の型があっても受け付けない。
         // SAFETY: シグネチャは NSTextView の dragOperationForDraggingInfo:type: と一致している。

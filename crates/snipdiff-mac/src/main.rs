@@ -22,6 +22,7 @@ mod ffi;
 mod gutter;
 mod highlight;
 mod input;
+mod large_paste;
 mod overview;
 mod shortcuts;
 mod text_style;
