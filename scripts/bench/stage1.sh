@@ -347,6 +347,10 @@ run_round() {
     SNIPDIFF_LANGUAGE=javascript "SNIPDIFF_BENCH_LEFT=$data/real20k.js" "SNIPDIFF_BENCH_RIGHT=$data/other20k.js"
   step replace run_rust "$d/rust-replace.log" SNIPDIFF_E2E=align \
     "SNIPDIFF_BENCH_LEFT=$data/left20k.txt" "SNIPDIFF_BENCH_RIGHT=$data/replaced20k.txt"
+  step compact-paste run_rust "$d/rust-compact-paste.log" SNIPDIFF_E2E=align SNIPDIFF_COMPACT=1 \
+    "SNIPDIFF_BENCH_LEFT=$data/left20k.txt" "SNIPDIFF_BENCH_RIGHT=$data/right20k.txt"
+  step compact-on run_rust "$d/rust-compact-on.log" SNIPDIFF_E2E=compact-on \
+    "SNIPDIFF_BENCH_LEFT=$data/left20k.txt" "SNIPDIFF_BENCH_RIGHT=$data/replaced20k.txt"
   # 全面置換の計算の 4.5 秒後に ⌘Z で戻す（新しい入力から古い計算が止まるまでの待ちが CANCEL_WAIT_MS に入る）
   step cancel run_rust "$d/rust-cancel.log" SNIPDIFF_E2E=cancel "SNIPDIFF_CANCEL_TEXT=$data/replaced20k.txt" \
     "SNIPDIFF_BENCH_LEFT=$data/left20k.txt" "SNIPDIFF_BENCH_RIGHT=$data/right20k.txt"

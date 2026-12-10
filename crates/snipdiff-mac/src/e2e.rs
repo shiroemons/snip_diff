@@ -20,6 +20,8 @@
 //! | `SNIPDIFF_E2E=fold` | Unified と折りたたみを確かめる。両側を名前のないペーストボードから置き換え（右は 1 行を書き換え、言語は JavaScript）、設定の hideUnchangedRegions を既定値の反映で切り替えて、帯の隠した行の数・表示行の数・行番号を見る。帯のクリック（帯の段の位置を本文の行と同じ計算で求めて渡す）、表示 > すべて展開、編集の後の引き継ぎ、折りたたみ直し、表示 > Unified（左のペインを隠し、行番号を 2 列にする）と Unified での帯のクリック、表示 > Side by Side、折りたたんだ表示での F7 を、1 手ごとに実行ループを挟んで確かめる。手ごとに 1 か 0 を出し（`FOLD_*`）、全部が 1 なら `FOLD_SCENARIO=1` を出して終了する |
 //! | `SNIPDIFF_E2E=panel` | 差分パネルのヘッダー・区切りのドラッグの範囲・幅による表示の形の自動切替を確かめる。読み込んだままの状態で、ヘッダーの Unified / Side by Side の切り替えと最小化・最大化のボタンを、クリックと同じくアクションをレスポンダーチェーンに送って動かし、表示の形・左の差分ペイン・ヘッダーの選択と説明・ステータスバー・表示メニューの印、畳み方・ヘッダーが残るか・ボタンの説明を見る。上下の分割のデリゲートに区切りの範囲を問い合わせ、差分パネルの高さが 200 から（中身の高さ − 100）× 0.8 に収まるかを見る。ウィンドウの中身の幅を 880 と 1400 に変え、幅が狭い間は Side by Side を選んでいても Unified で出し、Side by Side を押しても Unified のままかを見る。1 手ごとに実行ループを挟む。手ごとに 1 か 0 を出し（`PANEL_*`）、全部が 1 なら `PANEL_SCENARIO=1` を出して終了する |
 //! | `SNIPDIFF_E2E=compact` | Compact を確かめる。両側を名前のないペーストボードから置き換え（右は 1 行に文字を足し、空行を 1 行足し、左の 1 行を消す）、差分パネルのヘッダーの Compact のチェックボックスをクリックと同じくアクションをレスポンダーチェーンに送って入れる。差分ペインが Compact で描かれるか（行の背景・すき間の斜線・+/- の印を描かず、文字の範囲を Compact の色で、空行を薄い色で塗る）、折りたたむか、ヘッダーとメニューの印、行の差分を計算し直さずに使い回したかを見る。続けて表示 > Unified、Compact のまま右の入力の編集、表示 > Side by Side、表示 > Compact で切る、を 1 手ごとに実行ループを挟んで確かめる。手ごとに 1 か 0 を出し（`COMPACT_*`）、全部が 1 なら `COMPACT_SCENARIO=1` を出して終了する |
+//! | `SNIPDIFF_E2E=compact-on` | 読み込みの後に、Compact をオンにしてから（表示中の差分を使い回す）、Compact の強調が描かれるまでを `COMPACT_ON_MS` に出して終了する。内訳の `COMPACT_ON_CORE_COMPACT_MS` が Compact の文字範囲の計算 |
+//! | `SNIPDIFF_COMPACT=1` | 読み込みの前に Compact にする。読み込みの時間（`DIFF_MS`）が、貼り付けから Compact の強調が描かれるまでになる |
 //! | `SNIPDIFF_LANGUAGE=javascript` | `highlight` 以外の台本で、読み込みの後に言語を JavaScript にしてから進める |
 //! | `SNIPDIFF_HIGHLIGHT_NEXT` | `highlight` で、全行を解析し終えるたびに右の入力をこのパスの並び（`:` 区切り）の次のファイルに差し替え、差し替えてから左右の全行を解析し終えるまで（差分の計算を含む）を `HL_NEXT_FULL_MS` に出す。同じプロセスで操作を続けた後のメモリを測るために使う |
 //! | `SNIPDIFF_HIGHLIGHT_NEXT_BY=paste` | `SNIPDIFF_HIGHLIGHT_NEXT` の差し替えを、`setString:` でなく ⌘A → ⌘V と同じ道（選択してから `readSelectionFromPasteboard:`）で行う。取り消しのために残る元の全文の分もメモリに入る |
@@ -55,6 +57,7 @@ use objc2_foundation::{
 use snipdiff_core::compute::StageTimings;
 use snipdiff_core::engine::Generation;
 use snipdiff_core::highlight::Language;
+use snipdiff_core::session::Command;
 use snipdiff_core::text::LineIndex;
 use snipdiff_core::view::Side;
 
@@ -105,6 +108,8 @@ enum Scenario {
     Fold,
     Panel,
     Compact,
+    /// 全面置換などの読み込みの後に Compact をオンにし、強調が描かれるまでを測る。
+    CompactOn,
 }
 
 /// スクロールの台本の段階。
@@ -150,6 +155,8 @@ enum WaitingKind {
     Key,
     /// `cancel` の台本の取り消し。
     Cancel,
+    /// `compact-on` の台本で、Compact をオンにした後の描画。
+    CompactOn,
 }
 
 /// 差し替えが済み、差分ペインの描画を待っている操作。
@@ -242,6 +249,7 @@ pub(crate) fn start(mtm: MainThreadMarker) {
         Ok("fold") => Scenario::Fold,
         Ok("panel") => Scenario::Panel,
         Ok("compact") => Scenario::Compact,
+        Ok("compact-on") => Scenario::CompactOn,
         _ => Scenario::Load,
     };
     let (left, right) = match (
@@ -264,6 +272,10 @@ pub(crate) fn start(mtm: MainThreadMarker) {
         NSActivityOptions::UserInitiated | NSActivityOptions::LatencyCritical,
         ns_string!("SnipDiff の計測"),
     );
+    // 読み込みの前に Compact にしておくと、読み込みの時間（DIFF_MS）が Compact の強調までの時間になる。
+    if std::env::var("SNIPDIFF_COMPACT").as_deref() == Ok("1") {
+        with_current(|controller| controller.run_command(Command::SetCompact(true)));
+    }
     DRIVER.set(Some(Driver {
         scenario,
         waiting: Some(Waiting {
@@ -394,39 +406,9 @@ pub(crate) fn diff_drawn(side: Side) {
 
 fn finish_measurement(drawing: Drawing) {
     let finished = Instant::now();
-    let Drawing {
-        waiting,
-        core,
-        replace,
-        applied,
-        ..
-    } = drawing;
+    let waiting = drawing.waiting;
     let total = finished - waiting.started;
-    let prefix = match waiting.kind {
-        WaitingKind::Load => "DIFF",
-        WaitingKind::Key => "KEY",
-        WaitingKind::Cancel => "CANCEL",
-    };
-    metric(&format!("{prefix}_MS"), ms(total));
-    // 内訳は時系列の順: 入力から送るまで → 差分の計算 → 結果がメインスレッドで扱われるまでの待ち
-    // → 差し替え → 描画。
-    if let Some((_, submitted)) = waiting.target {
-        metric(
-            &format!("{prefix}_SUBMIT_MS"),
-            ms(submitted.saturating_duration_since(waiting.started)),
-        );
-        let apply_started = applied.checked_sub(replace).unwrap_or(applied);
-        let wait = apply_started
-            .saturating_duration_since(submitted)
-            .saturating_sub(core.total());
-        metric(&format!("{prefix}_WAIT_MS"), ms(wait));
-    }
-    metric(&format!("{prefix}_CORE_MS"), ms(core.total()));
-    metric(&format!("{prefix}_CORE_INDEX_MS"), ms(core.index));
-    metric(&format!("{prefix}_CORE_DIFF_MS"), ms(core.diff));
-    metric(&format!("{prefix}_CORE_PROJECT_MS"), ms(core.project));
-    metric(&format!("{prefix}_REPLACE_MS"), ms(replace));
-    metric(&format!("{prefix}_DRAW_MS"), ms(finished - applied));
+    report_timings(&drawing, finished);
     let scenario = DRIVER.with_borrow_mut(|driver| {
         let driver = driver.as_mut()?;
         if waiting.kind == WaitingKind::Key {
@@ -436,7 +418,7 @@ fn finish_measurement(drawing: Drawing) {
     });
     // 打鍵の後は、次の行頭へ移ってから KEY_INTERVAL 待って打つ（next_stroke）。
     let delay = match waiting.kind {
-        WaitingKind::Load | WaitingKind::Cancel => SETTLE,
+        WaitingKind::Load | WaitingKind::Cancel | WaitingKind::CompactOn => SETTLE,
         WaitingKind::Key => Duration::ZERO,
     };
     // highlight の台本は、言語を選ぶ時刻を起点にするので自分で選ぶ。
@@ -480,6 +462,12 @@ fn finish_measurement(drawing: Drawing) {
         Some(Scenario::Chrome) if waiting.kind == WaitingKind::Load => {
             after(SETTLE, chrome::start);
         }
+        Some(Scenario::CompactOn) if waiting.kind == WaitingKind::Load => {
+            after(SETTLE, start_compact_on);
+        }
+        Some(Scenario::CompactOn) if waiting.kind == WaitingKind::CompactOn => {
+            after(delay, finish_cancel);
+        }
         Some(Scenario::Compact) if waiting.kind == WaitingKind::Load => {
             after(SETTLE, compact::start);
         }
@@ -494,6 +482,45 @@ fn finish_measurement(drawing: Drawing) {
         }
         _ => {}
     }
+}
+
+/// 操作から描画までの時間と、その内訳を `<接頭辞>_*_MS` に出す。
+fn report_timings(drawing: &Drawing, finished: Instant) {
+    let Drawing {
+        waiting,
+        core,
+        replace,
+        applied,
+        ..
+    } = *drawing;
+    let total = finished - waiting.started;
+    let prefix = match waiting.kind {
+        WaitingKind::Load => "DIFF",
+        WaitingKind::Key => "KEY",
+        WaitingKind::Cancel => "CANCEL",
+        WaitingKind::CompactOn => "COMPACT_ON",
+    };
+    metric(&format!("{prefix}_MS"), ms(total));
+    // 内訳は時系列の順: 入力から送るまで → 差分の計算 → 結果がメインスレッドで扱われるまでの待ち
+    // → 差し替え → 描画。
+    if let Some((_, submitted)) = waiting.target {
+        metric(
+            &format!("{prefix}_SUBMIT_MS"),
+            ms(submitted.saturating_duration_since(waiting.started)),
+        );
+        let apply_started = applied.checked_sub(replace).unwrap_or(applied);
+        let wait = apply_started
+            .saturating_duration_since(submitted)
+            .saturating_sub(core.total());
+        metric(&format!("{prefix}_WAIT_MS"), ms(wait));
+    }
+    metric(&format!("{prefix}_CORE_MS"), ms(core.total()));
+    metric(&format!("{prefix}_CORE_INDEX_MS"), ms(core.index));
+    metric(&format!("{prefix}_CORE_DIFF_MS"), ms(core.diff));
+    metric(&format!("{prefix}_CORE_COMPACT_MS"), ms(core.compact));
+    metric(&format!("{prefix}_CORE_PROJECT_MS"), ms(core.project));
+    metric(&format!("{prefix}_REPLACE_MS"), ms(replace));
+    metric(&format!("{prefix}_DRAW_MS"), ms(finished - applied));
 }
 
 /// `cancel` の台本で、差し替えてから取り消すまでの既定の時間。2 万行の全面置換の計算（約 5 秒）の終わり近く。
@@ -565,7 +592,28 @@ fn undo_replacement(before: Vec<u16>, lengths: (usize, usize)) {
     report_check("CANCEL_RESTORED", restored);
 }
 
-/// 取り消した後の差分が描かれたら終える。
+/// 読み込んだ差分を表示した状態で Compact をオンにし、Compact の強調が描かれるまでを測り始める
+/// （16 章の「全面置換の後に Compact をオン」）。表示中の差分を使い回すので、時間は Compact の文字範囲・
+/// 射影・差し替え・描画の和になる。
+fn start_compact_on() {
+    with_current(|controller| {
+        let lengths = controller.input_lengths();
+        // 切り替えの中で計算を頼むので、待つ操作は切り替えの前に置く。
+        DRIVER.with_borrow_mut(|driver| {
+            if let Some(driver) = driver.as_mut() {
+                driver.waiting = Some(Waiting {
+                    started: Instant::now(),
+                    lengths,
+                    target: None,
+                    kind: WaitingKind::CompactOn,
+                });
+            }
+        });
+        controller.run_command(Command::SetCompact(true));
+    });
+}
+
+/// 取り消した後（`compact-on` では Compact をオンにした後）の差分が描かれたら、計測の条件を出して終える。
 fn finish_cancel() {
     if let Some(mtm) = MainThreadMarker::new() {
         report_conditions(mtm);
