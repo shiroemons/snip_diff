@@ -6,8 +6,17 @@
 -->
 <plist version="1.0">
 <dict>
+    <!--
+      画面の文言は日本語だけなので、開発言語と扱う言語を日本語にする。.lproj がないアプリは、ここで
+      宣言しないと AppKit の文言（右クリックのメニュー・検索バー・編集メニューに足される項目）と
+      Sparkle の画面が英語になる。
+    -->
     <key>CFBundleDevelopmentRegion</key>
-    <string>en</string>
+    <string>ja</string>
+    <key>CFBundleLocalizations</key>
+    <array>
+        <string>ja</string>
+    </array>
     <key>CFBundleExecutable</key>
     <string>SnipDiff</string>
     <key>CFBundleIconFile</key>

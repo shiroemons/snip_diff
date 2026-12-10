@@ -139,6 +139,9 @@ expect_equal "CFBundleShortVersionString" "$SNIPDIFF_VERSION" "$(plist_get "$inf
 expect_equal "CFBundleVersion" "$SNIPDIFF_BUNDLE_VERSION" "$(plist_get "$info" CFBundleVersion)"
 expect_equal "LSMinimumSystemVersion" "$SNIPDIFF_MIN_MACOS" "$(plist_get "$info" LSMinimumSystemVersion)"
 expect_equal "LSApplicationCategoryType" "public.app-category.developer-tools" "$(plist_get "$info" LSApplicationCategoryType)"
+# 日本語を宣言しないと、AppKit の文言と Sparkle の画面が英語になる（.lproj を持たないため）。
+expect_equal "CFBundleDevelopmentRegion" "ja" "$(plist_get "$info" CFBundleDevelopmentRegion)"
+expect_equal "CFBundleLocalizations" "ja" "$(plist_get "$info" CFBundleLocalizations:0)"
 expect_equal "SUEnableAutomaticChecks" "true" "$(plist_get "$info" SUEnableAutomaticChecks)"
 expect_equal "SUScheduledCheckInterval" "43200" "$(plist_get "$info" SUScheduledCheckInterval)"
 expect_equal "SUAllowsAutomaticUpdates" "false" "$(plist_get "$info" SUAllowsAutomaticUpdates)"
