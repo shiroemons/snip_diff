@@ -9,7 +9,7 @@
 //! | `SNIPDIFF_TYPING_WAIT=echo` | `typing` で、差分を待たずに、入力ペインに文字が描かれたら次の打鍵へ進む（`ECHO_MS` だけを出す）。全面置換のデータと組み合わせると、差分の計算中に打ち続ける。打った時点で差分が計算中だった数を `ECHO_BUSY_COUNT` に出す |
 //! | `SNIPDIFF_E2E=scroll` | 読み込みの後に、差分ペインを先頭から 3 段ずつ 300 回、次に先頭から 1 画面ずつ末尾までスクロールし、1 回ごとの時間の p50・p95・最大を `SCROLL_LINE_*`・`SCROLL_PAGE_*` に出して終了する。1 回の時間は、スクロールの処理（新しく見えた行のレイアウトと右の同期）と、それで起きたテキストビューの `drawRect:` の時間の和（レイヤーの合成とウィンドウサーバーの時間は含まない）。動いたのに描画が起きなかった回の数を `SCROLL_UNDRAWN_COUNT` に出す |
 //! | `SNIPDIFF_E2E=align` | 読み込みの後に差分ビューの末尾へ飛び、左右の同じ段の y の差を `ALIGN_DY` に出して終了する |
-//! | `SNIPDIFF_E2E=snapshot` | 読み込みの後にウィンドウの中身をライトとダークで `SNIPDIFF_SNAPSHOT_DIR` に PNG で書き出して終了する |
+//! | `SNIPDIFF_E2E=snapshot` | 読み込みの後にウィンドウの中身をライトとダークで `SNIPDIFF_SNAPSHOT_DIR` に PNG で書き出して終了する。`SNIPDIFF_SNAPSHOT_NEXT` にファイルがあれば、先に右の入力をその中身に差し替える。`SNIPDIFF_SNAPSHOT_AT=end` なら、入力と差分ペインを末尾までスクロールしてから撮る |
 //! | `SNIPDIFF_E2E=highlight` | 読み込みの後に言語を JavaScript にし、表示範囲に色が付いて描かれるまでを `HL_VISIBLE_MS`、左右の全行を解析し終えるまでを `HL_FULL_MS`、結果を受け取ったときのメインスレッドの処理の最長を `HL_MAIN_MAX_MS` に出して終了する。`SNIPDIFF_HIGHLIGHT_AT=end` なら、先に入力と差分ペインを末尾までスクロールする |
 //! | `SNIPDIFF_E2E=crlf` | 読み込みの後に、左の入力の末尾へ CRLF の文字列を ⌘V と同じ道で貼り付け、1 文字打ってから ⌘Z を 2 回する。貼り付けが LF に直ったか（`CRLF_PASTED`）、1 回目の取り消しで打った文字だけが戻るか（`CRLF_UNDO_TYPING`）、2 回目で貼り付けの前に戻るか（`CRLF_UNDO_PASTE`）を 1 か 0 で出し、全部が 1 なら `CRLF_SCENARIO=1` を出して終了する |
 //! | `SNIPDIFF_E2E=ime` | 読み込みの後に、左の入力の末尾でインプットメソッドと同じ道（`setMarkedText:…`）で変換中の文字を 3 回伸ばしてから確定する（`insertText:…`）。変換中は差分に送らないか（`IME_MARKED_HELD`）、確定の操作の中で送るか（`IME_COMMIT_AT_ONCE`）、次の実行ループで送り直さないか（`IME_COMMIT_ONCE`）を 1 か 0 で出し、全部が 1 なら `IME_SCENARIO=1` を出して終了する |
@@ -418,7 +418,7 @@ fn finish_measurement(drawing: Drawing) {
             after(SETTLE, check_alignment);
         }
         Some(Scenario::Snapshot) if waiting.kind == WaitingKind::Load => {
-            after(SETTLE, || take_snapshot(false));
+            after(SETTLE, start_snapshot);
         }
         Some(Scenario::Scroll) if waiting.kind == WaitingKind::Load => {
             after(SETTLE, || {
@@ -1091,6 +1091,48 @@ fn replace_right_input(path: &Path, step: u32) {
     });
     if by_paste {
         post_event_boundary();
+    }
+}
+
+/// 画像を撮る。差し替えのファイルがあれば、先に右の入力を差し替え、差分の更新が済んでから撮る。
+/// 左のテキストは変わらずにすき間だけが変わる場合（片側だけを編集したとき）を確かめるため。
+fn start_snapshot() {
+    let Some(path) = std::env::var_os("SNIPDIFF_SNAPSHOT_NEXT") else {
+        snapshot_at_position();
+        return;
+    };
+    match std::fs::read_to_string(&path) {
+        Ok(text) => {
+            let text = NSString::from_str(&text);
+            with_current(|controller| {
+                controller
+                    .input_pane(Side::Modified)
+                    .pane
+                    .view
+                    .setString(&text);
+            });
+            after(SETTLE, snapshot_at_position);
+        }
+        Err(error) => {
+            crate::diag::log!("差し替えるファイルを読めなかった: {error}");
+            if let Some(mtm) = MainThreadMarker::new() {
+                terminate(mtm);
+            }
+        }
+    }
+}
+
+/// 末尾を撮るときは、先に入力と差分ペインを末尾までスクロールしておく。
+fn snapshot_at_position() {
+    if std::env::var("SNIPDIFF_SNAPSHOT_AT").as_deref() == Ok("end") {
+        with_current(|controller| {
+            controller.scroll_diff_to_end();
+            controller.scroll_inputs_to_end();
+        });
+        // スクロールの後の描画とレイアウトが済んでから撮る。
+        after(SETTLE, || take_snapshot(false));
+    } else {
+        take_snapshot(false);
     }
 }
 
