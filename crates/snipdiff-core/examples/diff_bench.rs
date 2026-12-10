@@ -9,6 +9,9 @@
 //!   "Line N: Original content for testing large file handling"（N = 1〜20000）の、N % 100 == 1 の行だけ
 //!   "Original" を "Modified" にする。
 //! - `replace-all`: 左は同じで、右はすべての行が違う文（"Row N: Replaced text for the full replacement benchmark case"）。
+//! - `replace-js`: 実際の JS どうしの全面置換。scripts/bench/data の real20k.js（react-dom）と other20k.js
+//!   （typescript.js）で、どちらも scripts/bench/gen-data.sh が作る。合成の行と違い、行の長さも中身もばらつく。
+//!   データがなければ、このケースは飛ばす。
 //!
 //! 全面置換は時間の上限に当たって粗い結果になる（Monaco も同じ）ので、時間はほぼ上限の 5 秒になる。
 //! 見るのは、上限で止まること、その間のピークのメモリ、取り消してから戻るまでの遅れ（設計書 6 章の 2）。
@@ -31,19 +34,24 @@ const LINES: usize = 20_000;
 /// 現行の差分エディタの `maxComputationTime`。
 const MAX_COMPUTATION_TIME_MS: u64 = 5000;
 
+/// 改行を除いた UTF-16 の行の列（差分の入口に渡す形）。
+type Lines = Vec<Vec<u16>>;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Case {
     ChangeOnePercent,
     ReplaceAll,
+    ReplaceAllJs,
 }
 
 impl Case {
-    const ALL: [Self; 2] = [Self::ChangeOnePercent, Self::ReplaceAll];
+    const ALL: [Self; 3] = [Self::ChangeOnePercent, Self::ReplaceAll, Self::ReplaceAllJs];
 
     const fn name(self) -> &'static str {
         match self {
             Self::ChangeOnePercent => "change-1pct",
             Self::ReplaceAll => "replace-all",
+            Self::ReplaceAllJs => "replace-js",
         }
     }
 
@@ -55,31 +63,60 @@ impl Case {
     const fn runs(self) -> usize {
         match self {
             Self::ChangeOnePercent => 50,
-            Self::ReplaceAll => 3,
+            Self::ReplaceAll | Self::ReplaceAllJs => 3,
         }
     }
 
-    fn input(self) -> (Vec<Vec<u16>>, Vec<Vec<u16>>) {
-        let original_line =
-            |n: usize| format!("Line {n}: Original content for testing large file handling");
-        let original = (1..=LINES).map(|n| utf16(&original_line(n))).collect();
-        let modified = (1..=LINES)
-            .map(|n| match self {
-                Self::ChangeOnePercent if n % 100 == 1 => utf16(&format!(
-                    "Line {n}: Modified content for testing large file handling"
-                )),
-                Self::ChangeOnePercent => utf16(&original_line(n)),
-                Self::ReplaceAll => utf16(&format!(
-                    "Row {n}: Replaced text for the full replacement benchmark case"
-                )),
-            })
-            .collect();
-        (original, modified)
+    /// 左右の入力。`replace-js` のデータがなければ `None`。
+    fn input(self) -> Option<(Lines, Lines)> {
+        let modified_line: fn(usize) -> String = match self {
+            Self::ChangeOnePercent => |n| {
+                if n % 100 == 1 {
+                    format!("Line {n}: Modified content for testing large file handling")
+                } else {
+                    original_line(n)
+                }
+            },
+            Self::ReplaceAll => {
+                |n| format!("Row {n}: Replaced text for the full replacement benchmark case")
+            }
+            Self::ReplaceAllJs => {
+                return Some((read_lines("real20k.js")?, read_lines("other20k.js")?));
+            }
+        };
+        let lines = |line: fn(usize) -> String| (1..=LINES).map(|n| utf16(&line(n))).collect();
+        Some((lines(original_line), lines(modified_line)))
     }
+
+    /// 入力を作る。データがなければ飛ばすことを表示して `None` を返す。
+    #[expect(clippy::print_stdout, reason = "計測の結果を表示する道具")]
+    fn input_or_skip(self) -> Option<(Lines, Lines)> {
+        let input = self.input();
+        if input.is_none() {
+            println!(
+                "{:<12} データがないので飛ばす（scripts/bench/gen-data.sh で作る）",
+                self.name()
+            );
+        }
+        input
+    }
+}
+
+fn original_line(n: usize) -> String {
+    format!("Line {n}: Original content for testing large file handling")
 }
 
 fn utf16(text: &str) -> Vec<u16> {
     text.encode_utf16().collect()
+}
+
+/// scripts/bench/data のファイルを行に分ける（差分の入口と同じく、改行は含めない）。
+fn read_lines(name: &str) -> Option<Lines> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../scripts/bench/data")
+        .join(name);
+    let text = std::fs::read_to_string(path).ok()?;
+    Some(text.lines().map(utf16).collect())
 }
 
 const fn options(ignore_trim_whitespace: bool) -> DiffOptions {
@@ -116,7 +153,9 @@ fn milliseconds(duration: Duration) -> f64 {
 
 #[expect(clippy::print_stdout, reason = "計測の結果を表示する道具")]
 fn bench_time(case: Case, ignore_trim_whitespace: bool) {
-    let (original, modified) = case.input();
+    let Some((original, modified)) = case.input_or_skip() else {
+        return;
+    };
     let options = options(ignore_trim_whitespace);
     // 1 回目は捨てる（ページフォールトとキャッシュを温める）。
     let warmup = run(&original, &modified, &options, &InfiniteTimeout)
@@ -153,7 +192,9 @@ fn bench_time(case: Case, ignore_trim_whitespace: bool) {
 /// 計算の途中で取り消してから戻るまでの遅れ（engine の世代の取り消しの効き目）。
 #[expect(clippy::print_stdout, reason = "計測の結果を表示する道具")]
 fn bench_cancel(case: Case, after: Duration) {
-    let (original, modified) = case.input();
+    let Some((original, modified)) = case.input_or_skip() else {
+        return;
+    };
     let options = options(false);
     let flag = Arc::new(AtomicBool::new(false));
     let setter = {
@@ -193,7 +234,9 @@ fn bench_cancel(case: Case, after: Duration) {
 
 /// 子プロセスとして 1 回だけ計算する（`/usr/bin/time` でピークのメモリを測るため）。
 fn child(case: Case, compute: bool, ignore_trim_whitespace: bool) {
-    let (original, modified) = case.input();
+    let (original, modified) = case
+        .input()
+        .expect("親プロセスはデータがあるときだけ起動する");
     if compute {
         let result = run(
             &original,
@@ -278,6 +321,9 @@ fn mib(bytes: u64) -> f64 {
 
 #[expect(clippy::print_stdout, reason = "計測の結果を表示する道具")]
 fn bench_memory(case: Case, ignore_trim_whitespace: bool) {
+    if case.input_or_skip().is_none() {
+        return;
+    }
     let measured = measure_memory(case, false, ignore_trim_whitespace)
         .and_then(|input| Ok((input, measure_memory(case, true, ignore_trim_whitespace)?)));
     let (input, diff) = match measured {
@@ -332,9 +378,11 @@ fn main() {
     }
     println!();
     println!("取り消し");
-    // 全面置換の計算は、時間とともに行の差分から文字の差分へ段階が変わる。どの段階でも取り消しが
-    // 効くかを見るため、5 秒の上限の中で時刻を散らして取り消す。
-    for after in [50, 200, 1_000, 2_500, 4_500] {
-        bench_cancel(Case::ReplaceAll, Duration::from_millis(after));
+    // 全面置換の計算は、時間とともに行の差分から文字の差分へ段階が変わり、止めた時点で生きている経路の
+    // 量も増えていく。どの時点でも取り消しが効くかを見るため、5 秒の上限の中で時刻を散らして取り消す。
+    for case in [Case::ReplaceAll, Case::ReplaceAllJs] {
+        for after in [50, 200, 1_000, 2_500, 3_500, 4_500, 4_900] {
+            bench_cancel(case, Duration::from_millis(after));
+        }
     }
 }
