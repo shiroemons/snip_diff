@@ -13,44 +13,71 @@
 //!   書くと 0 になる。
 //!
 //! どちらも結果の差分に影響しうる（tests/fixtures/diff/algorithms.json で Monaco と突き合わせる）。
+//!
+//! 経路（Monaco の `SnakePath`）は、持ち分を数える表（`path_pool.rs`）に置く。計算を止めるときに段を
+//! 1 つずつ解放せず、表ごと捨てるため（全面置換の取り消しの遅れ。設計書 3 章）。
 
-use std::rc::Rc;
+#[cfg(test)]
+mod reference;
+
+use std::num::NonZeroU32;
 
 use super::js;
+use super::path_pool::PathTable;
 use super::sequence::{DiffAlgorithmResult, OffsetRange, Sequence, SequenceDiff};
 use super::timeout::Deadline;
 
-/// 対角線の上で一致が続いた区間。Monaco の `SnakePath`。
+/// 対角線の上で一致が続いた区間。Monaco の `SnakePath` の位置と長さ。
 ///
-/// 経路は `prev` でつながる一方向のリストで、Monaco と同じく進むたびに作り、
-/// 届かなくなった経路はその場で消す（`Vec` の arena にまとめると、計算の間は解放されず、
-/// 全面置換で大きく膨らむため。設計書 3 章のメモリの項）。
-struct SnakePath {
-    prev: Option<Rc<Self>>,
-    /// `None` は Monaco で `x`・`y`・`length` が `NaN` になった経路。
-    snake: Option<Snake>,
-}
-
-#[derive(Clone, Copy)]
+/// 段ができるのは一致が 1 つ以上伸びたときだけなので、位置は 0 以上、長さは 1 以上になる。
+/// `u32` に詰め、長さの 0 を空き値にして、表の 1 段を 20 バイトに収める（経路の `Option<Snake>` も
+/// 12 バイトのまま）。
+#[derive(Clone, Copy, Debug)]
 struct Snake {
-    x: isize,
-    y: isize,
-    length: isize,
+    x: u32,
+    y: u32,
+    length: NonZeroU32,
 }
 
-impl Drop for SnakePath {
-    /// 既定の `Drop` は `prev` を再帰でたどるので、数万〜百万段の経路ではスタックがあふれる。
-    /// スタックあふれは panic ではないので engine の `catch_unwind` でも止まらず、アプリごと落ちる。
-    /// そこで前から 1 段ずつ外し、ほかから参照されている段に着いたらそこで止める（設計書 3 章）。
-    fn drop(&mut self) {
-        let mut prev = self.prev.take();
-        while let Some(node) = prev {
-            // 外した段の `prev` は空にしてから捨てるので、ここで再帰は起きない。
-            // ほかの経路と共有している段（`into_inner` が `None` を返す段）は、最後の持ち主が捨てるときに
-            // 同じ手順で外す。
-            prev = Rc::into_inner(node).and_then(|mut node| node.prev.take());
-        }
+impl Snake {
+    /// 位置か長さが `u32` に収まらなければ `None`（呼ぶ側は時間切れと同じ扱いにする）。
+    fn new(x: isize, y: isize, length: isize) -> Option<Self> {
+        Some(Self {
+            x: u32::try_from(x).ok()?,
+            y: u32::try_from(y).ok()?,
+            length: NonZeroU32::new(u32::try_from(length).ok()?)?,
+        })
     }
+
+    /// 一致の始まりの位置（列 1, 列 2）。
+    fn start(self) -> (isize, isize) {
+        (signed(self.x), signed(self.y))
+    }
+
+    /// 一致の終わりの位置（列 1, 列 2）。
+    fn end(self) -> (isize, isize) {
+        let length = signed(self.length.get());
+        (signed(self.x) + length, signed(self.y) + length)
+    }
+}
+
+fn signed(value: u32) -> isize {
+    js::signed(value as usize)
+}
+
+/// 経路の表の 1 段。`None` は Monaco で `x`・`y`・`length` が `NaN` になった段。
+type Paths = PathTable<Option<Snake>>;
+
+const _: () = assert!(
+    Paths::NODE_SIZE == 20,
+    "経路の 1 段は 20 バイト（全面置換で約 80 万段になる）"
+);
+
+#[cfg(test)]
+thread_local! {
+    /// `NaN` の段が終点の経路に残った回数（テストで 0 を確かめる。並行に走るほかのテストと混ざらない
+    /// ように、スレッドごとに数える）。
+    static NAN_ENDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Monaco の `FastInt32Array`。負の添字を持てる `Int32Array` の組で、長さの伸び方まで同じにする。
@@ -99,52 +126,6 @@ impl FastInt32Array {
     }
 }
 
-/// Monaco の `FastArrayNegativeIndices`（経路の配列）。普通の JS の配列なので、どの位置にも書ける。
-struct PathArray {
-    positive: Vec<Option<Rc<SnakePath>>>,
-    negative: Vec<Option<Rc<SnakePath>>>,
-}
-
-impl PathArray {
-    const fn new() -> Self {
-        Self {
-            positive: Vec::new(),
-            negative: Vec::new(),
-        }
-    }
-
-    const fn slot(index: isize) -> (bool, usize) {
-        if index < 0 {
-            (true, index.unsigned_abs().strict_sub(1))
-        } else {
-            (false, index.unsigned_abs())
-        }
-    }
-
-    fn get(&self, index: isize) -> Option<Rc<SnakePath>> {
-        let (negative, i) = Self::slot(index);
-        let array = if negative {
-            &self.negative
-        } else {
-            &self.positive
-        };
-        array.get(i).cloned().flatten()
-    }
-
-    fn set(&mut self, index: isize, value: Option<Rc<SnakePath>>) {
-        let (negative, i) = Self::slot(index);
-        let array = if negative {
-            &mut self.negative
-        } else {
-            &mut self.positive
-        };
-        if i >= array.len() {
-            array.resize_with(i + 1, || None);
-        }
-        array[i] = value;
-    }
-}
-
 /// 2 つの列の差分を Myers の方法で求める。Monaco の `MyersDiffAlgorithm.compute`。
 #[expect(
     clippy::many_single_char_names,
@@ -161,6 +142,8 @@ pub(crate) fn compute<S: Sequence + ?Sized>(
     }
     let n = seq_x.signed_len();
     let m = seq_y.signed_len();
+    // 時間切れ・取り消しのとき。経路の表が `u32` に収まらないときも同じにする。表は手放さずに捨てる。
+    let stopped = || DiffAlgorithmResult::trivial_timed_out(seq_x.len(), seq_y.len());
 
     // y は負になりうる（偶奇のずれで、まだ書いていない対角線の 0 を読んだとき）。
     // 負の位置の要素は `None` なので、一致は続かない（JS の `undefined` との比較と同じ）。
@@ -180,26 +163,21 @@ pub(crate) fn compute<S: Sequence + ?Sized>(
     let first = x_after_snake(0, 0);
     let mut v = FastInt32Array::new();
     v.set(0, first);
-    let mut paths = PathArray::new();
-    paths.set(
-        0,
-        (first != 0).then(|| {
-            Rc::new(SnakePath {
-                prev: None,
-                snake: Some(Snake {
-                    x: 0,
-                    y: 0,
-                    length: first,
-                }),
-            })
-        }),
-    );
+    let mut paths = Paths::new();
+    if first != 0 && extend_snake(&mut paths, 0, None, (0, 0), first).is_none() {
+        return stopped();
+    }
 
     let mut d: isize = 0;
     let end_k = 'outer: loop {
         d += 1;
         if !deadline.is_valid() {
-            return DiffAlgorithmResult::trivial_timed_out(seq_x.len(), seq_y.len());
+            return stopped();
+        }
+        // 全段を見るので、表が小さいときに間引いて確かめる（乱択のテストを重くしない）。
+        #[cfg(test)]
+        if d.cast_unsigned().is_power_of_two() && paths.live() <= 4096 {
+            paths.assert_consistent();
         }
         // 論文は k = -d..=d だが、結果に関わらない対角線は飛ばす（移植元のコメント）。
         let lower_bound = -(d.min(m + d % 2));
@@ -222,8 +200,9 @@ pub(crate) fn compute<S: Sequence + ?Sized>(
                 // すり抜け、`Int32Array` には 0 として入り、経路は左の対角線から `NaN` の段を伸ばす
                 // （`NaN === top` は偽なので、左を選ぶ）。
                 v.set(k, 0);
-                let prev = paths.get(k - 1);
-                paths.set(k, Some(Rc::new(SnakePath { prev, snake: None })));
+                if paths.extend(k, Some(k - 1), None).is_err() {
+                    return stopped();
+                }
                 k += 2;
                 continue;
             };
@@ -236,24 +215,13 @@ pub(crate) fn compute<S: Sequence + ?Sized>(
             }
             let new_max_x = x_after_snake(x, y);
             v.set(k, new_max_x);
-            let last_path = if x == top {
-                paths.get(k + 1)
-            } else {
-                paths.get(k - 1)
-            };
-            let path = if new_max_x == x {
-                last_path
-            } else {
-                Some(Rc::new(SnakePath {
-                    prev: last_path,
-                    snake: Some(Snake {
-                        x,
-                        y,
-                        length: new_max_x - x,
-                    }),
-                }))
-            };
-            paths.set(k, path);
+            let last_path = if x == top { k + 1 } else { k - 1 };
+            if new_max_x == x {
+                paths.share(k, last_path);
+            } else if extend_snake(&mut paths, k, Some(last_path), (x, y), new_max_x - x).is_none()
+            {
+                return stopped();
+            }
             if let Some(vk) = v.get(k)
                 && vk == n
                 && vk - k == m
@@ -264,38 +232,58 @@ pub(crate) fn compute<S: Sequence + ?Sized>(
         }
     };
 
-    let path = paths.get(end_k);
-    // 経路の表を先に捨て、終点から届く段だけを残す。
-    drop(paths);
-    backtrack(path.as_deref(), seq_x.len(), seq_y.len())
+    #[cfg(test)]
+    paths.assert_consistent();
+    backtrack(paths.walk(end_k), seq_x.len(), seq_y.len())
 }
 
-/// 終点の経路を後ろからたどり、一致した区間の間を差分にする。
-fn backtrack(mut path: Option<&SnakePath>, len_x: usize, len_y: usize) -> DiffAlgorithmResult {
+/// `from` の経路の先に、`start` から `length` だけ一致が続いた段を足して、対角線 `k` に置く。
+/// 位置か段の数が `u32` に収まらなければ `None`（呼ぶ側は時間切れと同じ扱いにする）。
+fn extend_snake(
+    paths: &mut Paths,
+    k: isize,
+    from: Option<isize>,
+    start: (isize, isize),
+    length: isize,
+) -> Option<()> {
+    let snake = Snake::new(start.0, start.1, length)?;
+    paths.extend(k, from, Some(snake)).ok()
+}
+
+/// 終点の経路を後ろからたどり、一致した区間の間を差分にする。`steps` は終点から前への段。
+fn backtrack<'a>(
+    steps: impl Iterator<Item = &'a Option<Snake>>,
+    len_x: usize,
+    len_y: usize,
+) -> DiffAlgorithmResult {
     let mut result = Vec::new();
     let mut last_aligning_pos1 = js::signed(len_x);
     let mut last_aligning_pos2 = js::signed(len_y);
-    loop {
-        if path.is_some_and(|node| node.snake.is_none()) {
-            // Monaco では `NaN` の範囲を出してしまう場合。フィクスチャ（`NaN` の段を作る入力を含む）と
-            // ランダムな入力の突き合わせでは、`NaN` の段が終点の経路に残ることはなかった。
-            // 残ったときは、壊れた範囲を出さずに範囲全体を 1 つの変更にする。
-            return DiffAlgorithmResult::trivial(len_x, len_y);
-        }
-        let snake = path.and_then(|node| node.snake);
-        let (end_x, end_y) = snake.map_or((0, 0), |s| (s.x + s.length, s.y + s.length));
+    // 段を終えたら、経路の始まり（位置 0）までの間も見る。
+    for step in steps.map(Some).chain([None]) {
+        let snake = match step {
+            Some(None) => {
+                // Monaco では `NaN` の範囲を出してしまう場合。フィクスチャ（`NaN` の段を作る入力を含む）と
+                // ランダムな入力の突き合わせでは、`NaN` の段が終点の経路に残ることはなかった。
+                // 残ったときは、壊れた範囲を出さずに範囲全体を 1 つの変更にする。
+                #[cfg(test)]
+                NAN_ENDS.with(|count| count.set(count.get() + 1));
+                return DiffAlgorithmResult::trivial(len_x, len_y);
+            }
+            Some(Some(snake)) => Some(*snake),
+            None => None,
+        };
+        let (end_x, end_y) = snake.map_or((0, 0), Snake::end);
         if end_x != last_aligning_pos1 || end_y != last_aligning_pos2 {
             result.push(SequenceDiff::new(
                 OffsetRange::new(end_x, last_aligning_pos1),
                 OffsetRange::new(end_y, last_aligning_pos2),
             ));
         }
-        let (Some(node), Some(snake)) = (path, snake) else {
+        let Some(snake) = snake else {
             break;
         };
-        last_aligning_pos1 = snake.x;
-        last_aligning_pos2 = snake.y;
-        path = node.prev.as_deref();
+        (last_aligning_pos1, last_aligning_pos2) = snake.start();
     }
     result.reverse();
     DiffAlgorithmResult {
@@ -306,34 +294,62 @@ fn backtrack(mut path: Option<&SnakePath>, len_x: usize, len_y: usize) -> DiffAl
 
 #[cfg(test)]
 mod tests {
-    use std::rc::Rc;
+    //! 経路の持ち方を変えた実装と、凍結した `Rc` 版（reference.rs）の突き合わせ。
+    //!
+    //! 正しさの基準は Monaco のフィクスチャ（tests/fixtures/diff/algorithms.json、diff/tests.rs）で、
+    //! ここで守るのは経路の層（持ち分の数え方と、表の読み書きの順）だけ。`FastInt32Array` などは
+    //! 両方で共有するので、その誤りはここでは見えない。
 
-    use super::{Snake, SnakePath};
+    use super::{NAN_ENDS, compute, reference};
+    use crate::diff::tests::{NumberSequence, algorithm_sequences};
+    use crate::diff::timeout::Deadline;
+    use crate::diff::{InfiniteTimeout, SystemClock};
 
-    /// 100 万段の経路を捨ててもスタックがあふれない（既定の `Drop` なら再帰であふれる）。
-    /// テストのスレッドのスタック（既定 2 MiB）より小さい 256 KiB のスレッドで確かめる。
+    /// 乱択の入力の形（列 1 の長さ, 列 2 の長さ, 要素の種類の数）。長さが近い組（偶奇のずれと経路の
+    /// 共有が多い）を多めにし、25 個に 1 個は長い入力にする。
+    fn shape(seed: u32) -> (usize, usize, u32) {
+        let mut state = seed.wrapping_mul(0x9e37_79b9) | 1;
+        let mut next = move |bound: u32| {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            state % bound
+        };
+        let limit = if seed.is_multiple_of(25) { 2000 } else { 300 };
+        let len1 = next(limit) as usize;
+        let len2 = match next(3) {
+            0 => len1,
+            1 => len1 + 1,
+            _ => next(limit) as usize,
+        };
+        (len1, len2, 1 + next(4))
+    }
+
+    /// 乱択の入力で、凍結した `Rc` 版と同じ差分を出す。`NaN` の段が終点の経路に残ることもない。
     #[test]
-    fn dropping_a_million_step_path_does_not_overflow_the_stack() {
-        let handle = std::thread::Builder::new()
-            .stack_size(256 * 1024)
-            .spawn(|| {
-                let mut path: Option<Rc<SnakePath>> = None;
-                for i in 0..1_000_000 {
-                    path = Some(Rc::new(SnakePath {
-                        prev: path,
-                        snake: Some(Snake {
-                            x: i,
-                            y: i,
-                            length: 1,
-                        }),
-                    }));
-                }
-                // 途中の段をほかの経路と共有していても、最後まで外せる。
-                let shared = path.as_ref().and_then(|p| p.prev.clone());
-                drop(path);
-                drop(shared);
-            })
-            .expect("スレッドを作れない");
-        handle.join().expect("経路を捨てるスレッドが異常終了した");
+    fn matches_the_frozen_rc_version_on_random_inputs() {
+        // 種の数は SNIPDIFF_MYERS_SEEDS で増やせる（ときどき多めに回すため）。
+        let seeds = std::env::var("SNIPDIFF_MYERS_SEEDS")
+            .ok()
+            .and_then(|seeds| seeds.parse().ok())
+            .unwrap_or(300_u32);
+        let clock = SystemClock::new();
+        for seed in 1..=seeds {
+            let (len1, len2, alphabet) = shape(seed);
+            let (seq1, seq2): (NumberSequence, NumberSequence) =
+                algorithm_sequences(seed, len1, len2, alphabet);
+            let deadline = Deadline::new(0, &InfiniteTimeout, &clock);
+            let actual = compute(&seq1, &seq2, &deadline);
+            let expected = reference::compute(&seq1, &seq2, &deadline);
+            assert_eq!(
+                actual, expected,
+                "seed={seed} len1={len1} len2={len2} alphabet={alphabet}"
+            );
+        }
+        assert_eq!(
+            NAN_ENDS.with(std::cell::Cell::get),
+            0,
+            "NaN の段が終点の経路に残った"
+        );
     }
 }

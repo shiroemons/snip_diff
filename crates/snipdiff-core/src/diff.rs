@@ -11,6 +11,7 @@ mod heuristics;
 mod js;
 mod line_sequence;
 mod myers;
+mod path_pool;
 mod sequence;
 mod slice_sequence;
 #[cfg(test)]

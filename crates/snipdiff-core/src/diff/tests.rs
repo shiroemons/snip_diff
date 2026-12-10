@@ -205,7 +205,7 @@ fn abbreviate(value: &Value) -> String {
 }
 
 /// 試験用の数の列。アルゴリズムは要素の比較だけを使う。
-struct NumberSequence(Vec<u32>);
+pub(super) struct NumberSequence(Vec<u32>);
 
 impl Sequence for NumberSequence {
     fn len(&self) -> usize {
@@ -228,7 +228,7 @@ impl Sequence for NumberSequence {
 }
 
 /// tools/diff-oracle/oracle.mjs の `algorithmSequences` と同じ xorshift32 の列。
-fn algorithm_sequences(
+pub(super) fn algorithm_sequences(
     seed: u32,
     len1: usize,
     len2: usize,
