@@ -1,28 +1,47 @@
 #!/bin/bash
-# 段階 1 の判定の計測（計画書の段階 1、設計書 16 章）。Rust 版と Electron 版を、同じ Mac・同じデータで、
-# 組ごとに交互に測る。
+# 段階 1 の判定の計測（計画書の段階 1、設計書 16 章）。Rust 版と Electron 版を、同じ Mac・同じデータで測る。
+# 2 つのモードがある。
 #
-# 計測の間、アプリのウィンドウが何度も前面に出る。計測中は Mac を操作しない（操作するとアプリが前面から
-# 外れ、その回のログは APP_ACTIVE=0 になる）。APP_ACTIVE=0 になったケースは、そのケースだけを測り直す。
-# 画面をロックするとアプリは前面に出られないので、ロックに気づいたら測り終えたケースだけを集計して止まる
-# （終了コード 4）。1 組 20 分ほど、3 組で 1 時間ほどかかる。
+# 前面のモード（既定）: 時間、操作の 10 秒後の footprint、描画用のメモリの内訳を測る。計測の間、アプリの
+# ウィンドウが何度も前面に出る。計測中は Mac を操作しない（操作するとアプリが前面から外れ、その回のログは
+# APP_ACTIVE=0 になる）。画面をロックするとアプリは前面に出られないので、ロックに気づいたら測り終えた
+# ケースだけを集計して止まる（終了コード 4）。Rust 版は 1 組 12 分ほど、Electron 版は 1 組 9 分ほどかかる。
+# Electron 版は絶対値の比較に使うだけで、組の間のぶれが数 % なので、既定では 1 組目だけ測る。
 #
-# 測り直しはケースごとに行う。各ケースはアプリを起動し直して測るので、ほかのケースと同じ回である必要はない。
-# 組を丸ごと測り直すと、30 ほどのケースのうち 1 つが外れただけで 20 分を捨てることになる。
+# 透明なウィンドウのモード（HIDDEN=1）: ピークのメモリを測る。Rust 版の台本を SNIPDIFF_E2E_HIDDEN=1 で
+# 走らせるので、画面を奪わず、利用者が使っている間にも回せる。前面のウィンドウにだけ乗る描画用のメモリが
+# 乗らないので、アプリのデータの量で判定できる（設計書 16 章）。時間は前面より遅く出るので判定に使わない。
+# Electron 版、起動とアイドルの計測（measure.sh）、.app の大きさは測らない。
+#
+# 外れたケース（ほかのプロセスの負荷が上がった、前面から外れた）は、そのケースだけを測り直す。各ケースは
+# アプリを起動し直して測るので、ほかのケースと同じ回である必要はない。組を丸ごと測り直すと、30 ほどの
+# ケースのうち 1 つが外れただけで 20 分を捨てることになる。
 #
 # 使い方: ELECTRON_APP=<SnipDiff.app> scripts/bench/stage1.sh <出力ディレクトリ>
+#         HIDDEN=1 scripts/bench/stage1.sh <出力ディレクトリ>
 # 環境変数:
-#   ELECTRON_APP    Electron 版の .app（README の「計測の実行」と同じ未署名の arm64 ビルド）
+#   ELECTRON_APP    Electron 版の .app（README の「計測の実行」と同じ未署名の arm64 ビルド）。
+#                   HIDDEN=1 か ELECTRON_ROUNDS=0 なら要らない
 #   BENCH_USERDATA  Electron 版の --user-data-dir。省略時は scripts/bench/ud-electron
 #   ROUNDS          組の数。省略時は 3
+#   ELECTRON_ROUNDS Electron 版を測る組の数（1 組目から）。省略時は 1
+#   HIDDEN          1 なら透明なウィンドウのモード
+#   ONLY            測るケースの名前（空白区切り。paste、hl-top、electron-ops など）。省略時は全部
 #   QUIET           ほかのプロセスの CPU 使用率（ps の %cpu）の合計の上限。省略時は 100（1 コア分）。
 #                   各ケースの前に、これ以下になるまで待つ（最大 20 分）。ケースの後に超えていたら、そのケース
 #                   だけを測り直す（1 ケースにつき最大 3 回。3 回とも外れたら、その組のそのケースは値なし）
 # 前提: scripts/bench/gen-data.sh でデータを作り、winwatch をビルドしてあること（README）。
 #
+# Rust 版のメモリの指標:
+#   FOOTPRINT_NOW_MIB  台本を終えた直後の footprint。前面では描画用のメモリが乗ったり外れたりするので、
+#                      測る瞬間によって大きくぶれる
+#   FOOTPRINT_MIB      前面のモードで、footprint の予算があるケース（hl-top・hl-end・hl-replace）だけ、
+#                      台本を終えた 10 秒後に測る。予算はこの値で判定する
+#   PEAK_MIB           プロセスの生涯のピーク（phys_footprint_peak）。予算は透明なウィンドウのモードの値で判定する
+#
 # 出力（<出力ディレクトリ> の下）:
 #   round<N>/<ケース>.log  各ケースの標準出力。Rust 版は NAME=値 の行、Electron 版は RESULT の行
-#   round<N>/<ケース>.vmmap  Rust 版の footprint を測った直後のメモリの内訳（vmmap -summary）。
+#   round<N>/<ケース>.vmmap  Rust 版の最後に footprint を測った直後のメモリの内訳（vmmap -summary）。
 #                  前面では、レイヤーが画面に出すための描画用のメモリ（owned unmapped (graphics) など）が
 #                  footprint に乗るので、その分とアプリのデータの分を切り分けるために残す
 #   round<N>/load.tsv  ケース・試行ごとの前後の負荷と、捨てた理由
@@ -41,17 +60,26 @@ set -u
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(git -C "$here" rev-parse --show-toplevel)
 out=${1:?出力ディレクトリを指定する}
-: "${ELECTRON_APP:?ELECTRON_APP に Electron 版の .app のパスを指定する}"
 userdata=${BENCH_USERDATA:-$here/ud-electron}
 rounds=${ROUNDS:-3}
+hidden=${HIDDEN:-0}
+only=${ONLY:-}
 quiet=${QUIET:-100}
 data=$here/data
+if [ "$hidden" = 1 ]; then
+  electron_rounds=0
+else
+  electron_rounds=${ELECTRON_ROUNDS:-1}
+fi
 
 for file in left20k.txt right20k.txt replaced20k.txt real20k.js real20k-edited.js other20k.js long-paren.js; do
   [ -f "$data/$file" ] || { echo "$data/$file がない。scripts/bench/gen-data.sh を実行する" >&2; exit 1; }
 done
 [ -x "$here/winwatch" ] || { echo "winwatch がない。README の手順でビルドする" >&2; exit 1; }
-[ -d "$ELECTRON_APP" ] || { echo "ELECTRON_APP が見つからない: $ELECTRON_APP" >&2; exit 1; }
+if [ "$electron_rounds" -gt 0 ]; then
+  : "${ELECTRON_APP:?ELECTRON_APP に Electron 版の .app のパスを指定する}"
+  [ -d "$ELECTRON_APP" ] || { echo "ELECTRON_APP が見つからない: $ELECTRON_APP" >&2; exit 1; }
+fi
 
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
@@ -78,13 +106,15 @@ cat > "$rust_app/Contents/Info.plist" <<'PLIST'
 PLIST
 
 # --- .app の大きさ ---
-printf 'app\tkib\n' > "$out/size.tsv"
-if (cd "$repo" && SNIPDIFF_OUT_DIR="$out/package" scripts/build-app.sh > "$out/package.log" 2>&1); then
-  printf 'rust\t%s\n' "$(du -sk "$out/package/SnipDiff.app" | cut -f1)" >> "$out/size.tsv"
-else
-  echo "配布と同じ組み立てに失敗した（$out/package.log）。Rust 版の大きさは測らない" >&2
+if [ "$hidden" != 1 ]; then
+  printf 'app\tkib\n' > "$out/size.tsv"
+  if (cd "$repo" && SNIPDIFF_OUT_DIR="$out/package" scripts/build-app.sh > "$out/package.log" 2>&1); then
+    printf 'rust\t%s\n' "$(du -sk "$out/package/SnipDiff.app" | cut -f1)" >> "$out/size.tsv"
+  else
+    echo "配布と同じ組み立てに失敗した（$out/package.log）。Rust 版の大きさは測らない" >&2
+  fi
+  [ "$electron_rounds" -gt 0 ] && printf 'electron\t%s\n' "$(du -sk "$ELECTRON_APP" | cut -f1)" >> "$out/size.tsv"
 fi
-printf 'electron\t%s\n' "$(du -sk "$ELECTRON_APP" | cut -f1)" >> "$out/size.tsv"
 
 # --- 負荷の確かめ ---
 others_cpu() {
@@ -99,15 +129,36 @@ wait_quiet() {
 }
 
 # --- 1 ケースを走らせる ---
-# Rust 版を open で起動する（LaunchServices が前面に出す。利用者が使うときと同じ）。
+# footprint を測り、FOOTPRINT_NOW_MIB か FOOTPRINT_MIB（$2）の行を出す。$3 が 1 ならピーク（PEAK_MIB）も出す
+footprint_rows() {
+  footprint -f bytes -p "$1" 2>/dev/null | awk -v name="$2" -v peak="$3" '
+    match($0, /Footprint: [0-9]+ B/) { split(substr($0, RSTART, RLENGTH), a, " "); s += a[2] }
+    /phys_footprint_peak:/ { p += $2 }
+    END {
+      printf "%s=%.1f\n", name, s / 1048576
+      if (peak == 1) printf "PEAK_MIB=%.1f\n", p / 1048576
+    }'
+}
+
+# Rust 版を open で起動する（前面のモードでは LaunchServices が前面に出す。利用者が使うときと同じ）。
 # $1: ログ、残り: アプリに渡す環境変数（NAME=値）
 run_rust() {
   local log=$1; shift
-  local envs=() kv pid
+  local envs=() kv pid settle=0 hold=5000 background=()
   for kv in "$@"; do envs+=(--env "$kv"); done
-  : > "$log"
+  # 透明なウィンドウでも、open が前面に出すとアプリは描画を続け、描画用のメモリが乗る（キー入力の行き先も
+  # 奪う）。-g で背面のまま起動する
+  [ "$hidden" = 1 ] && envs+=(--env SNIPDIFF_E2E_HIDDEN=1) && background=(-g)
+  # footprint の予算があるケース（設計書 16 章）だけ、10 秒後にも測る。描画用のメモリが外れるのを待つ
+  if [ "$hidden" != 1 ]; then
+    case ${log##*/} in
+      rust-hl-top.log | rust-hl-end.log | rust-hl-replace.log) settle=10 ;;
+    esac
+  fi
   # 待つ間に footprint と vmmap -summary（1〜2 秒）を取り終えられるだけ待たせる
-  open -W -n "${envs[@]}" --env SNIPDIFF_HOLD_MS=5000 --stdout "$log" --stderr "$log" "$rust_app" &
+  [ "$settle" -gt 0 ] && hold=$(( (settle + 5) * 1000 ))
+  : > "$log"
+  open -W -n ${background[@]+"${background[@]}"} "${envs[@]}" --env "SNIPDIFF_HOLD_MS=$hold" --stdout "$log" --stderr "$log" "$rust_app" &
   local opener=$!
   # 台本を終えたら（HOLDING=1）、終了を待つ間に footprint とピークを測る。10 分で打ち切る
   for _ in $(seq 1 3000); do
@@ -122,11 +173,16 @@ run_rust() {
       printf 'PIDS_MATCHED=%s\n' "$(printf '%s\n' "$pid" | grep -c .)" >> "$log"
       pid=
     fi
-    [ -n "$pid" ] && footprint -f bytes -p "$pid" 2>/dev/null | awk '
-      match($0, /Footprint: [0-9]+ B/) { split(substr($0, RSTART, RLENGTH), a, " "); s += a[2] }
-      /phys_footprint_peak:/ { p += $2 }
-      END { printf "FOOTPRINT_MIB=%.1f\nPEAK_MIB=%.1f\n", s / 1048576, p / 1048576 }' >> "$log"
-    [ -n "$pid" ] && vmmap -summary "$pid" > "${log%.log}.vmmap" 2>/dev/null
+    if [ -n "$pid" ]; then
+      if [ "$settle" -gt 0 ]; then
+        footprint_rows "$pid" FOOTPRINT_NOW_MIB 0 >> "$log"
+        sleep "$settle"
+        footprint_rows "$pid" FOOTPRINT_MIB 1 >> "$log"
+      else
+        footprint_rows "$pid" FOOTPRINT_NOW_MIB 1 >> "$log"
+      fi
+      vmmap -summary "$pid" > "${log%.log}.vmmap" 2>/dev/null
+    fi
   elif kill -0 "$opener" 2>/dev/null; then
     echo "TIMED_OUT=1" >> "$log"
     pkill -f -- "$rust_exe" 2>/dev/null
@@ -182,12 +238,16 @@ screen_locked() {
 # --- 1 ケース ---
 # $1: ケース名。残りは実行するコマンド。前後の負荷を記録し、後の負荷が高いか、アプリが前面から外れたら、
 # そのケースの出力を discarded-try<M>/ に移して測り直す。
-# 画面がロックされていたら、測り終えたケースだけを集計して止まる（解除を待つと、利用者が使い始めた後に測ることになる）
+# 前面のモードで画面がロックされていたら、測り終えたケースだけを集計して止まる（解除を待つと、利用者が使い
+# 始めた後に測ることになる）。透明なウィンドウのモードは前面に出ないので、ロックも前面の外れも見ない
 step() {
   local name=$1; shift
   local attempt before after reason produced
+  if [ -n "$only" ] && [[ " $only " != *" $name "* ]]; then
+    return 0
+  fi
   for attempt in 1 2 3; do
-    if screen_locked; then
+    if [ "$hidden" != 1 ] && screen_locked; then
       echo "画面がロックされているので止める。測り終えたケースだけを集計する" >&2
       record_round
       summarize
@@ -207,10 +267,12 @@ step() {
     produced=$(find "$dir" -maxdepth 1 -type f -newer "$dir/.case-started" ! -name load.tsv)
     reason=
     [ "$after" -gt "$quiet" ] && reason=load
-    # $produced はスクリプトが作ったファイル名（空白を含まない）なので、分割してよい
-    # shellcheck disable=SC2086
-    [ -n "$produced" ] && grep -qs '^APP_ACTIVE=0' $produced && reason=inactive
-    screen_locked && reason=locked
+    if [ "$hidden" != 1 ]; then
+      # $produced はスクリプトが作ったファイル名（空白を含まない）なので、分割してよい
+      # shellcheck disable=SC2086
+      [ -n "$produced" ] && grep -qs '^APP_ACTIVE=0' $produced && reason=inactive
+      screen_locked && reason=locked
+    fi
     printf '%s\ttry=%s\tcpu_before=%s\tcpu_after=%s\tdiscarded=%s\n' \
       "$name" "$attempt" "$before" "$after" "${reason:--}" >> "$dir/load.tsv"
     [ -z "$reason" ] && return 0
@@ -269,10 +331,13 @@ run_round() {
     r=$(basename "$f" .js)
     step "$r" run_rust "$d/rust-$r.log" SNIPDIFF_E2E=highlight "SNIPDIFF_BENCH_LEFT=$f" "SNIPDIFF_BENCH_RIGHT=$f"
   done
+  # 透明なウィンドウのモードは、ピークのメモリを測る台本だけを回す
+  [ "$hidden" = 1 ] && return 0
   # 起動・アイドル・2 万行の読み込み後（measure.sh。基準と同じ測り方。ウォームアップ 1 回 + 1 回）
   step rust-idle env RESULTS_DIR="$d" SNIPDIFF_PRINT_READY=1 "$here/measure.sh" rust "$rust_app" 1 idle > /dev/null
   step rust-loaded env RESULTS_DIR="$d" SNIPDIFF_PRINT_READY=1 "$here/measure.sh" rust "$rust_app" 1 loaded > /dev/null
   # Electron 版
+  [ "$round" -le "$electron_rounds" ] || return 0
   step electron-idle env RESULTS_DIR="$d" "$here/measure.sh" electron "$ELECTRON_APP" 1 idle \
     "--user-data-dir=$userdata" > /dev/null
   step electron-ops sh -c 'cd "$1" && BENCH_APP="$2" BENCH_USERDATA="$3" BENCH_RUNS=1 \
