@@ -1,13 +1,17 @@
-//! 画面の見た目を確かめるための、ビューの画像の書き出しと外観の切り替え（feature `e2e-driver`）。
+//! 画面の見た目を確かめるための、ビューの画像の書き出し（feature `e2e-driver`）。
 //!
 //! 画面収録の許可を要らなくするため、画面を撮らずにビュー自身に描かせる。
 
 use objc2::rc::Retained;
-use objc2_app_kit::{
-    NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSApplication,
-    NSBitmapImageFileType, NSView,
-};
-use objc2_foundation::{MainThreadMarker, NSData, NSDictionary};
+use objc2_app_kit::{NSBitmapImageFileType, NSView};
+use objc2_foundation::{NSData, NSDictionary};
+
+/// ウィンドウの中身のビューの親（タイトルバーとツールバーを含むウィンドウ全体を描くビュー）。
+pub(crate) fn frame_view(content: &NSView) -> Option<Retained<NSView>> {
+    // SAFETY: superview は親を保持せずに返すが、objc2 は戻り値を retain して `Retained` にする。中身の
+    // ビューの親はウィンドウが持ち続けるので、retain する時点で解放されていない。
+    unsafe { content.superview() }
+}
 
 /// ビューの見えている全体を描かせ、PNG にする。
 pub(crate) fn png_of_view(view: &NSView) -> Option<Retained<NSData>> {
@@ -18,18 +22,4 @@ pub(crate) fn png_of_view(view: &NSView) -> Option<Retained<NSData>> {
     unsafe {
         image.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new())
     }
-}
-
-/// アプリの外観をライトかダークに固定する（システムの設定は変えない）。
-pub(crate) fn set_app_appearance(mtm: MainThreadMarker, dark: bool) {
-    // SAFETY: AppKit が定義する定数の文字列を読むだけ。
-    let name = unsafe {
-        if dark {
-            NSAppearanceNameDarkAqua
-        } else {
-            NSAppearanceNameAqua
-        }
-    };
-    let appearance = NSAppearance::appearanceNamed(name);
-    NSApplication::sharedApplication(mtm).setAppearance(appearance.as_deref());
 }

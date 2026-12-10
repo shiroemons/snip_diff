@@ -14,7 +14,8 @@ use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{AnyThread as _, MainThreadOnly as _, Message as _};
 use objc2_app_kit::{
     NSAutoresizingMaskOptions, NSBorderType, NSLayoutManager, NSPasteboard, NSScrollView,
-    NSSplitView, NSSplitViewDividerStyle, NSTextContainer, NSTextStorage, NSView, NSWindow,
+    NSSplitView, NSSplitViewDividerStyle, NSTextContainer, NSTextInputClient as _, NSTextStorage,
+    NSView, NSWindow,
 };
 use objc2_foundation::{MainThreadMarker, NSPoint, NSRange, NSRect, NSSize, NSString};
 use snipdiff_core::compute::{SideBySideDiff, StageTimings};
@@ -23,9 +24,11 @@ use snipdiff_core::highlight::{
     EditWindow, HighlightRequest, HighlightResult, Language, PaneStyles,
 };
 use snipdiff_core::session::{Command, Defaults, Effect, Session};
+use snipdiff_core::status::{DiffStatus, UPDATING_AFTER};
 use snipdiff_core::text::{self, Eol};
 use snipdiff_core::view::{Side, diff_pane};
 
+use crate::chrome::{INPUT_BAR_HEIGHT, InputBar, SIDES, STATUS_BAR_HEIGHT, StatusBar, Toolbar};
 use crate::colors::Palette;
 use crate::compute::{self, DiffInput};
 use crate::diff_view::{self, Geometry, PaneRender};
@@ -185,6 +188,8 @@ fn configure_text_view(view: &SnipTextView, style: &TextStyle, editable: bool) {
 #[derive(Debug)]
 pub(crate) struct InputPane {
     pub(crate) pane: TextPane,
+    /// 上の細いバー（見出し・改行コード・貼り付け・クリア）。
+    pub(crate) bar: InputBar,
     /// AppKit のデリゲートは弱参照なので、ここで持つ（テキストとレイアウトのデリゲート）。
     _delegate: Retained<InputDelegate>,
     _layout_delegate: Retained<InputLayoutDelegate>,
@@ -222,6 +227,7 @@ impl InputPane {
             .setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
         Self {
             pane,
+            bar: InputBar::new(mtm, side),
             _delegate: delegate,
             _layout_delegate: layout_delegate,
             _scroll_observer: scroll_observer,
@@ -390,6 +396,21 @@ pub(crate) struct WindowController {
     /// 言語・改行コード・表示の設定の正本（設計書 2.2 節）。AppKit を呼ぶ間は借用を持たない。
     session: RefCell<Session>,
     highlight: Highlighting,
+    status_bar: StatusBar,
+    toolbar: Toolbar,
+    /// ステータスバーの状態の材料（設計書 6 章の 4）。
+    diff_status: DiffStatusInputs,
+}
+
+/// ステータスバーの差分の状態を決める材料。
+#[derive(Debug, Default)]
+struct DiffStatusInputs {
+    /// 表示中の差分が時間の上限に当たった粗い結果か。
+    simplified: Cell<bool>,
+    /// 表示中の差分が今の入力より古くなった時刻。古くなければ `None`。
+    stale_since: Cell<Option<Instant>>,
+    /// 「差分を更新中…」を出すかの確かめを予約済みか。
+    check_scheduled: Cell<bool>,
 }
 
 /// ハイライトの状態（設計書 7 章）。
@@ -420,6 +441,15 @@ impl WindowController {
         );
         let palette = Rc::new(Palette::new());
         let colors = Rc::new(StyleColors::default());
+        // 中身はツールバーを除いた大きさで組み立てるので、先に付ける。付けるとタイトルバーがツールバーに
+        // まとまって中身が縦に伸びるので、付ける前の大きさに戻す（段階 1 の計測と同じ中身の大きさにする）。
+        let content_size = window.contentView().map(|content| content.frame().size);
+        let toolbar = Toolbar::new(mtm);
+        toolbar.attach_to(&window);
+        if let Some(size) = content_size {
+            window.setContentSize(size);
+        }
+        let status_bar = StatusBar::new(mtm);
         let controller = Rc::new_cyclic(|this| {
             let before = InputPane::new(mtm, &style, Side::Original, Weak::clone(this), &colors);
             let after = InputPane::new(mtm, &style, Side::Modified, Weak::clone(this), &colors);
@@ -428,10 +458,9 @@ impl WindowController {
             let content = layout(
                 mtm,
                 &window,
-                &before.pane,
-                &after.pane,
-                &original,
-                &modified,
+                [&before, &after],
+                [&original, &modified],
+                &status_bar.view,
             );
             window.setContentView(Some(&content));
             window.makeFirstResponder(Some(&before.pane.view));
@@ -462,12 +491,14 @@ impl WindowController {
                     colors: Rc::clone(&colors),
                     resubmit_scheduled: Cell::new(false),
                 },
+                status_bar,
+                toolbar,
+                diff_status: DiffStatusInputs::default(),
             }
         });
         CURRENT.set(Rc::downgrade(&controller));
-        for side in SIDES {
-            controller.show_eol(side);
-        }
+        controller.show_settings();
+        controller.refresh_status();
         Ok(controller)
     }
 
@@ -508,6 +539,9 @@ impl WindowController {
             }
         };
         self.submitted.set(self.engine.submit(input));
+        self.note_staleness();
+        // 確定した直後は「変換中…」を消す。
+        self.refresh_status();
     }
 
     /// 入力ペインの文字が変わった。`NSTextStorage` が編集を処理している途中に呼ばれるので、
@@ -601,6 +635,98 @@ impl WindowController {
                     crate::diag::log!("まだ実行できない依頼: {effect:?}");
                 }
             }
+        }
+        // メニュー以外（取り消し・バー・ツールバー）から変わった設定も、部品の表示に写す。
+        self.show_settings();
+    }
+
+    /// session の設定を、バー・ステータスバー・ツールバーの部品に写す。
+    fn show_settings(&self) {
+        let session = self.session.borrow();
+        for side in SIDES {
+            self.input_pane(side).bar.show_eol(session.eol(side));
+        }
+        self.status_bar.show_language(session.language());
+        self.toolbar
+            .show_ignore_whitespace(session.options().ignore_whitespace);
+    }
+
+    /// 入力ペインの上のバーで、その側の改行コードを選んだ。取り消せる。
+    pub(crate) fn select_eol(&self, side: Side, eol: Eol) {
+        self.set_eol(side, eol);
+        self.name_undo("改行コードの変更");
+    }
+
+    /// ツールバーの空白無視を切り替える（行頭と行末の空白の違いを無視して計算し直す）。
+    pub(crate) fn toggle_ignore_whitespace(&self) {
+        let on = self.session.borrow().options().ignore_whitespace;
+        self.run(Command::SetIgnoreWhitespace(!on), &[]);
+    }
+
+    /// 入力の変換の状態が変わったかもしれない（変換中は差分に送らない）。
+    pub(crate) fn composition_changed(&self) {
+        self.refresh_status();
+    }
+
+    /// ステータスバーに、差分の統計と状態を写す。
+    fn refresh_status(&self) {
+        let composing = SIDES
+            .into_iter()
+            .any(|side| self.input_pane(side).pane.view.hasMarkedText());
+        let stale_for = self
+            .diff_status
+            .stale_since
+            .get()
+            .map(|since| since.elapsed());
+        self.status_bar.show_status(DiffStatus::new(
+            composing,
+            stale_for,
+            self.diff_status.simplified.get(),
+        ));
+    }
+
+    /// 表示中の差分が今の入力より古くなったかを記録する。古くなったら、`UPDATING_AFTER` の後に
+    /// 「差分を更新中…」を出すかを確かめる。
+    fn note_staleness(&self) {
+        let stale = self.displayed.get() < self.submitted.get();
+        let since = &self.diff_status.stale_since;
+        match (stale, since.get()) {
+            (false, _) => since.set(None),
+            (true, None) => {
+                since.set(Some(Instant::now()));
+                self.schedule_status_check(UPDATING_AFTER);
+            }
+            (true, Some(_)) => {}
+        }
+    }
+
+    fn schedule_status_check(&self, delay: Duration) {
+        if self.diff_status.check_scheduled.replace(true) {
+            return;
+        }
+        let Ok(when) = dispatch2::DispatchTime::try_from(delay) else {
+            return;
+        };
+        let scheduled = DispatchQueue::main().after(when, || {
+            ffi::guarded("差分の状態の確かめ", || {
+                with_current(Self::status_check_due);
+            });
+        });
+        if let Err(error) = scheduled {
+            self.diff_status.check_scheduled.set(false);
+            crate::diag::log!("差分の状態の確かめを予約できなかった: {error:?}");
+        }
+    }
+
+    fn status_check_due(&self) {
+        self.diff_status.check_scheduled.set(false);
+        self.refresh_status();
+        // 確かめを予約した後に古くなり直したなら、その時刻から数え直す。
+        if let Some(since) = self.diff_status.stale_since.get()
+            && let Some(remaining) = UPDATING_AFTER.checked_sub(since.elapsed())
+            && !remaining.is_zero()
+        {
+            self.schedule_status_check(remaining);
         }
     }
 
@@ -802,6 +928,10 @@ impl WindowController {
             return;
         }
         self.displayed.set(generation);
+        // 届いた結果がまだ古くても、古さはここから数え直す。結果が届き続けている間は表示が進んで
+        // いるので、「差分を更新中…」は出さない。
+        self.diff_status.stale_since.set(None);
+        self.note_staleness();
         match result {
             Ok(output) => {
                 let report = self.apply(generation, output);
@@ -818,6 +948,7 @@ impl WindowController {
                     "差分の計算で panic が起きた（世代 {}）: {panic}",
                     generation.0
                 );
+                self.refresh_status();
             }
         }
     }
@@ -828,6 +959,7 @@ impl WindowController {
             original,
             modified,
             model,
+            stats,
             hit_timeout,
             timings,
         } = output;
@@ -855,6 +987,9 @@ impl WindowController {
         self.paint_diff(Side::Modified);
         // 行数やすき間が変わると、同じ y に来る段が左右でずれるので、左に合わせ直す。
         self.sync_scroll(Side::Original);
+        self.diff_status.simplified.set(hit_timeout);
+        self.status_bar.show_stats(Some(stats));
+        self.refresh_status();
         ApplyReport {
             generation,
             core: timings,
@@ -900,6 +1035,23 @@ impl WindowController {
             self.input_pane(side).pane.view.eol(),
             self.diff_pane(side).pane.view.eol(),
         ]
+    }
+
+    pub(crate) const fn status_bar(&self) -> &StatusBar {
+        &self.status_bar
+    }
+
+    pub(crate) const fn toolbar(&self) -> &Toolbar {
+        &self.toolbar
+    }
+
+    /// 今の設定での差分の計算の設定（統計を core で数え直して比べるため）。
+    pub(crate) fn diff_options(&self) -> snipdiff_core::diff::DiffOptions {
+        self.session.borrow().diff_options()
+    }
+
+    pub(crate) fn ignore_whitespace(&self) -> bool {
+        self.session.borrow().options().ignore_whitespace
     }
 
     pub(crate) fn submitted(&self) -> Generation {
@@ -992,35 +1144,86 @@ fn deliver(delivery: Delivery<SideBySideDiff>) {
     });
 }
 
-/// 上下に入力と差分パネル、それぞれの中は左右に Before と After を並べる。
+/// 上下に入力と差分パネル、それぞれの中は左右に Before と After を並べる。入力ペインの上には細いバー、
+/// いちばん下にはステータスバーを置く。
 fn layout(
     mtm: MainThreadMarker,
     window: &NSWindow,
-    before: &TextPane,
-    after: &TextPane,
-    original: &DiffPane,
-    modified: &DiffPane,
+    inputs: [&InputPane; 2],
+    diffs: [&DiffPane; 2],
+    status_bar: &NSView,
 ) -> Retained<NSView> {
     let bounds = window
         .contentView()
         .map_or(NSRect::ZERO, |content| content.bounds());
+    let panels = NSRect::new(
+        NSPoint::new(0.0, STATUS_BAR_HEIGHT),
+        NSSize::new(bounds.size.width, bounds.size.height - STATUS_BAR_HEIGHT),
+    );
 
-    let inputs = side_by_side(mtm, bounds, &before.scroll, &after.scroll);
-    let diffs = side_by_side(mtm, bounds, &original.pane.scroll, &modified.pane.scroll);
+    let [before, after] =
+        inputs.map(|input| with_bar(mtm, panels, &input.bar.view, &input.pane.scroll));
+    let inputs = side_by_side(mtm, panels, &before, &after);
+    let [original, modified] = diffs.map(|diff| &diff.pane.scroll);
+    let diffs = side_by_side(mtm, panels, original, modified);
 
-    let root = NSSplitView::initWithFrame(NSSplitView::alloc(mtm), bounds);
-    root.setVertical(false);
-    root.setDividerStyle(NSSplitViewDividerStyle::Thin);
+    let split = NSSplitView::initWithFrame(NSSplitView::alloc(mtm), panels);
+    split.setVertical(false);
+    split.setDividerStyle(NSSplitViewDividerStyle::Thin);
+    split.setAutoresizingMask(
+        NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable,
+    );
+    split.addSubview(&inputs);
+    split.addSubview(&diffs);
+    split.adjustSubviews();
+    // NSSplitView は上から測るので、差分パネルが初期の高さになる位置に仕切りを置く。
+    let position = panels.size.height - DIFF_PANEL_HEIGHT - split.dividerThickness();
+    split.setPosition_ofDividerAtIndex(position, 0);
+
+    status_bar.setFrame(NSRect::new(
+        NSPoint::ZERO,
+        NSSize::new(bounds.size.width, STATUS_BAR_HEIGHT),
+    ));
+    status_bar.setAutoresizingMask(
+        NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewMaxYMargin,
+    );
+
+    let root = NSView::initWithFrame(NSView::alloc(mtm), bounds);
     root.setAutoresizingMask(
         NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable,
     );
-    root.addSubview(&inputs);
-    root.addSubview(&diffs);
-    root.adjustSubviews();
-    // NSSplitView は上から測るので、差分パネルが初期の高さになる位置に仕切りを置く。
-    let position = bounds.size.height - DIFF_PANEL_HEIGHT - root.dividerThickness();
-    root.setPosition_ofDividerAtIndex(position, 0);
-    Retained::into_super(root)
+    root.addSubview(&split);
+    root.addSubview(status_bar);
+    root
+}
+
+/// `bar` を上に、`content` をその下に重ねた 1 枚のビュー。大きさが変わっても、バーの高さは変えない。
+fn with_bar(
+    mtm: MainThreadMarker,
+    bounds: NSRect,
+    bar: &NSView,
+    content: &NSView,
+) -> Retained<NSView> {
+    let size = bounds.size;
+    let container = NSView::initWithFrame(NSView::alloc(mtm), NSRect::new(NSPoint::ZERO, size));
+    // NSView は下から測るので、上に置くバーは下の余白を伸び縮みさせる。
+    bar.setFrame(NSRect::new(
+        NSPoint::new(0.0, size.height - INPUT_BAR_HEIGHT),
+        NSSize::new(size.width, INPUT_BAR_HEIGHT),
+    ));
+    bar.setAutoresizingMask(
+        NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewMinYMargin,
+    );
+    content.setFrame(NSRect::new(
+        NSPoint::ZERO,
+        NSSize::new(size.width, size.height - INPUT_BAR_HEIGHT),
+    ));
+    content.setAutoresizingMask(
+        NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable,
+    );
+    container.addSubview(bar);
+    container.addSubview(content);
+    container
 }
 
 /// 2 つのビューを左右に半分ずつ並べる。
@@ -1050,10 +1253,7 @@ fn deliver_highlight(result: HighlightResult) {
     });
 }
 
-/// 左右の配列の添字。
-/// 左・右の順の両側。`slot` の添字と同じ並び。
-const SIDES: [Side; 2] = [Side::Original, Side::Modified];
-
+/// 左右の配列の添字（`SIDES` の並びと同じ）。
 const fn slot(side: Side) -> usize {
     match side {
         Side::Original => 0,

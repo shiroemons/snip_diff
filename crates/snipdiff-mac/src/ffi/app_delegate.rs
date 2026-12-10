@@ -4,8 +4,8 @@ use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{DefinedClass as _, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSApplication, NSApplicationDelegate, NSControlStateValueOff, NSControlStateValueOn,
-    NSMenuItem, NSMenuItemValidation,
+    NSApplication, NSApplicationDelegate, NSControl, NSControlStateValueOff, NSControlStateValueOn,
+    NSMenuItem, NSMenuItemValidation, NSPopUpButton, NSToolbarItem, NSToolbarItemValidation,
 };
 use objc2_foundation::{MainThreadMarker, NSNotification, NSObject, NSObjectProtocol};
 
@@ -62,45 +62,96 @@ define_class!(
         }
     }
 
+    // SAFETY: 実装したメソッドのシグネチャは AppKit の宣言と一致している。
+    unsafe impl NSToolbarItemValidation for AppDelegate {
+        /// ツールバーの入替とクリアは、メニューの同じ項目と同じ条件で選べる。
+        #[unsafe(method(validateToolbarItem:))]
+        fn validate_toolbar_item(&self, item: &NSToolbarItem) -> bool {
+            guarded_or("validateToolbarItem:", true, || {
+                item.action()
+                    .is_none_or(|action| app::edit_item_enabled(self.ivars(), action))
+            })
+        }
+    }
+
+    // 以下のメソッドは、メニューの項目・ボタン・ポップアップ・ツールバーの項目からターゲットなしで
+    // 送られる。引数は送り主（id）1 つで戻り値はない。
     impl AppDelegate {
-        // SAFETY: メニューの項目から呼ばれる。引数は送り主（id）1 つで戻り値はない。
+        // SAFETY: 上のとおり。
         #[unsafe(method(selectLanguage:))]
         fn select_language(&self, sender: Option<&AnyObject>) {
             guarded("selectLanguage:", || {
-                let Some(item) = sender.and_then(AnyObject::downcast_ref::<NSMenuItem>) else {
-                    return;
-                };
-                app::select_language(self.ivars(), item.tag());
+                if let Some(tag) = chosen_tag(sender) {
+                    app::select_language(self.ivars(), tag);
+                }
             });
         }
 
-        // SAFETY: メニューの項目から呼ばれる。引数は送り主（id）1 つで戻り値はない。
+        // SAFETY: 上のとおり。
         #[unsafe(method(pasteReplace:))]
         fn paste_replace(&self, _sender: Option<&AnyObject>) {
             guarded("pasteReplace:", || app::paste_replace_focused(self.ivars()));
         }
 
-        // SAFETY: メニューの項目から呼ばれる。引数は送り主（id）1 つで戻り値はない。
+        // SAFETY: 上のとおり。
         #[unsafe(method(pasteReplaceSide:))]
         fn paste_replace_side(&self, sender: Option<&AnyObject>) {
             guarded("pasteReplaceSide:", || {
-                let Some(item) = sender.and_then(AnyObject::downcast_ref::<NSMenuItem>) else {
-                    return;
-                };
-                app::paste_replace_side(self.ivars(), item.tag());
+                if let Some(tag) = own_tag(sender) {
+                    app::paste_replace_side(self.ivars(), tag);
+                }
             });
         }
 
-        // SAFETY: メニューの項目から呼ばれる。引数は送り主（id）1 つで戻り値はない。
+        // SAFETY: 上のとおり。
         #[unsafe(method(clearInputs:))]
         fn clear_inputs(&self, _sender: Option<&AnyObject>) {
             guarded("clearInputs:", || app::clear_inputs(self.ivars()));
         }
 
-        // SAFETY: メニューの項目から呼ばれる。引数は送り主（id）1 つで戻り値はない。
+        // SAFETY: 上のとおり。
+        #[unsafe(method(clearInput:))]
+        fn clear_input(&self, sender: Option<&AnyObject>) {
+            guarded("clearInput:", || {
+                if let Some(tag) = own_tag(sender) {
+                    app::clear_input(self.ivars(), tag);
+                }
+            });
+        }
+
+        // SAFETY: 上のとおり。
         #[unsafe(method(swapInputs:))]
         fn swap_inputs(&self, _sender: Option<&AnyObject>) {
             guarded("swapInputs:", || app::swap_inputs(self.ivars()));
+        }
+
+        // SAFETY: 上のとおり。
+        #[unsafe(method(selectEol:))]
+        fn select_eol(&self, sender: Option<&AnyObject>) {
+            guarded("selectEol:", || {
+                let Some(popup) = sender.and_then(AnyObject::downcast_ref::<NSPopUpButton>) else {
+                    return;
+                };
+                app::select_eol(self.ivars(), popup.tag(), popup.selectedTag());
+            });
+        }
+
+        // SAFETY: 上のとおり。
+        #[unsafe(method(toggleIgnoreWhitespace:))]
+        fn toggle_ignore_whitespace(&self, _sender: Option<&AnyObject>) {
+            guarded("toggleIgnoreWhitespace:", || {
+                app::toggle_ignore_whitespace(self.ivars());
+            });
+        }
+
+        // SAFETY: 上のとおり。
+        #[unsafe(method(selectTheme:))]
+        fn select_theme(&self, sender: Option<&AnyObject>) {
+            guarded("selectTheme:", || {
+                if let Some(tag) = chosen_tag(sender) {
+                    app::select_theme(self.mtm(), tag);
+                }
+            });
         }
 
         // SAFETY: performSelector から呼ばれる。引数は id 1 つで戻り値はない。
@@ -112,6 +163,23 @@ define_class!(
         }
     }
 );
+
+/// 送り主自身のタグ（メニューの項目とボタン）。
+fn own_tag(sender: Option<&AnyObject>) -> Option<isize> {
+    let sender = sender?;
+    if let Some(item) = sender.downcast_ref::<NSMenuItem>() {
+        return Some(item.tag());
+    }
+    sender.downcast_ref::<NSControl>().map(NSControl::tag)
+}
+
+/// 選ばれた項目のタグ。ポップアップは選んだ項目のタグ、メニューの項目は自身のタグ。
+fn chosen_tag(sender: Option<&AnyObject>) -> Option<isize> {
+    match sender?.downcast_ref::<NSPopUpButton>() {
+        Some(popup) => Some(popup.selectedTag()),
+        None => own_tag(sender),
+    }
+}
 
 impl AppDelegate {
     pub(crate) fn new(mtm: MainThreadMarker, state: AppState) -> Retained<Self> {

@@ -164,13 +164,15 @@ pub(crate) fn storage_edited(ivars: &InputIvars, range: NSRange, delta: isize) {
 
 /// 編集が落ち着いたとき（次のランループ）に呼ばれる。変換中でなければ全文を写して知らせる。
 pub(crate) fn edits_settled(ivars: &InputIvars) {
-    // 変換中は送らない。確定すると文字の変更として届くので、そのときに送る。
-    if ivars.view.hasMarkedText() {
-        return;
-    }
     let Some(controller) = ivars.controller.upgrade() else {
         return;
     };
+    // 変換中は送らず、ステータスバーに「変換中…」を出す。確定すると文字の変更として届くので、そのときに
+    // 送る。
+    if ivars.view.hasMarkedText() {
+        controller.composition_changed();
+        return;
+    }
     let units = ffi::appkit::copy_utf16(&ivars.storage.string());
     controller.input_changed(ivars.side, units);
 }

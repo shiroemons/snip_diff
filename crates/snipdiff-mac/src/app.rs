@@ -15,6 +15,7 @@ use objc2_foundation::{MainThreadMarker, NSSize, NSString};
 use snipdiff_core::highlight::Language;
 use snipdiff_core::view::Side;
 
+use crate::chrome;
 use crate::ffi;
 use crate::ffi::sparkle::Updater;
 use crate::updater;
@@ -59,7 +60,6 @@ pub(crate) fn did_finish_launching(state: &AppState, delegate: &ffi::app_delegat
     window.setContentMinSize(NSSize::new(800.0, 600.0));
     // 起動時の白い一瞬を避けるため、外観に合わせた背景色を先に設定する（設計書 5 章）。
     window.setBackgroundColor(Some(&NSColor::windowBackgroundColor()));
-    window.center();
     let controller = match WindowController::new(mtm, window) {
         Ok(controller) => controller,
         Err(error) => {
@@ -69,6 +69,8 @@ pub(crate) fn did_finish_launching(state: &AppState, delegate: &ffi::app_delegat
             return;
         }
     };
+    // ツールバーを付けるとウィンドウの枠の大きさが変わるので、組み立てた後に中央へ置く。
+    controller.window().center();
     cfg_select! {
         feature = "e2e-driver" => {
             let hidden = crate::e2e::hide_window_if_requested(controller.window());
@@ -145,7 +147,7 @@ fn build_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
         NSEventModifierFlags::Control | NSEventModifierFlags::Command,
     );
     edit_menu.addItem(&paste_replace);
-    // 項目のタグを SIDE_TAGS の添字にする。
+    // 項目のタグを chrome::SIDES の添字にする（入力ペインの上のバーの貼り付けと同じ）。
     for (tag, title) in (0..).zip(["Before に貼り付けて置換", "After に貼り付けて置換"])
     {
         let item = menu_item(mtm, title, sel!(pasteReplaceSide:), "");
@@ -158,8 +160,8 @@ fn build_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
 
     let view_menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str("表示"));
     let language_menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str("言語"));
-    // 項目のタグを LANGUAGES の添字にする。アクションはアプリのデリゲートが受ける。
-    for (tag, language) in (0..).zip(LANGUAGES) {
+    // 項目のタグを chrome::LANGUAGES の添字にする。アクションはアプリのデリゲートが受ける。
+    for (tag, language) in (0..).zip(chrome::LANGUAGES) {
         let title = language.map_or("Plain Text", Language::display_name);
         let item = menu_item(mtm, title, sel!(selectLanguage:), "");
         item.setTag(tag);
@@ -174,16 +176,10 @@ fn build_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
     main_menu
 }
 
-/// 表示 > 言語 のメニューに並べる言語。`None` は Plain Text（既定）。
-const LANGUAGES: [Option<Language>; 2] = [None, Some(Language::JavaScript)];
-
-/// 表示 > 言語 の項目が選ばれた。`tag` は項目のタグ（`LANGUAGES` の添字）。
+/// 表示 > 言語 の項目か、ステータスバーの言語が選ばれた。`tag` は `chrome::LANGUAGES` の添字。
 pub(crate) fn select_language(state: &AppState, tag: isize) {
-    let Some(&language) = usize::try_from(tag)
-        .ok()
-        .and_then(|slot| LANGUAGES.get(slot))
-    else {
-        crate::diag::log!("言語のメニューのタグが不正: {tag}");
+    let Some(language) = chrome::item_at(&chrome::LANGUAGES, tag) else {
+        crate::diag::log!("言語のタグが不正: {tag}");
         return;
     };
     if let Some(window) = state.window.get() {
@@ -194,14 +190,8 @@ pub(crate) fn select_language(state: &AppState, tag: isize) {
 /// 表示 > 言語 の項目に、選んでいる言語の印を付ける。項目は常に選べる。
 pub(crate) fn language_checked(state: &AppState, tag: isize) -> bool {
     let current = state.window.get().and_then(|window| window.language());
-    usize::try_from(tag)
-        .ok()
-        .and_then(|slot| LANGUAGES.get(slot))
-        .is_some_and(|&language| language == current)
+    chrome::item_at(&chrome::LANGUAGES, tag).is_some_and(|language| language == current)
 }
-
-/// 編集 > Before / After に貼り付けて置換 の項目のタグの並び。
-const SIDE_TAGS: [Side; 2] = [Side::Original, Side::Modified];
 
 /// 編集 > 貼り付けて置換。キーボードの入力を受けている入力ペインの全文を、利用者のクリップボードの
 /// 文字列で置き換える。
@@ -213,13 +203,9 @@ pub(crate) fn paste_replace_focused(state: &AppState) {
     }
 }
 
-/// 編集 > Before / After に貼り付けて置換。`tag` は項目のタグ（`SIDE_TAGS` の添字）。
+/// 編集 > Before / After に貼り付けて置換か、入力ペインの上の貼り付け。`tag` は `chrome::SIDES` の添字。
 pub(crate) fn paste_replace_side(state: &AppState, tag: isize) {
-    let Some(&side) = usize::try_from(tag)
-        .ok()
-        .and_then(|slot| SIDE_TAGS.get(slot))
-    else {
-        crate::diag::log!("貼り付けて置換のメニューのタグが不正: {tag}");
+    let Some(side) = side_of(tag) else {
         return;
     };
     if let Some(window) = state.window.get() {
@@ -227,11 +213,57 @@ pub(crate) fn paste_replace_side(state: &AppState, tag: isize) {
     }
 }
 
-/// 編集 > クリア。両側を空にする。
+/// 編集 > クリアか、ツールバーのクリア。両側を空にする。
 pub(crate) fn clear_inputs(state: &AppState) {
     if let Some(window) = state.window.get() {
         window.clear(None);
     }
+}
+
+/// 入力ペインの上のクリア。その側だけを空にする。
+pub(crate) fn clear_input(state: &AppState, tag: isize) {
+    let Some(side) = side_of(tag) else {
+        return;
+    };
+    if let Some(window) = state.window.get() {
+        window.clear(Some(side));
+    }
+}
+
+/// 入力ペインの上の改行コードが選ばれた。`side_tag` はポップアップのタグ、`eol_tag` は選んだ項目のタグ。
+pub(crate) fn select_eol(state: &AppState, side_tag: isize, eol_tag: isize) {
+    let (Some(side), Some(eol)) = (side_of(side_tag), chrome::item_at(&chrome::EOLS, eol_tag))
+    else {
+        crate::diag::log!("改行コードのタグが不正: {side_tag}, {eol_tag}");
+        return;
+    };
+    if let Some(window) = state.window.get() {
+        window.select_eol(side, eol);
+    }
+}
+
+/// ツールバーの空白無視。
+pub(crate) fn toggle_ignore_whitespace(state: &AppState) {
+    if let Some(window) = state.window.get() {
+        window.toggle_ignore_whitespace();
+    }
+}
+
+/// ツールバーのテーマ。`tag` は `chrome::THEMES` の添字。
+pub(crate) fn select_theme(mtm: MainThreadMarker, tag: isize) {
+    let Some(theme) = chrome::item_at(&chrome::THEMES, tag) else {
+        crate::diag::log!("テーマのタグが不正: {tag}");
+        return;
+    };
+    ffi::controls::set_app_appearance(mtm, theme.dark());
+}
+
+fn side_of(tag: isize) -> Option<Side> {
+    let side = chrome::item_at(&chrome::SIDES, tag);
+    if side.is_none() {
+        crate::diag::log!("左右のタグが不正: {tag}");
+    }
+    side
 }
 
 /// 編集 > 左右を入れ替え。

@@ -1,0 +1,583 @@
+//! 入力ペインの上のバー・ステータスバー・ツールバー（設計書 9 章）。
+//!
+//! 部品のアクションはターゲットなしで送り、メニューと同じくアプリのデリゲートが受ける。部品の表示は、
+//! ウィンドウが session と差分の結果から写す。
+
+use std::cell::Cell;
+
+use objc2::rc::Retained;
+use objc2::runtime::Sel;
+use objc2::{MainThreadOnly as _, sel};
+use objc2_app_kit::{
+    NSAutoresizingMaskOptions, NSBezelStyle, NSBox, NSBoxType, NSButton, NSButtonType,
+    NSCellImagePosition, NSColor, NSControl, NSControlSize, NSControlStateValueOff,
+    NSControlStateValueOn, NSFont, NSImage, NSPopUpButton, NSProgressIndicator,
+    NSProgressIndicatorStyle, NSTextField, NSToolbar, NSToolbarDisplayMode, NSToolbarItem, NSView,
+    NSWindow,
+};
+use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize, NSString};
+use snipdiff_core::compute::DiffStats;
+use snipdiff_core::highlight::Language;
+use snipdiff_core::status::DiffStatus;
+use snipdiff_core::text::Eol;
+use snipdiff_core::view::Side;
+
+use crate::colors;
+use crate::ffi;
+use crate::ffi::toolbar::ToolbarDelegate;
+
+pub(crate) const INPUT_BAR_HEIGHT: f64 = 28.0;
+pub(crate) const STATUS_BAR_HEIGHT: f64 = 24.0;
+/// バーの端と部品の間。
+const PADDING: f64 = 8.0;
+/// 部品どうしの間。
+const GAP: f64 = 6.0;
+/// アイコンだけのボタンの大きさ。
+const ICON_BUTTON: NSSize = NSSize::new(24.0, 22.0);
+
+/// 表示 > 言語 のメニューとステータスバーに並べる言語。`None` は Plain Text（既定）。タグはこの添字。
+pub(crate) const LANGUAGES: [Option<Language>; 2] = [None, Some(Language::JavaScript)];
+/// 入力ペインの上のバーと、編集メニューの Before / After の項目のタグの並び。
+pub(crate) const SIDES: [Side; 2] = [Side::Original, Side::Modified];
+/// 改行コードのポップアップの項目の並び。タグはこの添字。
+pub(crate) const EOLS: [Eol; 2] = [Eol::Lf, Eol::Crlf];
+/// テーマのポップアップの項目の並び。タグはこの添字。
+pub(crate) const THEMES: [Theme; 3] = [Theme::System, Theme::Light, Theme::Dark];
+
+/// アプリの外観。設定ファイル（段階 3）までは保存せず、起動のたびにシステムに戻る。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Theme {
+    System,
+    Light,
+    Dark,
+}
+
+impl Theme {
+    const fn title(self) -> &'static str {
+        match self {
+            Self::System => "システム",
+            Self::Light => "ライト",
+            Self::Dark => "ダーク",
+        }
+    }
+
+    /// ダークにするか。`None` はシステムの設定に従う。
+    pub(crate) const fn dark(self) -> Option<bool> {
+        match self {
+            Self::System => None,
+            Self::Light => Some(false),
+            Self::Dark => Some(true),
+        }
+    }
+}
+
+/// 並び `items` の中の `value` のタグ（添字）。
+pub(crate) fn tag_of<T: PartialEq>(items: &[T], value: &T) -> isize {
+    (0..)
+        .zip(items)
+        .find_map(|(tag, item)| (item == value).then_some(tag))
+        .unwrap_or(-1)
+}
+
+/// タグ（添字）の項目。範囲の外なら `None`。
+pub(crate) fn item_at<T: Copy>(items: &[T], tag: isize) -> Option<T> {
+    usize::try_from(tag)
+        .ok()
+        .and_then(|slot| items.get(slot))
+        .copied()
+}
+
+const fn side_title(side: Side) -> &'static str {
+    match side {
+        Side::Original => "Before",
+        Side::Modified => "After",
+    }
+}
+
+const fn eol_title(eol: Eol) -> &'static str {
+    match eol {
+        Eol::Lf => "LF",
+        Eol::Crlf => "CRLF",
+    }
+}
+
+/// 入力ペインの上の細いバー: 見出し・改行コード・貼り付け（全文を置換）・クリア（片側）。
+#[derive(Debug)]
+pub(crate) struct InputBar {
+    pub(crate) view: Retained<NSView>,
+    eol: Retained<NSPopUpButton>,
+    #[cfg_attr(
+        not(feature = "e2e-driver"),
+        expect(dead_code, reason = "e2e の台本でだけ押す")
+    )]
+    clear: Retained<NSButton>,
+    #[cfg_attr(
+        not(feature = "e2e-driver"),
+        expect(dead_code, reason = "e2e の台本でだけ送り先を確かめる")
+    )]
+    paste: Retained<NSButton>,
+}
+
+impl InputBar {
+    pub(crate) fn new(mtm: MainThreadMarker, side: Side) -> Self {
+        let view = bar_view(mtm, INPUT_BAR_HEIGHT);
+        let width = view.frame().size.width;
+        let tag = tag_of(&SIDES, &side);
+        let title = side_title(side);
+
+        let heading = label(mtm, title);
+        heading.setFont(Some(&NSFont::boldSystemFontOfSize(
+            NSFont::smallSystemFontSize(),
+        )));
+        place_left(&view, &heading, PADDING);
+
+        let clear = icon_button(
+            mtm,
+            "trash",
+            &format!("{title} をクリア"),
+            sel!(clearInput:),
+            tag,
+        );
+        let paste = icon_button(
+            mtm,
+            "doc.on.clipboard",
+            &format!("{title} をクリップボードの文字列で置き換え"),
+            sel!(pasteReplaceSide:),
+            tag,
+        );
+        let eol = popup(mtm, EOLS.map(eol_title), sel!(selectEol:), tag);
+        eol.setToolTip(Some(&NSString::from_str(&format!(
+            "{title} の改行コード（コピーするときの改行）"
+        ))));
+        let mut right = width - PADDING;
+        let controls: [&NSControl; 3] = [&clear, &paste, &eol];
+        for control in controls {
+            right = place_right(&view, control, right) - GAP;
+        }
+        Self {
+            view,
+            eol,
+            clear,
+            paste,
+        }
+    }
+
+    pub(crate) fn show_eol(&self, eol: Eol) {
+        self.eol.selectItemWithTag(tag_of(&EOLS, &eol));
+    }
+}
+
+/// 差分パネルの下のステータスバー: 統計と状態（左）、言語（右）。
+#[derive(Debug)]
+pub(crate) struct StatusBar {
+    pub(crate) view: Retained<NSView>,
+    added: Retained<NSTextField>,
+    removed: Retained<NSTextField>,
+    hunks: Retained<NSTextField>,
+    spinner: Retained<NSProgressIndicator>,
+    /// インジケータを回しているか（回していないときは描かれないが、場所は詰める）。
+    spinning: Cell<bool>,
+    /// 出している統計と状態。同じなら書き直さない（状態は打つたびに確かめるので、AppKit を呼ぶのを省く）。
+    shown_stats: Cell<Option<DiffStats>>,
+    shown_status: Cell<DiffStatus>,
+    status: Retained<NSTextField>,
+    language: Retained<NSPopUpButton>,
+}
+
+impl StatusBar {
+    pub(crate) fn new(mtm: MainThreadMarker) -> Self {
+        let view = bar_view(mtm, STATUS_BAR_HEIGHT);
+        let size = view.frame().size;
+
+        // 上の差分パネルとの区切り線。
+        let separator = NSBox::initWithFrame(
+            NSBox::alloc(mtm),
+            NSRect::new(
+                NSPoint::new(0.0, size.height - 1.0),
+                NSSize::new(size.width, 1.0),
+            ),
+        );
+        separator.setBoxType(NSBoxType::Separator);
+        separator.setAutoresizingMask(
+            NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewMinYMargin,
+        );
+        view.addSubview(&separator);
+
+        // 数字の幅をそろえ、打つたびに統計の位置が揺れないようにする。
+        let digits = NSFont::monospacedDigitSystemFontOfSize_weight(
+            NSFont::smallSystemFontSize(),
+            ffi::controls::font_weight_regular(),
+        );
+        let stat = |color: &NSColor| {
+            let field = label(mtm, "");
+            field.setFont(Some(&digits));
+            field.setTextColor(Some(color));
+            field.setHidden(true);
+            view.addSubview(&field);
+            field
+        };
+        let added = stat(&colors::stat_added());
+        let removed = stat(&colors::stat_removed());
+        let hunks = stat(&NSColor::secondaryLabelColor());
+
+        let spinner = NSProgressIndicator::initWithFrame(
+            NSProgressIndicator::alloc(mtm),
+            NSRect::new(NSPoint::ZERO, NSSize::new(12.0, 12.0)),
+        );
+        spinner.setStyle(NSProgressIndicatorStyle::Spinning);
+        spinner.setControlSize(NSControlSize::Small);
+        spinner.setDisplayedWhenStopped(false);
+        view.addSubview(&spinner);
+
+        let status = label(mtm, "");
+        status.setTextColor(Some(&NSColor::secondaryLabelColor()));
+        status.setHidden(true);
+        view.addSubview(&status);
+
+        let language = popup(
+            mtm,
+            LANGUAGES.map(|language| language.map_or("Plain Text", Language::display_name)),
+            sel!(selectLanguage:),
+            0,
+        );
+        language.setToolTip(Some(&NSString::from_str("言語")));
+        place_right(&view, &language, size.width - PADDING);
+
+        let bar = Self {
+            view,
+            added,
+            removed,
+            hunks,
+            spinner,
+            spinning: Cell::new(false),
+            shown_stats: Cell::new(None),
+            shown_status: Cell::new(DiffStatus::UpToDate),
+            status,
+            language,
+        };
+        bar.arrange();
+        bar
+    }
+
+    /// 差分の統計を出す。`None`（まだ差分がない）なら隠す。
+    pub(crate) fn show_stats(&self, stats: Option<DiffStats>) {
+        if self.shown_stats.replace(stats) == stats {
+            return;
+        }
+        let fields = [&self.added, &self.removed, &self.hunks];
+        match stats {
+            Some(DiffStats {
+                added,
+                removed,
+                hunks,
+            }) => {
+                let texts = [
+                    format!("+{added}"),
+                    format!("-{removed}"),
+                    format!("{hunks} hunks"),
+                ];
+                for (field, text) in fields.into_iter().zip(texts) {
+                    field.setStringValue(&NSString::from_str(&text));
+                    field.setHidden(false);
+                }
+            }
+            None => {
+                for field in fields {
+                    field.setHidden(true);
+                }
+            }
+        }
+        self.arrange();
+    }
+
+    pub(crate) fn show_status(&self, status: DiffStatus) {
+        if self.shown_status.replace(status) == status {
+            return;
+        }
+        let (text, tooltip) = match status {
+            DiffStatus::Composing => (Some("変換中…"), None),
+            DiffStatus::Updating => (Some("差分を更新中…"), None),
+            DiffStatus::Simplified => (
+                Some("簡易表示"),
+                Some("大きな入力のため、変更範囲をまとめて表示しています"),
+            ),
+            DiffStatus::UpToDate => (None, None),
+        };
+        self.status
+            .setStringValue(&NSString::from_str(text.unwrap_or_default()));
+        self.status.setHidden(text.is_none());
+        self.status
+            .setToolTip(tooltip.map(NSString::from_str).as_deref());
+        let spinning = status == DiffStatus::Updating;
+        if self.spinning.replace(spinning) != spinning {
+            ffi::controls::set_spinning(&self.spinner, spinning);
+        }
+        self.arrange();
+    }
+
+    pub(crate) fn show_language(&self, language: Option<Language>) {
+        self.language
+            .selectItemWithTag(tag_of(&LANGUAGES, &language));
+    }
+
+    /// 左の部品を、見えているものだけ詰めて並べる（文字の幅が変わるたびに呼ぶ）。
+    fn arrange(&self) {
+        let mut left = PADDING;
+        for field in [&self.added, &self.removed, &self.hunks] {
+            if !field.isHidden() {
+                left = place_at(&self.view, field, left) + GAP;
+            }
+        }
+        if !self.status.isHidden() {
+            left += GAP;
+            if self.spinning.get() {
+                left = center_at(&self.view, &self.spinner, left) + GAP / 2.0;
+            }
+            place_at(&self.view, &self.status, left);
+        }
+    }
+
+    #[cfg(feature = "e2e-driver")]
+    pub(crate) fn texts(&self) -> StatusTexts {
+        let visible =
+            |field: &NSTextField| (!field.isHidden()).then(|| field.stringValue().to_string());
+        StatusTexts {
+            stats: [&self.added, &self.removed, &self.hunks].map(|field| visible(field)),
+            status: visible(&self.status),
+            language: self
+                .language
+                .titleOfSelectedItem()
+                .map(|title| title.to_string()),
+        }
+    }
+
+    #[cfg(feature = "e2e-driver")]
+    pub(crate) fn language_popup(&self) -> &NSPopUpButton {
+        &self.language
+    }
+}
+
+/// e2e の台本が確かめる、ステータスバーの見えている文字。
+#[cfg(feature = "e2e-driver")]
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct StatusTexts {
+    pub(crate) stats: [Option<String>; 3],
+    pub(crate) status: Option<String>,
+    /// 言語のポップアップで選んでいる項目の名前。
+    pub(crate) language: Option<String>,
+}
+
+#[cfg(feature = "e2e-driver")]
+impl InputBar {
+    pub(crate) fn eol_popup(&self) -> &NSPopUpButton {
+        &self.eol
+    }
+
+    pub(crate) fn paste_button(&self) -> &NSButton {
+        &self.paste
+    }
+
+    pub(crate) fn clear_button(&self) -> &NSButton {
+        &self.clear
+    }
+}
+
+/// ウィンドウのツールバー: テーマ・空白無視・入替・クリア。
+///
+/// 折り返しのトグルは、折り返しのレイアウト（段階 2 の後半）ができてから足す。
+#[derive(Debug)]
+pub(crate) struct Toolbar {
+    object: Retained<NSToolbar>,
+    /// `NSToolbar` のデリゲートは弱参照なので、ウィンドウと一緒に持ち続ける。
+    _delegate: Retained<ToolbarDelegate>,
+    ignore_whitespace: Retained<NSButton>,
+}
+
+impl Toolbar {
+    pub(crate) fn new(mtm: MainThreadMarker) -> Self {
+        let theme = popup(mtm, THEMES.map(Theme::title), sel!(selectTheme:), 0);
+        theme.setToolTip(Some(&NSString::from_str("テーマ")));
+        let theme_item = toolbar_item(mtm, "theme", "テーマ");
+        theme_item.setView(Some(&theme));
+
+        let ignore_whitespace = NSButton::initWithFrame(
+            NSButton::alloc(mtm),
+            NSRect::new(NSPoint::ZERO, NSSize::new(32.0, 24.0)),
+        );
+        ignore_whitespace.setButtonType(NSButtonType::PushOnPushOff);
+        ignore_whitespace.setBezelStyle(NSBezelStyle::Toolbar);
+        ignore_whitespace.setImage(symbol("space", "空白の違いを無視").as_deref());
+        ignore_whitespace.setImagePosition(NSCellImagePosition::ImageOnly);
+        ignore_whitespace.setToolTip(Some(&NSString::from_str("行頭と行末の空白の違いを無視")));
+        ffi::controls::send_to_responder_chain(&ignore_whitespace, sel!(toggleIgnoreWhitespace:));
+        let ignore_item = toolbar_item(mtm, "ignoreWhitespace", "空白無視");
+        ignore_item.setView(Some(&ignore_whitespace));
+
+        let swap_item = toolbar_item(mtm, "swap", "入れ替え");
+        swap_item.setImage(symbol("arrow.left.arrow.right", "左右を入れ替え").as_deref());
+        swap_item.setToolTip(Some(&NSString::from_str("左右を入れ替え（⇧⌘K）")));
+        swap_item.setBordered(true);
+        ffi::controls::send_item_to_responder_chain(&swap_item, sel!(swapInputs:));
+
+        let clear_item = toolbar_item(mtm, "clear", "クリア");
+        clear_item.setImage(symbol("trash", "クリア").as_deref());
+        clear_item.setToolTip(Some(&NSString::from_str("両側をクリア（⌘K）")));
+        clear_item.setBordered(true);
+        ffi::controls::send_item_to_responder_chain(&clear_item, sel!(clearInputs:));
+
+        let delegate =
+            ToolbarDelegate::new(mtm, vec![theme_item, ignore_item, swap_item, clear_item]);
+        let toolbar = NSToolbar::initWithIdentifier(
+            NSToolbar::alloc(mtm),
+            &NSString::from_str("SnipDiffToolbar"),
+        );
+        toolbar.setDisplayMode(NSToolbarDisplayMode::IconOnly);
+        toolbar.setAllowsUserCustomization(false);
+        toolbar.setDelegate(Some(objc2::runtime::ProtocolObject::from_ref(&*delegate)));
+        Self {
+            object: toolbar,
+            _delegate: delegate,
+            ignore_whitespace,
+        }
+    }
+
+    /// ウィンドウに付ける。ウィンドウの中身の大きさはツールバーを除いた分になる。
+    pub(crate) fn attach_to(&self, window: &NSWindow) {
+        window.setToolbar(Some(&self.object));
+    }
+
+    pub(crate) fn show_ignore_whitespace(&self, on: bool) {
+        self.ignore_whitespace.setState(if on {
+            NSControlStateValueOn
+        } else {
+            NSControlStateValueOff
+        });
+    }
+
+    #[cfg(feature = "e2e-driver")]
+    pub(crate) fn ignore_whitespace_button(&self) -> &NSButton {
+        &self.ignore_whitespace
+    }
+}
+
+/// 横に伸びるバーの土台。幅は仮の値で、ウィンドウに置いたときに自動で伸び縮みする。
+fn bar_view(mtm: MainThreadMarker, height: f64) -> Retained<NSView> {
+    let view = NSView::initWithFrame(
+        NSView::alloc(mtm),
+        NSRect::new(NSPoint::ZERO, NSSize::new(600.0, height)),
+    );
+    view.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
+    view
+}
+
+fn label(mtm: MainThreadMarker, text: &str) -> Retained<NSTextField> {
+    let field = NSTextField::labelWithString(&NSString::from_str(text), mtm);
+    field.setFont(Some(&NSFont::systemFontOfSize(
+        NSFont::smallSystemFontSize(),
+    )));
+    field
+}
+
+fn symbol(name: &str, description: &str) -> Option<Retained<NSImage>> {
+    let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(
+        &NSString::from_str(name),
+        Some(&NSString::from_str(description)),
+    );
+    if image.is_none() {
+        crate::diag::log!("SF Symbol が見つからない: {name}");
+    }
+    image
+}
+
+/// アイコンだけのボタン。説明はアクセシビリティの名前とツールチップに使う。
+fn icon_button(
+    mtm: MainThreadMarker,
+    name: &str,
+    description: &str,
+    action: Sel,
+    tag: isize,
+) -> Retained<NSButton> {
+    let button = NSButton::initWithFrame(
+        NSButton::alloc(mtm),
+        NSRect::new(NSPoint::ZERO, ICON_BUTTON),
+    );
+    button.setImage(symbol(name, description).as_deref());
+    button.setImagePosition(NSCellImagePosition::ImageOnly);
+    button.setBordered(false);
+    button.setToolTip(Some(&NSString::from_str(description)));
+    button.setTag(tag);
+    ffi::controls::send_to_responder_chain(&button, action);
+    button
+}
+
+/// 選ぶと `action` を送るポップアップ。項目のタグは `titles` の添字、ポップアップ自身のタグは `tag`。
+fn popup<const N: usize>(
+    mtm: MainThreadMarker,
+    titles: [&str; N],
+    action: Sel,
+    tag: isize,
+) -> Retained<NSPopUpButton> {
+    let popup =
+        NSPopUpButton::initWithFrame_pullsDown(NSPopUpButton::alloc(mtm), NSRect::ZERO, false);
+    popup.setControlSize(NSControlSize::Small);
+    popup.setFont(Some(&NSFont::systemFontOfSize(
+        NSFont::smallSystemFontSize(),
+    )));
+    for (item_tag, title) in (0..).zip(titles) {
+        popup.addItemWithTitle(&NSString::from_str(title));
+        if let Some(item) = popup.lastItem() {
+            item.setTag(item_tag);
+        }
+    }
+    popup.setTag(tag);
+    popup.sizeToFit();
+    ffi::controls::send_to_responder_chain(&popup, action);
+    popup
+}
+
+fn toolbar_item(mtm: MainThreadMarker, identifier: &str, title: &str) -> Retained<NSToolbarItem> {
+    let item = NSToolbarItem::initWithItemIdentifier(
+        NSToolbarItem::alloc(mtm),
+        &NSString::from_str(identifier),
+    );
+    let title = NSString::from_str(title);
+    item.setLabel(&title);
+    item.setPaletteLabel(&title);
+    item
+}
+
+/// 縦の中央に置く y。
+fn centered_y(bar: &NSView, height: f64) -> f64 {
+    ((bar.frame().size.height - height) / 2.0).round()
+}
+
+/// 左端を `x` にして置き、右端を返す。左に固定し、バーの幅が変わっても動かない。
+fn place_at(bar: &NSView, control: &NSControl, x: f64) -> f64 {
+    control.sizeToFit();
+    let size = control.frame().size;
+    control.setFrameOrigin(NSPoint::new(x, centered_y(bar, size.height)));
+    control.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMaxXMargin);
+    x + size.width
+}
+
+fn place_left(bar: &NSView, control: &NSControl, x: f64) {
+    place_at(bar, control, x);
+    bar.addSubview(control);
+}
+
+/// 右端を `right` にして置き、左端を返す。右に固定し、バーの幅が変わると一緒に動く。
+fn place_right(bar: &NSView, control: &NSControl, right: f64) -> f64 {
+    let size = control.frame().size;
+    let x = right - size.width;
+    control.setFrameOrigin(NSPoint::new(x, centered_y(bar, size.height)));
+    control.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin);
+    bar.addSubview(control);
+    x
+}
+
+/// インジケータを左端 `x` に置き、右端を返す。
+fn center_at(bar: &NSView, view: &NSView, x: f64) -> f64 {
+    let size = view.frame().size;
+    view.setFrameOrigin(NSPoint::new(x, centered_y(bar, size.height)));
+    x + size.width
+}

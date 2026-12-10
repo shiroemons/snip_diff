@@ -8,6 +8,7 @@ pub(crate) mod app_delegate;
 pub(crate) mod appkit;
 pub(crate) mod apply;
 pub(crate) mod color;
+pub(crate) mod controls;
 pub(crate) mod diff_layout;
 #[cfg(feature = "e2e-driver")]
 pub(crate) mod ime;
@@ -20,6 +21,7 @@ pub(crate) mod pasteboard;
 pub(crate) mod snapshot;
 pub(crate) mod sparkle;
 pub(crate) mod text_view;
+pub(crate) mod toolbar;
 pub(crate) mod undo;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};

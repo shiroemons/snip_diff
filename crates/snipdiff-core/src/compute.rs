@@ -7,7 +7,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::diff::{DiffOptions, Timeout, compute_lines_diff};
+use crate::diff::{DetailedLineRangeMapping, DiffOptions, Timeout, compute_lines_diff};
 use crate::engine::Cancelled;
 use crate::text::LineIndex;
 use crate::view::{SideBySideModel, project_side_by_side};
@@ -43,9 +43,34 @@ pub struct SideBySideDiff {
     pub original: SideText,
     pub modified: SideText,
     pub model: SideBySideModel,
+    pub stats: DiffStats,
     /// 時間の上限に当たって、範囲をまとめた粗い結果か（「簡易表示」）。
     pub hit_timeout: bool,
     pub timings: StageTimings,
+}
+
+/// ステータスバーの統計（+N / -N / N hunks）。差分の結果から数え、保存しない（設計書 2.1 節）。
+///
+/// 行を書き換えた変更は、削除と追加の両方に数える（git の --stat と同じ）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DiffStats {
+    /// 右にだけある行の数。
+    pub added: u32,
+    /// 左にだけある行の数。
+    pub removed: u32,
+    /// 変更のまとまりの数。
+    pub hunks: u32,
+}
+
+impl DiffStats {
+    #[must_use]
+    pub fn new(changes: &[DetailedLineRangeMapping]) -> Self {
+        changes.iter().fold(Self::default(), |stats, change| Self {
+            added: stats.added + change.modified.len(),
+            removed: stats.removed + change.original.len(),
+            hunks: stats.hunks + 1,
+        })
+    }
 }
 
 /// 左右のテキスト（LF に正規化した UTF-16）から、行の索引・差分・Side by Side の射影を作る。
@@ -86,6 +111,7 @@ pub fn compute_side_by_side(
             index: modified_index,
         },
         model,
+        stats: DiffStats::new(&diff.changes),
         hit_timeout: diff.hit_timeout,
         timings: StageTimings {
             index: indexed - started,
@@ -162,6 +188,46 @@ mod tests {
 
         assert!(Arc::ptr_eq(&result.original.text, &original));
         assert!(Arc::ptr_eq(&result.modified.text, &modified));
+    }
+
+    fn stats_of(original: &str, modified: &str) -> DiffStats {
+        compute_side_by_side(utf16(original), utf16(modified), &OPTIONS, &InfiniteTimeout)
+            .expect("取り消していないのに結果がない")
+            .stats
+    }
+
+    #[test]
+    fn stats_count_a_rewritten_line_as_both_added_and_removed() {
+        // 2 行目の書き換えと、末尾の 1 行の追加の 2 か所。
+        let stats = stats_of("a\nb\nc\nd\n", "a\nB\nc\nd\ne\n");
+
+        assert_eq!(
+            stats,
+            DiffStats {
+                added: 2,
+                removed: 1,
+                hunks: 2,
+            }
+        );
+    }
+
+    #[test]
+    fn stats_count_lines_of_a_multi_line_hunk() {
+        let stats = stats_of("a\nb\nc\nd\ne\n", "a\ne\n");
+
+        assert_eq!(
+            stats,
+            DiffStats {
+                added: 0,
+                removed: 3,
+                hunks: 1,
+            }
+        );
+    }
+
+    #[test]
+    fn identical_texts_have_no_stats() {
+        assert_eq!(stats_of("a\nb\n", "a\nb\n"), DiffStats::default());
     }
 
     #[test]

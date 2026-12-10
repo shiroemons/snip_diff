@@ -66,6 +66,11 @@ features = [
     "NSApplication",
     "NSAttributedString",
     "NSBezierPath",
+    # ステータスバーの上の区切り線。
+    "NSBox",
+    # 入力ペインの上のバーとツールバーのボタン（設計書 9 章）。
+    "NSButton",
+    "NSButtonCell",
     # メニューの項目の印（setState と NSControlStateValueOn）。
     "NSCell",
     "NSClipView",
@@ -78,23 +83,37 @@ features = [
     "NSFontDescriptor",
     "NSGraphics",
     "NSGraphicsContext",
+    # ボタンの SF Symbols。
+    "NSImage",
     "NSLayoutManager",
     "NSMenu",
     "NSMenuItem",
+    # ポップアップの選択肢（NSPopUpButtonCell の親クラス）。
+    "NSMenuItemCell",
     "NSParagraphStyle",
     "NSPasteboard",
+    # 改行コード・言語・テーマを選ぶポップアップ。
+    "NSPopUpButton",
+    "NSPopUpButtonCell",
+    # ステータスバーの「差分を更新中…」のインジケータ。
+    "NSProgressIndicator",
     "NSResponder",
     "NSRunningApplication",
     "NSScrollView",
     "NSSplitView",
     "NSText",
     "NSTextContainer",
+    # バーの見出しとステータスバーの文字。
+    "NSTextField",
     "NSTextInputClient",
     # 全文を置き換える前に、変換中の文字をインプットメソッドに確定させる（discardMarkedText）。
     "NSTextInputContext",
     "NSTextLayoutManager",
     "NSTextStorage",
     "NSTextView",
+    "NSToolbar",
+    "NSToolbarItem",
+    "NSUserInterfaceValidation",
     "NSView",
     "NSWindow",
 ]

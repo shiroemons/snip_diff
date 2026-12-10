@@ -85,6 +85,19 @@ impl Palette {
     }
 }
 
+/// ステータスバーの追加の行数の文字色（ライト, ダーク）。現行の index.css の `--diff-add-text`。
+const STAT_ADDED: (Rgba, Rgba) = (Rgba::hex(0x1163_29ff), Rgba::hex(0x3fb9_50ff));
+/// ステータスバーの削除の行数の文字色（ライト, ダーク）。現行の index.css の `--diff-del-text`。
+const STAT_REMOVED: (Rgba, Rgba) = (Rgba::hex(0x8207_1eff), Rgba::hex(0xf851_49ff));
+
+pub(crate) fn stat_added() -> Retained<NSColor> {
+    ffi::color::dynamic_color(STAT_ADDED.0, STAT_ADDED.1)
+}
+
+pub(crate) fn stat_removed() -> Retained<NSColor> {
+    ffi::color::dynamic_color(STAT_REMOVED.0, STAT_REMOVED.1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -136,5 +149,18 @@ mod tests {
         for (role, light, dark) in expected {
             assert_eq!(palette(role), (light, dark), "{role:?} の色が違う");
         }
+    }
+
+    #[test]
+    fn 統計の色は現行の_css_と同じ() {
+        // 出典: 現行の app/renderer/styles/index.css の --diff-add-text と --diff-del-text。
+        assert_eq!(
+            STAT_ADDED,
+            (rgba(0x11, 0x63, 0x29, 0xff), rgba(0x3f, 0xb9, 0x50, 0xff))
+        );
+        assert_eq!(
+            STAT_REMOVED,
+            (rgba(0x82, 0x07, 0x1e, 0xff), rgba(0xf8, 0x51, 0x49, 0xff))
+        );
     }
 }

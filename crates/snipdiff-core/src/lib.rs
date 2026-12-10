@@ -18,5 +18,6 @@ pub mod diff;
 pub mod engine;
 pub mod highlight;
 pub mod session;
+pub mod status;
 pub mod text;
 pub mod view;

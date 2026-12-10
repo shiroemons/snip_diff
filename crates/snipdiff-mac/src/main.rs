@@ -5,6 +5,7 @@
 //! （設計書 14 章）。
 
 mod app;
+mod chrome;
 mod colors;
 mod compute;
 mod diag;
