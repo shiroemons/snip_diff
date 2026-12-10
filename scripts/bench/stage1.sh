@@ -9,14 +9,14 @@
 # Electron 版は絶対値の比較に使うだけで、組の間のぶれが数 % なので、既定では 1 組目だけ測る。
 #
 # 透明なウィンドウのモード（HIDDEN=1）: ピークのメモリを測る。Rust 版の台本を SNIPDIFF_E2E_HIDDEN=1 で
-# 走らせるので、画面を奪わず、利用者が使っている間にも回せる。前面のウィンドウにだけ乗る描画用のメモリ
-# （owned unmapped (graphics)）が乗らないので、アプリのデータの量に近い値で判定できる（設計書 16 章）。時間は
-# 前面より遅く出るので判定に使わない。
+# 走らせるので、画面を奪わず、利用者が使っている間にも回せる。前面のウィンドウに乗る描画用のメモリ
+# （owned unmapped (graphics)）がほとんどの回で乗らないので、アプリのデータの量に近い値で判定できる
+# （設計書 16 章）。時間は前面より遅く出るので判定に使わない。
 # Electron 版、起動とアイドルの計測（measure.sh）、.app の大きさは測らない。
 #
-# 外れたケース（ほかのプロセスの負荷が上がった、前面から外れた）は、そのケースだけを測り直す。各ケースは
-# アプリを起動し直して測るので、ほかのケースと同じ回である必要はない。組を丸ごと測り直すと、30 ほどの
-# ケースのうち 1 つが外れただけで 20 分を捨てることになる。
+# 外れたケース（ほかのプロセスの負荷が上がった、前面から外れた、透明なウィンドウに描画用のメモリが
+# 乗った）は、そのケースだけを測り直す。各ケースはアプリを起動し直して測るので、ほかのケースと同じ回で
+# ある必要はない。組を丸ごと測り直すと、30 ほどのケースのうち 1 つが外れただけで 20 分を捨てることになる。
 #
 # 使い方: ELECTRON_APP=<SnipDiff.app> scripts/bench/stage1.sh <出力ディレクトリ>
 #         HIDDEN=1 scripts/bench/stage1.sh <出力ディレクトリ>
@@ -279,6 +279,11 @@ step() {
       # shellcheck disable=SC2086
       [ -n "$produced" ] && grep -qs '^APP_ACTIVE=0' $produced && reason=inactive
       screen_locked && reason=locked
+    else
+      # 透明なウィンドウでも、まれに描画用のメモリが乗る（26 ケース中 3 ケースで約 118 MiB）。
+      # ピークは描画用のメモリを除いて判定するので、最後の vmmap に乗っていた回は測り直す
+      # shellcheck disable=SC2086
+      [ -n "$produced" ] && awk '/^owned unmapped \(graphics\)/ && $6 != "0K" { found = 1 } END { exit !found }' $produced && reason=graphics
     fi
     printf '%s\ttry=%s\tcpu_before=%s\tcpu_after=%s\tdiscarded=%s\n' \
       "$name" "$attempt" "$before" "$after" "${reason:--}" >> "$dir/load.tsv"
