@@ -57,7 +57,7 @@ pub(crate) enum Theme {
 }
 
 impl Theme {
-    const fn title(self) -> &'static str {
+    pub(crate) const fn title(self) -> &'static str {
         match self {
             Self::System => "システム",
             Self::Light => "ライト",
@@ -563,6 +563,7 @@ pub(crate) struct Toolbar {
     object: Retained<NSToolbar>,
     /// `NSToolbar` のデリゲートは弱参照なので、ウィンドウと一緒に持ち続ける。
     _delegate: Retained<ToolbarDelegate>,
+    theme: Retained<NSPopUpButton>,
     ignore_whitespace: Retained<NSButton>,
     word_wrap: Retained<NSButton>,
 }
@@ -621,9 +622,20 @@ impl Toolbar {
         Self {
             object: toolbar,
             _delegate: delegate,
+            theme,
             ignore_whitespace,
             word_wrap,
         }
+    }
+
+    /// テーマのポップアップに、`tag`（`THEMES` の添字）の項目を選んだ状態で出す。
+    pub(crate) fn show_theme(&self, tag: isize) {
+        self.theme.selectItemWithTag(tag);
+    }
+
+    #[cfg(feature = "e2e-driver")]
+    pub(crate) fn theme_popup(&self) -> &NSPopUpButton {
+        &self.theme
     }
 
     /// ウィンドウに付ける。ウィンドウの中身の大きさはツールバーを除いた分になる。

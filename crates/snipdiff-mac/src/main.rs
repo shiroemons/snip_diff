@@ -23,6 +23,7 @@ mod gutter;
 mod highlight;
 mod input;
 mod overview;
+mod shortcuts;
 mod text_style;
 mod unicode;
 mod updater;

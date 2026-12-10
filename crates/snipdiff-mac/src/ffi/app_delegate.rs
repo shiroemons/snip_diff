@@ -70,6 +70,15 @@ define_class!(
                     });
                     return true;
                 }
+                // 表示 > テーマ は、選んでいるテーマに印を付ける。どれも選べる。
+                if action == sel!(selectTheme:) {
+                    item.setState(if app::theme_checked(self.ivars(), item.tag()) {
+                        NSControlStateValueOn
+                    } else {
+                        NSControlStateValueOff
+                    });
+                    return true;
+                }
                 // 表示 > Compact は、Compact で表示しているなら印を付ける。
                 if action == sel!(toggleCompact:) {
                     item.setState(if app::compact_checked(self.ivars()) {
@@ -282,8 +291,34 @@ define_class!(
         fn select_theme(&self, sender: Option<&AnyObject>) {
             guarded("selectTheme:", || {
                 if let Some(tag) = chosen_tag(sender) {
-                    app::select_theme(self.mtm(), tag);
+                    app::select_theme(self.ivars(), self.mtm(), tag);
                 }
+            });
+        }
+
+        // SAFETY: 上のとおり。
+        #[unsafe(method(focusPane:))]
+        fn focus_pane(&self, sender: Option<&AnyObject>) {
+            guarded("focusPane:", || {
+                if let Some(tag) = own_tag(sender) {
+                    app::focus_pane(self.ivars(), tag);
+                }
+            });
+        }
+
+        // SAFETY: 上のとおり。
+        #[unsafe(method(checkForUpdates:))]
+        fn check_for_updates(&self, _sender: Option<&AnyObject>) {
+            guarded("checkForUpdates:", || {
+                app::check_for_updates(self.ivars());
+            });
+        }
+
+        // SAFETY: 上のとおり。
+        #[unsafe(method(showShortcuts:))]
+        fn show_shortcuts(&self, _sender: Option<&AnyObject>) {
+            guarded("showShortcuts:", || {
+                app::show_shortcuts(self.mtm());
             });
         }
 

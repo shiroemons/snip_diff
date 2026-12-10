@@ -421,6 +421,8 @@ pub(super) enum MenuKey {
     UnshiftedPlus,
     CommandMinus,
     CommandZero,
+    /// ⌥⌘1〜⌥⌘3（ウィンドウメニューの移動）。値は数字。
+    OptionCommandDigit(u8),
 }
 
 impl MenuKey {
@@ -452,6 +454,19 @@ impl MenuKey {
             }
             Self::CommandMinus => (u32::from('-'), MINUS, command),
             Self::CommandZero => (u32::from('0'), ZERO, command),
+            Self::OptionCommandDigit(digit) => {
+                // US 配列の 1〜3 のキーコード（kVK_ANSI_1〜kVK_ANSI_3）。
+                const DIGIT_CODES: [u16; 3] = [0x12, 0x13, 0x14];
+                let code = DIGIT_CODES
+                    .get(usize::from(digit.saturating_sub(1)))
+                    .copied()
+                    .unwrap_or(0x12);
+                (
+                    u32::from(b'0' + digit),
+                    code,
+                    NSEventModifierFlags::Option | command,
+                )
+            }
         }
     }
 }
@@ -577,7 +592,7 @@ fn expect_panel(controller: &WindowController, expected: PanelLayout) -> Result<
 }
 
 /// 直前に押したキーを、メインメニューが受けたか。
-fn expect_key_handled() -> Result<(), String> {
+pub(super) fn expect_key_handled() -> Result<(), String> {
     if KEY_HANDLED.get() == Some(true) {
         Ok(())
     } else {

@@ -1,6 +1,6 @@
 //! アプリの起動と、ウィンドウ・メニューの組み立て。
 
-use std::cell::OnceCell;
+use std::cell::{Cell, OnceCell};
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -17,11 +17,12 @@ use snipdiff_core::highlight::Language;
 use snipdiff_core::session::ViewMode;
 use snipdiff_core::view::{Direction, Side};
 
-use crate::chrome;
+use crate::chrome::{self, Theme};
 use crate::ffi;
 use crate::ffi::sparkle::Updater;
+use crate::shortcuts;
 use crate::updater;
-use crate::window::{PanelLayout, WindowController};
+use crate::window::{FocusTarget, PanelLayout, WindowController};
 
 /// `AppDelegate` が持つ状態。踏み台（`ffi/app_delegate.rs`）から渡される。
 pub(crate) struct AppState {
@@ -29,6 +30,8 @@ pub(crate) struct AppState {
     window: OnceCell<Rc<WindowController>>,
     /// アプリの終了まで持つ。drop すると更新のスケジュールが止まる。
     updater: OnceCell<Updater>,
+    /// 選んでいるテーマ。表示メニューとツールバーのポップアップの両方から変わるので、アプリが持つ。
+    theme: Cell<Theme>,
 }
 
 impl AppState {
@@ -37,6 +40,7 @@ impl AppState {
             started,
             window: OnceCell::new(),
             updater: OnceCell::new(),
+            theme: Cell::new(Theme::System),
         }
     }
 }
@@ -124,13 +128,58 @@ fn activate(mtm: MainThreadMarker) {
     }
 }
 
+/// メインメニュー（設計書 9 章）。設定…（⌘,）は段階 3 の設定ウィンドウ、ヘルプの「このバージョンの
+/// 変更点」は段階 3 の初回案内と一緒に足す。
 fn build_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
     let main_menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str(""));
+    let app = NSApplication::sharedApplication(mtm);
+    for menu in [
+        app_menu(mtm, &app),
+        edit_menu(mtm),
+        view_menu(mtm),
+        window_menu(mtm, &app),
+        help_menu(mtm, &app),
+    ] {
+        add_submenu(mtm, &main_menu, &menu);
+    }
+    main_menu
+}
 
+/// SnipDiff のメニュー。
+fn app_menu(mtm: MainThreadMarker, app: &NSApplication) -> Retained<NSMenu> {
     let app_menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str("SnipDiff"));
+    // About は NSApplication の標準のパネル。版と著作権は Info.plist から読む。
+    app_menu.addItem(&menu_item(
+        mtm,
+        "SnipDiff について",
+        sel!(orderFrontStandardAboutPanel:),
+        "",
+    ));
+    // Sparkle を読み込めたときだけ選べる（開発中の実行と台本のビルドには Sparkle がない）。
+    app_menu.addItem(&menu_item(mtm, "更新を確認…", sel!(checkForUpdates:), ""));
+    app_menu.addItem(&NSMenuItem::separatorItem(mtm));
+    let services = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str("サービス"));
+    add_submenu(mtm, &app_menu, &services);
+    app.setServicesMenu(Some(&services));
+    app_menu.addItem(&NSMenuItem::separatorItem(mtm));
+    app_menu.addItem(&menu_item(mtm, "SnipDiff を非表示", sel!(hide:), "h"));
+    let hide_others = menu_item(mtm, "ほかを非表示", sel!(hideOtherApplications:), "h");
+    hide_others
+        .setKeyEquivalentModifierMask(NSEventModifierFlags::Option | NSEventModifierFlags::Command);
+    app_menu.addItem(&hide_others);
+    app_menu.addItem(&menu_item(
+        mtm,
+        "すべてを表示",
+        sel!(unhideAllApplications:),
+        "",
+    ));
+    app_menu.addItem(&NSMenuItem::separatorItem(mtm));
     app_menu.addItem(&menu_item(mtm, "SnipDiff を終了", sel!(terminate:), "q"));
-    add_submenu(mtm, &main_menu, &app_menu);
+    app_menu
+}
 
+/// 編集メニュー。
+fn edit_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
     // 標準のセレクタを nil ターゲット（ファーストレスポンダ）へ送る。
     // NSTextView がそのまま受け取るので、コピー・ペースト・取り消しが動く。
     let edit_menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str("編集"));
@@ -144,14 +193,6 @@ fn build_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
     edit_menu.addItem(&menu_item(mtm, "すべてを選択", sel!(selectAll:), "a"));
     edit_menu.addItem(&NSMenuItem::separatorItem(mtm));
     add_find(mtm, &edit_menu);
-    // キーボードの利用者がマウスを置かずに説明を読むための項目（設計書 8 章）。入力ペインと差分ペインの
-    // テキストビュー（SnipTextView）が受ける。キーは割り当てない（標準の操作と重ならないキーがない）。
-    edit_menu.addItem(&menu_item(
-        mtm,
-        "カーソル位置の文字の説明を表示",
-        sel!(showCharacterDescription:),
-        "",
-    ));
     // 以下はアプリのデリゲートが受ける（設計書 9 章）。
     edit_menu.addItem(&NSMenuItem::separatorItem(mtm));
     let paste_replace = menu_item(mtm, "貼り付けて置換", sel!(pasteReplace:), "v");
@@ -168,8 +209,11 @@ fn build_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
     }
     edit_menu.addItem(&menu_item(mtm, "クリア", sel!(clearInputs:), "k"));
     edit_menu.addItem(&menu_item(mtm, "左右を入れ替え", sel!(swapInputs:), "K"));
-    add_submenu(mtm, &main_menu, &edit_menu);
+    edit_menu
+}
 
+/// 表示メニュー。
+fn view_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
     let view_menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str("表示"));
     add_view_modes(mtm, &view_menu);
     view_menu.addItem(&menu_item(mtm, "Compact", sel!(toggleCompact:), "3"));
@@ -182,10 +226,15 @@ fn build_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
         item.setTag(tag);
         language_menu.addItem(&item);
     }
-    let language_item = NSMenuItem::new(mtm);
-    language_item.setTitle(&NSString::from_str("言語"));
-    language_item.setSubmenu(Some(&language_menu));
-    view_menu.addItem(&language_item);
+    add_submenu(mtm, &view_menu, &language_menu);
+    let theme_menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str("テーマ"));
+    // 項目のタグを chrome::THEMES の添字にする（ツールバーのポップアップと同じ）。
+    for (tag, theme) in (0..).zip(chrome::THEMES) {
+        let item = menu_item(mtm, theme.title(), sel!(selectTheme:), "");
+        item.setTag(tag);
+        theme_menu.addItem(&item);
+    }
+    add_submenu(mtm, &view_menu, &theme_menu);
     view_menu.addItem(&NSMenuItem::separatorItem(mtm));
     add_font_size(mtm, &view_menu);
     view_menu.addItem(&NSMenuItem::separatorItem(mtm));
@@ -206,9 +255,98 @@ fn build_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
         sel!(toggleDiffMaximized:),
         "",
     ));
-    add_submenu(mtm, &main_menu, &view_menu);
+    view_menu.addItem(&NSMenuItem::separatorItem(mtm));
+    // キーボードの利用者がマウスを置かずに説明を読むための項目（設計書 8 章）。入力ペインと差分ペインの
+    // テキストビュー（SnipTextView）が受ける。キーは割り当てない（標準の操作と重ならないキーがない）。
+    view_menu.addItem(&menu_item(
+        mtm,
+        "カーソル位置の文字の説明を表示",
+        sel!(showCharacterDescription:),
+        "",
+    ));
+    view_menu.addItem(&NSMenuItem::separatorItem(mtm));
+    // ウィンドウが受ける標準のアクション。キーは macOS の標準の ⌃⌘F。
+    let full_screen = menu_item(mtm, "フルスクリーンにする", sel!(toggleFullScreen:), "f");
+    full_screen.setKeyEquivalentModifierMask(
+        NSEventModifierFlags::Control | NSEventModifierFlags::Command,
+    );
+    view_menu.addItem(&full_screen);
+    view_menu
+}
 
-    main_menu
+/// ウィンドウメニュー。
+fn window_menu(mtm: MainThreadMarker, app: &NSApplication) -> Retained<NSMenu> {
+    let window_menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str("ウィンドウ"));
+    window_menu.addItem(&menu_item(mtm, "しまう", sel!(performMiniaturize:), "m"));
+    window_menu.addItem(&menu_item(mtm, "拡大／縮小", sel!(performZoom:), ""));
+    window_menu.addItem(&NSMenuItem::separatorItem(mtm));
+    add_focus_targets(mtm, &window_menu);
+    window_menu.addItem(&NSMenuItem::separatorItem(mtm));
+    window_menu.addItem(&menu_item(
+        mtm,
+        "すべてを手前に移動",
+        sel!(arrangeInFront:),
+        "",
+    ));
+    // AppKit がウィンドウの一覧を足す。
+    app.setWindowsMenu(Some(&window_menu));
+    window_menu
+}
+
+/// ヘルプメニュー。
+fn help_menu(mtm: MainThreadMarker, app: &NSApplication) -> Retained<NSMenu> {
+    let help_menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str("ヘルプ"));
+    help_menu.addItem(&menu_item(
+        mtm,
+        "キーボードショートカット一覧",
+        sel!(showShortcuts:),
+        "",
+    ));
+    // AppKit がメニューの項目の検索欄を足す。
+    app.setHelpMenu(Some(&help_menu));
+    help_menu
+}
+
+/// ウィンドウ > Before へ移動 / After へ移動 / 差分へ移動（タグの順）。
+const FOCUS_TARGETS: [(&str, FocusTarget, &str); 3] = [
+    ("Before へ移動", FocusTarget::Input(Side::Original), "1"),
+    ("After へ移動", FocusTarget::Input(Side::Modified), "2"),
+    ("差分へ移動", FocusTarget::Diff, "3"),
+];
+
+/// ウィンドウ > Before へ移動 / After へ移動 / 差分へ移動。キーは ⌥⌘1 / ⌥⌘2 / ⌥⌘3（⌘1〜⌘3 は表示の形）。
+fn add_focus_targets(mtm: MainThreadMarker, menu: &NSMenu) {
+    for (tag, (title, _, key)) in (0..).zip(FOCUS_TARGETS) {
+        let item = menu_item(mtm, title, sel!(focusPane:), key);
+        item.setKeyEquivalentModifierMask(
+            NSEventModifierFlags::Option | NSEventModifierFlags::Command,
+        );
+        item.setTag(tag);
+        menu.addItem(&item);
+    }
+}
+
+/// ウィンドウ > Before へ移動 / After へ移動 / 差分へ移動。`tag` は `FOCUS_TARGETS` の添字。
+pub(crate) fn focus_pane(state: &AppState, tag: isize) {
+    let Some((_, target, _)) = chrome::item_at(&FOCUS_TARGETS, tag) else {
+        crate::diag::log!("移動先のタグが不正: {tag}");
+        return;
+    };
+    if let Some(window) = state.window.get() {
+        window.focus_pane(target);
+    }
+}
+
+/// SnipDiff > 更新を確認…。
+pub(crate) fn check_for_updates(state: &AppState) {
+    if let Some(updater) = state.updater.get() {
+        updater.check_now();
+    }
+}
+
+/// ヘルプ > キーボードショートカット一覧。
+pub(crate) fn show_shortcuts(mtm: MainThreadMarker) {
+    shortcuts::show(mtm);
 }
 
 /// 表示の形の項目（タグの順）。キーは現行と同じ ⌘1 / ⌘2。
@@ -453,13 +591,23 @@ pub(crate) fn toggle_word_wrap(state: &AppState) {
     }
 }
 
-/// ツールバーのテーマ。`tag` は `chrome::THEMES` の添字。
-pub(crate) fn select_theme(mtm: MainThreadMarker, tag: isize) {
+/// 表示 > テーマ の項目か、ツールバーのテーマ。`tag` は `chrome::THEMES` の添字。
+pub(crate) fn select_theme(state: &AppState, mtm: MainThreadMarker, tag: isize) {
     let Some(theme) = chrome::item_at(&chrome::THEMES, tag) else {
         crate::diag::log!("テーマのタグが不正: {tag}");
         return;
     };
+    state.theme.set(theme);
     ffi::controls::set_app_appearance(mtm, theme.dark());
+    // メニューから選んだときに、ツールバーのポップアップの表示を合わせる。
+    if let Some(window) = state.window.get() {
+        window.show_theme(tag);
+    }
+}
+
+/// 表示 > テーマ の項目に、選んでいるテーマの印を付ける。
+pub(crate) fn theme_checked(state: &AppState, tag: isize) -> bool {
+    chrome::item_at(&chrome::THEMES, tag) == Some(state.theme.get())
 }
 
 fn side_of(tag: isize) -> Option<Side> {
@@ -483,6 +631,9 @@ pub(crate) fn swap_inputs(state: &AppState) {
 /// あるときだけ選べる（何も変わらない操作を取り消しに積まない）。次の変更 / 前の変更は、表示中の差分に
 /// 変更があるときだけ選べる。文字の大きさは、変わらないとき（端の大きさ・標準のとき）は選べない。
 pub(crate) fn item_enabled(state: &AppState, action: Sel) -> bool {
+    if action == sel!(checkForUpdates:) {
+        return state.updater.get().is_some_and(Updater::can_check);
+    }
     let Some(window) = state.window.get() else {
         return false;
     };
@@ -539,6 +690,8 @@ fn add_find(mtm: MainThreadMarker, menu: &NSMenu) {
 
 fn add_submenu(mtm: MainThreadMarker, parent: &NSMenu, submenu: &NSMenu) {
     let item = NSMenuItem::new(mtm);
+    // メニューの中のサブメニュー（言語・テーマ・サービス）は、項目の名前がそのまま見出しになる。
+    item.setTitle(&submenu.title());
     item.setSubmenu(Some(submenu));
     parent.addItem(&item);
 }

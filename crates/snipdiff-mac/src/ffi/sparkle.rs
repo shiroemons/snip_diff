@@ -2,7 +2,8 @@
 //!
 //! build.rs も rpath も使わないので、cargo run やテスト（バンドルなし）は Sparkle なしで動く。
 //! `extern_class!` はメソッドの署名のずれを型で検出できない。Sparkle を上げるたびに、
-//! 署名済みの .app で読み込みと `startUpdater` を確かめ直す（scripts/fetch-sparkle.sh の版を上げるとき）。
+//! 署名済みの .app で、読み込み・`startUpdater`・更新を確認…（`checkForUpdates:`）を確かめ直す
+//! （scripts/fetch-sparkle.sh の版を上げるとき）。読み込みの時点でも、使うセレクタに応答するかを調べる。
 
 use objc2::rc::{Allocated, Retained};
 use objc2::runtime::{AnyClass, AnyObject, NSObject};
@@ -33,6 +34,9 @@ impl SPUStandardUpdaterController {
 
         #[unsafe(method(updater))]
         unsafe fn updater(&self) -> Retained<SPUUpdater>;
+
+        #[unsafe(method(checkForUpdates:))]
+        unsafe fn check_for_updates(&self, sender: Option<&AnyObject>);
     );
 }
 
@@ -48,6 +52,9 @@ impl SPUUpdater {
     extern_methods!(
         #[unsafe(method(setAutomaticallyChecksForUpdates:))]
         unsafe fn set_automatically_checks_for_updates(&self, value: bool);
+
+        #[unsafe(method(canCheckForUpdates))]
+        unsafe fn can_check_for_updates(&self) -> bool;
     );
 }
 
@@ -56,10 +63,25 @@ impl SPUUpdater {
 /// 更新のスケジュールとウィンドウはコントローラーが持つので、drop すると更新が止まる。
 /// 持ち主を型で決めておくことで、うっかり手放すことを防ぐ。
 #[derive(Debug)]
-pub(crate) struct Updater(
-    #[expect(dead_code, reason = "保持するだけで、中身は読まない")]
-    Retained<SPUStandardUpdaterController>,
-);
+pub(crate) struct Updater(Retained<SPUStandardUpdaterController>);
+
+impl Updater {
+    /// SnipDiff > 更新を確認…。Sparkle の標準の画面で、今すぐ確認する。
+    pub(crate) fn check_now(&self) {
+        // SAFETY: checkForUpdates: は SPUStandardUpdaterController.h の IBAction と一致し（引数は
+        // nullable な id 1 つ）、メインスレッドで呼ぶ（MainThreadOnly の型が保証する）。
+        unsafe { self.0.check_for_updates(None) };
+    }
+
+    /// 今すぐの確認を始められるか（確認の途中や、更新の画面を出している間は始められない）。
+    pub(crate) fn can_check(&self) -> bool {
+        // SAFETY: updater の型は SPUStandardUpdaterController.h の宣言と一致し、コントローラーが
+        // 生きている間有効。
+        let updater = unsafe { self.0.updater() };
+        // SAFETY: canCheckForUpdates の型は SPUUpdater.h の宣言（読み取り専用の BOOL）と一致する。
+        unsafe { updater.can_check_for_updates() }
+    }
+}
 
 /// Sparkle.framework を読み込み、更新を始める。
 ///
@@ -83,8 +105,17 @@ pub(crate) fn load_and_start(
     let class = AnyClass::get(c"SPUStandardUpdaterController")
         .ok_or("SPUStandardUpdaterController が登録されていない")?;
     // 型の宣言と実物のずれ（別のクラスを掴んでいる）を早めに検出する。
-    if !class.responds_to(objc2::sel!(startUpdater)) {
-        return Err("SPUStandardUpdaterController に startUpdater がない".to_owned());
+    for selector in [objc2::sel!(startUpdater), objc2::sel!(checkForUpdates:)] {
+        if !class.responds_to(selector) {
+            return Err(format!(
+                "SPUStandardUpdaterController に {} がない",
+                selector.name().to_string_lossy()
+            ));
+        }
+    }
+    let updater_class = AnyClass::get(c"SPUUpdater").ok_or("SPUUpdater が登録されていない")?;
+    if !updater_class.responds_to(objc2::sel!(canCheckForUpdates)) {
+        return Err("SPUUpdater に canCheckForUpdates がない".to_owned());
     }
 
     // SAFETY: 宣言したセレクタの型は Sparkle 2.10 のヘッダ（SPUStandardUpdaterController.h）と

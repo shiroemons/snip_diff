@@ -40,6 +40,20 @@ pub(crate) fn new_window(mtm: MainThreadMarker, size: NSSize) -> Retained<NSWind
     window
 }
 
+/// タイトル付きで、閉じる・大きさを変えられるパネルを作る（キーボードショートカット一覧）。
+pub(crate) fn new_titled_panel(mtm: MainThreadMarker, size: NSSize) -> Retained<NSPanel> {
+    let panel = NSPanel::initWithContentRect_styleMask_backing_defer(
+        NSPanel::alloc(mtm),
+        NSRect::new(NSPoint::ZERO, size),
+        NSWindowStyleMask::Titled | NSWindowStyleMask::Closable | NSWindowStyleMask::Resizable,
+        NSBackingStoreType::Buffered,
+        false,
+    );
+    // SAFETY: 閉じたときに AppKit 側で解放されると、Retained と二重解放になるため止める。
+    unsafe { panel.setReleasedWhenClosed(false) };
+    panel
+}
+
 /// 枠がなく、出してもアプリを前面にしないパネルを作る（文字の説明の浮き窓）。
 pub(crate) fn new_floating_panel(mtm: MainThreadMarker) -> Retained<NSPanel> {
     let panel = NSPanel::initWithContentRect_styleMask_backing_defer(
@@ -168,6 +182,15 @@ pub(crate) fn text_attributes(
         offset.as_ref(),
     ];
     NSDictionary::from_slices(&keys, &values)
+}
+
+/// テキストビューの文字列を、属性付きの文字列で置き換える（読み取り専用の一覧の表示）。
+pub(crate) fn set_attributed_text(view: &NSTextView, text: &NSAttributedString) {
+    // SAFETY: textStorage はテキストビューが持つストレージを返し、ビューが生きている間は有効。
+    // ストレージの差し替えはメインスレッドで行う（NSTextView は MainThreadOnly）。
+    if let Some(storage) = unsafe { view.textStorage() } {
+        storage.setAttributedString(text);
+    }
 }
 
 /// 入力の属性を固定する（`typingAttributes` の設定）。

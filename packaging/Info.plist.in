@@ -39,6 +39,9 @@
     <string>@MIN_MACOS@</string>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <!-- SnipDiff について（標準の About パネル）に出す。LICENSE の著作権表示と同じ。 -->
+    <key>NSHumanReadableCopyright</key>
+    <string>Copyright © 2025 shiroemons</string>
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
     <key>SUFeedURL</key>

@@ -1206,6 +1206,43 @@ impl WindowController {
         }
     }
 
+    /// ツールバーのテーマのポップアップに、`tag`（`chrome::THEMES` の添字）の項目を選んだ状態で出す。
+    pub(crate) fn show_theme(&self, tag: isize) {
+        self.toolbar.show_theme(tag);
+    }
+
+    /// ウィンドウ > Before へ移動 / After へ移動 / 差分へ移動（設計書 9 章）。移る先のペインを畳んで
+    /// いれば元の高さに戻してから、キーボードの入力を移す。カーソルの位置は変えない。
+    pub(crate) fn focus_pane(&self, target: FocusTarget) {
+        let (collapsed, view) = match target {
+            FocusTarget::Input(side) => {
+                (PanelLayout::DiffMaximized, &self.input_pane(side).pane.view)
+            }
+            FocusTarget::Diff => (
+                PanelLayout::DiffMinimized,
+                &self.diff_pane(self.diff_focus_side()).pane.view,
+            ),
+        };
+        if self.panel_layout() == collapsed {
+            self.restore_panels();
+        }
+        self.window.makeFirstResponder(Some(view));
+    }
+
+    /// 「差分へ移動」で入力を移す差分ペイン。差分ペインにいればそのまま、左右に並べているなら入力
+    /// ペインと同じ側、それ以外は右（変更後。Unified で残る側）。
+    fn diff_focus_side(&self) -> Side {
+        if let Some(side) = self.focused_diff() {
+            return side;
+        }
+        let side_by_side = !self.original.pane.scroll.isHidden();
+        if side_by_side && self.focused_input() == Some(Side::Original) {
+            Side::Original
+        } else {
+            Side::Modified
+        }
+    }
+
     /// 畳む前の差分パネルの高さを覚える。どちらかを畳んでいるときは、畳む前の値を残す。
     fn remember_diff_height(&self) {
         if self.panel_layout() != PanelLayout::Split {
@@ -2680,6 +2717,15 @@ fn deliver_highlight(result: HighlightResult) {
             with_current(|controller| controller.highlight_received(result));
         });
     });
+}
+
+/// ウィンドウメニューでキーボードの入力を移す先。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FocusTarget {
+    /// 入力ペイン（Before / After）。
+    Input(Side),
+    /// 差分ペイン（どちらの側かは、今の入力の場所と表示の形で決める）。
+    Diff,
 }
 
 /// 上の入力と下の差分パネルの畳み方（表示メニューの最小化と最大化）。
