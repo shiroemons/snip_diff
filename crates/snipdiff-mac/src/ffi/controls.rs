@@ -90,6 +90,17 @@ pub(crate) fn send_action(mtm: MainThreadMarker, control: &NSControl) -> bool {
     unsafe { NSApplication::sharedApplication(mtm).sendAction_to_from(action, None, Some(control)) }
 }
 
+/// ツールバーの項目を押したときと同じく、項目のアクションを項目から送る（計測の台本用）。届いたら真。
+#[cfg(feature = "e2e-driver")]
+pub(crate) fn send_item_action(mtm: MainThreadMarker, item: &NSToolbarItem) -> bool {
+    let Some(action) = item.action() else {
+        return false;
+    };
+    // SAFETY: アクションは `send_item_to_responder_chain` で設定したもので、受け手の形は同じ。送り主は
+    // 項目自身で、受け手はこの呼び出しの間だけ借りる。
+    unsafe { NSApplication::sharedApplication(mtm).sendAction_to_from(action, None, Some(item)) }
+}
+
 /// メニューの項目のアクションを、`target` に直接送る。透明なウィンドウのモードではアプリが前面になく
 /// キーウィンドウもないので、宛先のないアクションはファーストレスポンダーに届かない。キーウィンドウの
 /// ときに AppKit が選ぶ受け手を、呼ぶ側が渡す。

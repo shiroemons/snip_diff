@@ -42,7 +42,7 @@ unit	app/renderer/App.test.tsx	App > Menu event handling > should handle view mo
 unit	app/renderer/App.test.tsx	App > Menu event handling > should handle compact mode toggle from menu	scenario	e2e::compact::COMPACT_OFF_AGAIN	メニューで Compact モードが切り替わる
 unit	app/renderer/components/Footer.test.tsx	Footer > Rendering > should return null when no active session	drop		React の null 返却のみで、Rust のステータスバーは常に存在する
 unit	app/renderer/components/Footer.test.tsx	Footer > Rendering > should render stats when available	scenario	e2e::chrome::CHROME_SETUP	差分後にステータスバーへ +追加 -削除 hunks が出る
-unit	app/renderer/components/Footer.test.tsx	Footer > Rendering > should not render stats when not available	scenario		差分前は統計をステータスバーに出さない
+unit	app/renderer/components/Footer.test.tsx	Footer > Rendering > should not render stats when not available	scenario	e2e::chrome::CHROME_SETUP	差分前は統計をステータスバーに出さない
 unit	app/renderer/components/Footer.test.tsx	Footer > Rendering > should render all control selects	drop		React の要素有無のみを確認している
 unit	app/renderer/components/Footer.test.tsx	Footer > Font size selection > should display current font size	scenario		現在のフォントサイズがメニューやステータスに反映される
 unit	app/renderer/components/Footer.test.tsx	Footer > Font size selection > should change font size when selected	core	snipdiff_core::session::tests::the_font_size_steps_through_the_choices_and_stops_at_the_ends	session: フォントサイズ変更が設定に反映される
@@ -66,7 +66,7 @@ unit	app/renderer/components/Footer.test.tsx	Footer > Render whitespace selectio
 unit	app/renderer/components/Footer.test.tsx	Footer > Render whitespace selection > should change renderWhitespace when selected	core	snipdiff_core::session::tests::the_whitespace_mode_redraws	session: 空白表示モードの変更が設定に反映される
 unit	app/renderer/components/Footer.test.tsx	Footer > Render whitespace selection > should support all renderWhitespace options	core		constants: 空白表示モード5種（none/boundary/selection/trailing/all）
 unit	app/renderer/components/Footer.test.tsx	Footer > Stats display > should show correct stat classes	drop		CSS クラス名の確認のみ
-unit	app/renderer/components/Footer.test.tsx	Footer > Stats display > should display zero stats correctly	scenario		統計が 0 のとき +0 -0 0 hunks と出る
+unit	app/renderer/components/Footer.test.tsx	Footer > Stats display > should display zero stats correctly	scenario	e2e::chrome::CHROME_STATS_ZERO	統計が 0 のとき +0 -0 0 hunks と出る
 unit	app/renderer/components/Footer.test.tsx	Footer > Development mode indicator > should not display DEV indicator in test environment	drop		開発モード表示は React 固有で Rust 版に対応物なし
 unit	app/renderer/components/Header.test.tsx	Header > Rendering > should render app title	drop		ネイティブのタイトルバーが担う。React の要素有無のみ
 unit	app/renderer/components/Header.test.tsx	Header > Rendering > should render version with "v" prefix	drop		バージョン表示の書式は React マークアップのみの確認

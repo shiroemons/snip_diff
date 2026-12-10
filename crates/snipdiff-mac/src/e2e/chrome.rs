@@ -39,6 +39,8 @@ enum Action {
     Undo,
     /// ツールバーの空白無視を押す。
     ToggleIgnoreWhitespace,
+    /// ツールバーの両側のクリアを押す。
+    ClearBoth,
     /// 右の上のバーのクリアを押す。
     ClearRight,
     /// ステータスバーの言語で JavaScript を選ぶ。
@@ -60,12 +62,13 @@ struct Step {
 
 /// 読み込みの差分が描かれた後に呼ばれる。
 pub(super) fn start() {
-    let steps: [(&'static str, Action, Check); 10] = [
+    let steps: [(&'static str, Action, Check); 12] = [
         ("CHROME_SETUP", Action::Setup, |controller| {
             expect_texts(controller, [LEFT, RIGHT])?;
             expect_eols(controller, [Eol::Crlf, Eol::Lf])?;
             expect_status(controller, None)?;
             expect_initial_window(controller)?;
+            expect_no_stats_before_load()?;
             expect_stats(controller)
         }),
         ("CHROME_EOL_SELECT", Action::SelectLeftLf, |controller| {
@@ -89,6 +92,15 @@ pub(super) fn start() {
             expect_stats(controller)
         }),
         ("CHROME_CLEAR_SIDE_UNDO", Action::Undo, |controller| {
+            expect_texts(controller, [LEFT, RIGHT])?;
+            expect_stats(controller)
+        }),
+        // 差分が 0 件でも、統計は隠さずに 0 を出す（隠すのは最初の差分の前だけ）。
+        ("CHROME_STATS_ZERO", Action::ClearBoth, |controller| {
+            expect_texts(controller, ["", ""])?;
+            expect_stats_texts(controller, ["+0", "-0", "0 hunks"])
+        }),
+        ("CHROME_STATS_ZERO_UNDO", Action::Undo, |controller| {
             expect_texts(controller, [LEFT, RIGHT])?;
             expect_stats(controller)
         }),
@@ -199,6 +211,20 @@ fn perform(controller: &WindowController, action: Action) {
             }
         }
         Action::ToggleIgnoreWhitespace => click(controller.toolbar().ignore_whitespace_button()),
+        Action::ClearBoth => {
+            let item = controller.window().toolbar().and_then(|toolbar| {
+                toolbar
+                    .items()
+                    .into_iter()
+                    .find(|item| item.itemIdentifier().to_string() == "clear")
+            });
+            let sent = item
+                .zip(MainThreadMarker::new())
+                .is_some_and(|(item, mtm)| ffi::controls::send_item_action(mtm, &item));
+            if !sent {
+                crate::diag::log!("ツールバーのクリアを押せなかった");
+            }
+        }
         Action::ClearRight => click(controller.input_pane(Side::Modified).bar.clear_button()),
         Action::SelectJavaScript => {
             let popup = controller.status_bar().language_popup();
@@ -311,17 +337,34 @@ fn expect_initial_window(controller: &WindowController) -> Result<(), String> {
 
 fn expect_stats(controller: &WindowController) -> Result<(), String> {
     let stats = core_stats(controller, &controller.diff_options())?;
-    let expected = [
-        format!("+{}", stats.added),
-        format!("-{}", stats.removed),
-        format!("{} hunks", stats.hunks),
-    ]
-    .map(Some);
+    expect_stats_texts(
+        controller,
+        [
+            format!("+{}", stats.added),
+            format!("-{}", stats.removed),
+            format!("{} hunks", stats.hunks),
+        ],
+    )
+}
+
+fn expect_stats_texts(
+    controller: &WindowController,
+    expected: [impl Into<String>; 3],
+) -> Result<(), String> {
+    let expected = expected.map(|text| Some(text.into()));
     let actual = controller.status_bar().texts().stats;
     if actual == expected {
         Ok(())
     } else {
         Err(format!("統計が違う: 期待 {expected:?}、実際 {actual:?}"))
+    }
+}
+
+/// 最初の差分の前（読み込みの前）は、統計を出していなかったか。
+fn expect_no_stats_before_load() -> Result<(), String> {
+    match super::stats_before_load() {
+        Some([None, None, None]) => Ok(()),
+        shown => Err(format!("最初の差分の前に統計を出していた: {shown:?}")),
     }
 }
 

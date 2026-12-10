@@ -215,6 +215,8 @@ struct Driver {
     highlight_next: VecDeque<PathBuf>,
     /// 右の入力を ⌘A → ⌘V と同じ道で差し替えるか（`SNIPDIFF_HIGHLIGHT_NEXT_BY=paste`）。
     highlight_next_by_paste: bool,
+    /// 読み込みの前（最初の差分の前）の、ステータスバーの統計の表示（`chrome` の台本）。
+    stats_before_load: [Option<String>; 3],
     /// App Nap を止める宣言。持っている間だけ効く。
     _activity: Retained<ProtocolObject<dyn NSObjectProtocol>>,
 }
@@ -304,6 +306,9 @@ pub(crate) fn start(mtm: MainThreadMarker) {
     if std::env::var("SNIPDIFF_COMPACT").as_deref() == Ok("1") {
         with_current(|controller| controller.run_command(Command::SetCompact(true)));
     }
+    // 差分は入力が変わったときだけ計算するので、読み込みの前はまだ差分がない。
+    let stats_before_load =
+        view::read(|controller| controller.status_bar().texts().stats).unwrap_or_default();
     DRIVER.set(Some(Driver {
         scenario,
         waiting: Some(Waiting {
@@ -330,6 +335,7 @@ pub(crate) fn start(mtm: MainThreadMarker) {
             }),
         highlight_next_by_paste: std::env::var("SNIPDIFF_HIGHLIGHT_NEXT_BY").as_deref()
             == Ok("paste"),
+        stats_before_load,
         _activity: activity,
     }));
     with_current(|controller| {
@@ -869,6 +875,15 @@ fn post_event_boundary() {
 /// 確かめた結果を 1 か 0 で出す。
 fn report_check(name: &str, passed: bool) {
     metric(name, f64::from(u8::from(passed)));
+}
+
+/// 読み込みの前（最初の差分の前）の、ステータスバーの統計の表示。台本が始まっていなければ `None`。
+pub(super) fn stats_before_load() -> Option<[Option<String>; 3]> {
+    DRIVER.with_borrow(|driver| {
+        driver
+            .as_ref()
+            .map(|driver| driver.stats_before_load.clone())
+    })
 }
 
 /// 自前で描くビュー（テキストビュー・行番号のルーラー・概観）が描かれた直後に、描いたときの外観を
