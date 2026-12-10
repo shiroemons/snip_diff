@@ -13,7 +13,7 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{AnyThread as _, DefinedClass as _, MainThreadOnly as _, Message as _};
 use objc2_app_kit::{
-    NSAutoresizingMaskOptions, NSBorderType, NSLayoutManager, NSPasteboard, NSScrollView,
+    NSAutoresizingMaskOptions, NSBorderType, NSEvent, NSLayoutManager, NSPasteboard, NSScrollView,
     NSSplitView, NSSplitViewDividerStyle, NSTextContainer, NSTextInputClient as _, NSTextStorage,
     NSTextView, NSView, NSWindow,
 };
@@ -30,8 +30,8 @@ use snipdiff_core::session::{
 use snipdiff_core::status::{DiffStatus, UPDATING_AFTER};
 use snipdiff_core::text::{self, Eol};
 use snipdiff_core::view::{
-    Anchor, Direction, FoldState, Hunk, Layout, Projection, REVEAL_LINES, Side, SideText,
-    UnchangedRegion, announcement, diff_pane, project, step,
+    Anchor, Direction, FoldState, Hunk, Layout, OverviewSpan, Projection, REVEAL_LINES, Side,
+    SideText, UnchangedRegion, announcement, diff_pane, overview_spans, project, step,
 };
 
 use crate::chrome::{
@@ -45,12 +45,14 @@ use crate::ffi::diff_layout::{DiffLayoutIvars, DiffLayoutManager};
 use crate::ffi::input_delegate::{InputDelegate, InputIvars};
 use crate::ffi::line_layout::InputLayoutDelegate;
 use crate::ffi::notify::BoundsObserver;
+use crate::ffi::overview::OverviewView;
 use crate::ffi::ruler::GutterRuler;
 use crate::ffi::split_delegate::{SplitDelegate, SplitRole};
 use crate::ffi::text_view::{EdgeGaps, SnipTextView};
 use crate::gutter::{self, Gutter};
 use crate::highlight::{HighlightWorker, Painter, StyleColors};
 use crate::input;
+use crate::overview::{self, OVERVIEW_WIDTH, RowScale};
 use crate::text_style::TextStyle;
 
 /// 差分パネルの初期の高さ（現行の `usePanelResize` と同じ）。
@@ -398,6 +400,9 @@ impl DiffPane {
             with_current(|controller| {
                 controller.sync_scroll(side);
                 controller.highlight_scrolled();
+                if side == Side::Modified {
+                    controller.refresh_overview_scroll();
+                }
             });
         });
         Self {
@@ -587,6 +592,8 @@ pub(crate) struct WindowController {
     diff_split: Retained<NSSplitView>,
     /// 分割ビューのデリゲート（上下の分割と、差分パネルの左右）。分割ビューは弱く持つので、ここで生かしておく。
     split_delegates: [Retained<SplitDelegate>; 2],
+    /// 差分パネルの右端の、変更の位置を示す帯（Compact では隠す）。
+    overview: Retained<OverviewView>,
     /// 差分パネルの上のヘッダー。
     diff_header: DiffHeader,
     /// 差分パネルの幅が狭く、Side by Side を選んでいても Unified で出すか（Monaco の
@@ -719,12 +726,14 @@ impl WindowController {
             let original = DiffPane::new(mtm, &style, &palette, &colors, Side::Original);
             let modified = DiffPane::new(mtm, &style, &palette, &colors, Side::Modified);
             let diff_header = DiffHeader::new(mtm);
+            let overview = overview::new_view(mtm, 0.0);
             let (content, panels, diff_split) = layout(
                 mtm,
                 &window,
                 [&before, &after],
                 [&original, &modified],
                 &diff_header.view,
+                &overview,
                 &status_bar.view,
             );
             window.setContentView(Some(&content));
@@ -773,6 +782,7 @@ impl WindowController {
                 view_version: Cell::new(0),
                 split_delegates,
                 diff_header,
+                overview,
                 narrow: Cell::new(false),
                 diff_split,
                 navigation: RefCell::default(),
@@ -1000,6 +1010,7 @@ impl WindowController {
         }
         self.syncing.set(syncing);
         self.sync_scroll(Side::Original);
+        self.refresh_overview_scale();
     }
 
     /// 文字を大きく / 小さくできるか（表示メニューの項目を選べるか）。
@@ -1218,17 +1229,104 @@ impl WindowController {
         self.status_bar.show_language(session.language());
         self.toolbar
             .show_ignore_whitespace(session.options().ignore_whitespace);
-        self.diff_header.show_compact(session.compact());
+        let compact = session.compact();
+        self.diff_header.show_compact(compact);
         drop(session);
         // 幅が狭いときに Side by Side を押しても Unified のままなので、選択は実際の表示に戻す。
         self.diff_header
             .show_layout(self.view_key().0, self.narrow_shown());
+        self.show_overview_ruler(!compact);
+    }
+
+    /// overview ruler を出すか隠す（Monaco は Compact では出さない）。隠したら、差分ペインに全体の幅を渡す。
+    fn show_overview_ruler(&self, shown: bool) {
+        if self.overview.isHidden() != shown {
+            return;
+        }
+        let body = self.diff_body_width();
+        self.overview.setHidden(!shown);
+        let mut frame = self.diff_split.frame();
+        frame.size.width = body - self.overview_width();
+        self.diff_split.setFrame(frame);
+        if shown {
+            self.refresh_overview_scroll();
+        }
+    }
+
+    /// overview ruler の幅（隠していれば 0）。
+    fn overview_width(&self) -> f64 {
+        if self.overview.isHidden() {
+            0.0
+        } else {
+            OVERVIEW_WIDTH
+        }
+    }
+
+    /// 差分ペインと overview ruler を並べた全体の幅。
+    fn diff_body_width(&self) -> f64 {
+        self.diff_split.frame().size.width + self.overview_width()
+    }
+
+    /// overview ruler の帯を、表示中の射影の変更のまとまりに差し替える。
+    fn show_overview(&self, spans: Vec<OverviewSpan>) {
+        self.overview.overview().set_spans(&self.overview, spans);
+        self.refresh_overview_scale();
+    }
+
+    /// overview ruler の寸法を、変更後の側の差分ペインに合わせる。
+    ///
+    /// 文書の高さは段の数から求める。連続レイアウトではビューの高さがレイアウトした所までしかないため。
+    /// 段の高さはすき間の段も含めてそろっている（左右の段をそろえる取り決め）。上下の余白は
+    /// テキストコンテナの余白で、端のすき間は段に入っている。
+    fn refresh_overview_scale(&self) {
+        let pane = &self.modified;
+        let row_height = self.style().metrics.height;
+        let inset = pane.pane.view.textContainerInset().height;
+        let rows = pane.layout.render().model.total_rows();
+        self.overview.overview().set_scale(
+            &self.overview,
+            RowScale {
+                row_height,
+                top_inset: inset,
+                content_height: f64::from(rows).mul_add(row_height, 2.0 * inset),
+            },
+        );
+        self.refresh_overview_scroll();
+    }
+
+    /// overview ruler のつまみを、変更後の側の差分ペインの表示に合わせる。
+    fn refresh_overview_scroll(&self) {
+        let clip = self.modified.pane.scroll.contentView().bounds();
+        self.overview
+            .overview()
+            .set_scroll(clip.size.height, clip.origin.y);
+    }
+
+    /// overview ruler の上で押した・ドラッグした。変更後の側の差分ペインの上端の y を `scroll_top` にする。
+    /// 左右の同期はスクロールの通知で走る。
+    pub(crate) fn overview_scroll_to(&self, scroll_top: f64) {
+        let scale = self.overview.overview().scale();
+        if scale.row_height <= 0.0 {
+            return;
+        }
+        let pane = &self.modified;
+        // 上の余白の中では段が負になる。段と y の変換は 0 段目の行から線形に延ばすので、そのまま渡せる。
+        let row = (scroll_top - scale.top_inset) / scale.row_height;
+        let left = gutter::text_left(&pane.pane.scroll);
+        pane.scroll_to_row(row, left);
+    }
+
+    /// overview ruler の上のホイールは、変更後の側の差分ペインに渡す（Monaco と同じ）。
+    pub(crate) fn overview_wheel(&self, event: &NSEvent) {
+        self.modified.pane.scroll.scrollWheel(event);
     }
 
     /// 分割ビューの大きさが変わった。畳み方のボタンの絵を合わせ、差分パネルの幅で表示の形を決め直す。
     fn panels_resized(&self) {
         self.diff_header.show_panel(self.panel_layout());
-        let width = self.diff_split.frame().size.width;
+        // Monaco は差分エディタの全体の幅（帯を含む）で決める。
+        let width = self.diff_body_width();
+        self.refresh_overview_scroll();
         // 画面読み上げの使用中は切り替えない（Monaco と同じ）。読み上げの判定は幅が狭いときだけ問い合わせる。
         let narrow = width <= NARROW_WIDTH && !ffi::controls::voice_over_enabled();
         if self.narrow.replace(narrow) == narrow {
@@ -1661,6 +1759,7 @@ impl WindowController {
 
     /// 射影した結果を差分ペインに出す。描き直しを頼んだペインを返す（左, 右）。
     fn show_projection(&self, projection: Projection) -> [bool; 2] {
+        let spans = overview_spans(&projection);
         let Projection {
             layout,
             original,
@@ -1685,6 +1784,7 @@ impl WindowController {
         self.sync_scroll(Side::Original);
         // 前の世代で置いたカーソルの位置は、新しいまとまりの並びとは対応しない。
         *self.navigation.borrow_mut() = Navigation { hunks, last: None };
+        self.show_overview(spans);
         [left, right]
     }
 
@@ -1943,6 +2043,37 @@ impl WindowController {
         &self.diff_pane(side).pane.storage
     }
 
+    /// overview ruler。
+    pub(crate) fn overview_view(&self) -> &OverviewView {
+        &self.overview
+    }
+
+    /// 左右の差分ペインを並べた分割ビューの枠。
+    pub(crate) fn diff_split_frame(&self) -> NSRect {
+        self.diff_split.frame()
+    }
+
+    /// 差分ペインの文書の全体をレイアウトしたときの高さ（テキストビューの高さ）。
+    pub(crate) fn diff_document_height(&self, side: Side) -> f64 {
+        let pane = self.diff_pane(side);
+        pane.layout
+            .ensureLayoutForCharacterRange(NSRange::new(0, pane.pane.storage.length()));
+        pane.pane.view.frame().size.height
+    }
+
+    /// 差分ペインの表示行 `line` の上端の y（文書の座標）。その行までレイアウトしてから読む。
+    pub(crate) fn diff_line_y(&self, side: Side, line: u32) -> Option<f64> {
+        let pane = self.diff_pane(side);
+        let chars = pane.layout.render().chars_of_lines(&(line..line + 1));
+        pane.layout.ensureLayoutForCharacterRange(chars);
+        pane.with_geometry(|geometry| geometry.line_top(line))
+    }
+
+    /// 差分ペインの表示の上端の y と高さ。
+    pub(crate) fn diff_clip(&self, side: Side) -> NSRect {
+        self.diff_pane(side).pane.scroll.contentView().bounds()
+    }
+
     /// 差分パネルの今の高さ。
     pub(crate) fn diff_panel_frame_height(&self) -> f64 {
         self.panels
@@ -2130,13 +2261,15 @@ fn deliver(delivery: Delivery<DiffResult>) {
 }
 
 /// 上下に入力と差分パネル、それぞれの中は左右に Before と After を並べる。入力ペインの上には細いバー、
-/// いちばん下にはステータスバーを置く。入力と差分パネルを分ける仕切りと、差分パネルの左右の仕切りも返す。
+/// いちばん下にはステータスバーを置く。差分パネルの右端には変更の位置を示す帯を置く。入力と差分パネルを
+/// 分ける仕切りと、差分パネルの左右の仕切りも返す。
 fn layout(
     mtm: MainThreadMarker,
     window: &NSWindow,
     inputs: [&InputPane; 2],
     diffs: [&DiffPane; 2],
     diff_header: &NSView,
+    overview: &NSView,
     status_bar: &NSView,
 ) -> (
     Retained<NSView>,
@@ -2156,7 +2289,8 @@ fn layout(
     let inputs = side_by_side(mtm, panels, &before, &after);
     let [original, modified] = diffs.map(|diff| &diff.pane.scroll);
     let diffs = side_by_side(mtm, panels, original, modified);
-    let diff_panel = with_bar(mtm, panels, diff_header, &diffs);
+    let body = with_overview(mtm, panels, &diffs, overview);
+    let diff_panel = with_bar(mtm, panels, diff_header, &body);
 
     let split = NSSplitView::initWithFrame(NSSplitView::alloc(mtm), panels);
     split.setVertical(false);
@@ -2216,6 +2350,34 @@ fn with_bar(
     );
     container.addSubview(bar);
     container.addSubview(content);
+    container
+}
+
+/// `content` を左に、帯 `overview` を右端に高さいっぱいに並べた 1 枚のビュー。帯の幅は変えない。
+fn with_overview(
+    mtm: MainThreadMarker,
+    bounds: NSRect,
+    content: &NSView,
+    overview: &NSView,
+) -> Retained<NSView> {
+    let size = bounds.size;
+    let container = NSView::initWithFrame(NSView::alloc(mtm), NSRect::new(NSPoint::ZERO, size));
+    content.setFrame(NSRect::new(
+        NSPoint::ZERO,
+        NSSize::new(size.width - OVERVIEW_WIDTH, size.height),
+    ));
+    content.setAutoresizingMask(
+        NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable,
+    );
+    overview.setFrame(NSRect::new(
+        NSPoint::new(size.width - OVERVIEW_WIDTH, 0.0),
+        NSSize::new(OVERVIEW_WIDTH, size.height),
+    ));
+    overview.setAutoresizingMask(
+        NSAutoresizingMaskOptions::ViewMinXMargin | NSAutoresizingMaskOptions::ViewHeightSizable,
+    );
+    container.addSubview(content);
+    container.addSubview(overview);
     container
 }
 

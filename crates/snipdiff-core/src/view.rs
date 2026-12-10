@@ -19,6 +19,7 @@ mod fold;
 mod gutter;
 mod model;
 mod navigation;
+mod overview;
 mod projection;
 mod remap;
 mod side_by_side;
@@ -38,6 +39,10 @@ pub use model::{
     CharRange, CharRangeKind, Fold, LineKind, PaneModel, RowHit, Side, SideBySideModel, ViewLine,
 };
 pub use navigation::{Anchor, Direction, Hunk, announcement, step};
+pub use overview::{
+    MIN_SLIDER_HEIGHT, MIN_ZONE_HEIGHT, OverviewScale, OverviewScroll, OverviewSlider,
+    OverviewSpan, OverviewZone, overview_spans, overview_zones,
+};
 pub use projection::{
     Layout, LineSources, ProjectedPane, Projection, SideText, SourceRun, line_numbers, project,
 };

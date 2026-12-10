@@ -21,6 +21,7 @@ mod ffi;
 mod gutter;
 mod highlight;
 mod input;
+mod overview;
 mod text_style;
 mod updater;
 mod window;

@@ -15,6 +15,7 @@ pub(crate) mod ime;
 pub(crate) mod input_delegate;
 pub(crate) mod line_layout;
 pub(crate) mod notify;
+pub(crate) mod overview;
 pub(crate) mod paint;
 pub(crate) mod pasteboard;
 pub(crate) mod ruler;

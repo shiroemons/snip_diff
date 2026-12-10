@@ -123,6 +123,8 @@ features = [
     "NSTextView",
     "NSToolbar",
     "NSToolbarItem",
+    # overview ruler のつまみの上にポインタがあるか（ホバーの色）。
+    "NSTrackingArea",
     "NSUserInterfaceValidation",
     "NSView",
     "NSWindow",

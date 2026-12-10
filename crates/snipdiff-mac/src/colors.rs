@@ -137,6 +137,42 @@ pub(crate) fn stat_removed() -> Retained<NSColor> {
     ffi::color::dynamic_color(STAT_REMOVED.0, STAT_REMOVED.1)
 }
 
+/// overview ruler の色（ライト, ダーク）。Monaco 0.54 の差分エディタの既定値。帯は
+/// `diffEditor.insertedTextBackground`・`removedTextBackground` の不透明度を 2 倍にした色
+/// （`OverviewRulerFeature`）、背景は style.css の `.diffOverview`、つまみは `scrollbarSlider.*`。
+const OVERVIEW_INSERTED: (Rgba, Rgba) = (Rgba::hex(0x9ccc_2c80), Rgba::hex(0x9ccc_2c66));
+const OVERVIEW_REMOVED: (Rgba, Rgba) = (Rgba::hex(0xff00_0066), Rgba::hex(0xff00_0066));
+/// rgba(0, 0, 0, 0.03) と rgba(255, 255, 255, 0.01)。不透明度は 8 / 255 と 3 / 255。
+const OVERVIEW_BACKGROUND: (Rgba, Rgba) = (Rgba::hex(0x0000_0008), Rgba::hex(0xffff_ff03));
+const OVERVIEW_SLIDER: (Rgba, Rgba) = (Rgba::hex(0x6464_6466), Rgba::hex(0x7979_7966));
+const OVERVIEW_SLIDER_HOVER: (Rgba, Rgba) = (Rgba::hex(0x6464_64b3), Rgba::hex(0x6464_64b3));
+const OVERVIEW_SLIDER_ACTIVE: (Rgba, Rgba) = (Rgba::hex(0x0000_0099), Rgba::hex(0xbfbf_bf66));
+
+/// overview ruler の色。外観に追従する。
+#[derive(Debug)]
+pub(crate) struct OverviewColors {
+    pub(crate) inserted: Retained<NSColor>,
+    pub(crate) removed: Retained<NSColor>,
+    pub(crate) background: Retained<NSColor>,
+    pub(crate) slider: Retained<NSColor>,
+    pub(crate) slider_hover: Retained<NSColor>,
+    pub(crate) slider_active: Retained<NSColor>,
+}
+
+impl OverviewColors {
+    pub(crate) fn new() -> Self {
+        let make = |(light, dark): (Rgba, Rgba)| ffi::color::dynamic_color(light, dark);
+        Self {
+            inserted: make(OVERVIEW_INSERTED),
+            removed: make(OVERVIEW_REMOVED),
+            background: make(OVERVIEW_BACKGROUND),
+            slider: make(OVERVIEW_SLIDER),
+            slider_hover: make(OVERVIEW_SLIDER_HOVER),
+            slider_active: make(OVERVIEW_SLIDER_ACTIVE),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
