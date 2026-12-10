@@ -26,7 +26,7 @@ use snipdiff_core::highlight::{
 use snipdiff_core::session::{Command, Defaults, Effect, Session};
 use snipdiff_core::status::{DiffStatus, UPDATING_AFTER};
 use snipdiff_core::text::{self, Eol};
-use snipdiff_core::view::{Side, diff_pane};
+use snipdiff_core::view::{Anchor, Direction, Hunk, Side, announcement, diff_pane, step};
 
 use crate::chrome::{INPUT_BAR_HEIGHT, InputBar, SIDES, STATUS_BAR_HEIGHT, StatusBar, Toolbar};
 use crate::colors::Palette;
@@ -369,6 +369,26 @@ impl DiffPane {
         changed
     }
 
+    /// 段 `row` の行が表示の中にあれば縦はそのままにし、なければその段が表示の中央に来るように
+    /// スクロールする。横は左端へ戻す（行の先頭に置いたカーソルが見えるように）。
+    fn reveal_row(&self, row: u32) {
+        let Some(top) = self.top_row() else {
+            return;
+        };
+        let height = self.pane.scroll.contentView().bounds().size.height;
+        let Some(rows) = self.with_geometry(|geometry| height / geometry.line_height) else {
+            return;
+        };
+        let row = f64::from(row);
+        let visible = row >= top && row + 1.0 <= top + rows;
+        let target = if visible {
+            top
+        } else {
+            (row - (rows / 2.0).floor()).max(0.0)
+        };
+        self.scroll_to_row(target, 0.0);
+    }
+
     /// 表示の上端の段（小数）。
     fn top_row(&self) -> Option<f64> {
         let top = self.pane.scroll.contentView().bounds().origin.y;
@@ -444,6 +464,8 @@ pub(crate) struct WindowController {
     toolbar: Toolbar,
     /// ステータスバーの状態の材料（設計書 6 章の 4）。
     diff_status: DiffStatusInputs,
+    /// 変更箇所の移動（次の変更 / 前の変更）の状態。
+    navigation: RefCell<Navigation>,
 }
 
 /// ステータスバーの差分の状態を決める材料。
@@ -455,6 +477,24 @@ struct DiffStatusInputs {
     stale_since: Cell<Option<Instant>>,
     /// 「差分を更新中…」を出すかの確かめを予約済みか。
     check_scheduled: Cell<bool>,
+}
+
+/// 変更箇所の移動の状態（設計書 13 章）。差分の新しい世代を表示するたびに作り直す。
+#[derive(Debug, Default)]
+struct Navigation {
+    /// 表示中の世代の変更のまとまり。
+    hunks: Vec<Hunk>,
+    /// 直前に移った先。
+    last: Option<NavigationMark>,
+}
+
+/// 移動で置いたカーソル。カーソルがそこに残っていれば、次の移動はこのまとまりから数える。
+#[derive(Clone, Copy, Debug)]
+struct NavigationMark {
+    hunk: usize,
+    side: Side,
+    /// 置いたカーソルの位置（UTF-16）。
+    location: usize,
 }
 
 /// ハイライトの状態（設計書 7 章）。
@@ -552,6 +592,7 @@ impl WindowController {
                 status_bar,
                 toolbar,
                 diff_status: DiffStatusInputs::default(),
+                navigation: RefCell::default(),
             }
         });
         CURRENT.set(Rc::downgrade(&controller));
@@ -669,6 +710,70 @@ impl WindowController {
             let view: &AnyObject = &self.input_pane(side).pane.view;
             std::ptr::eq(view, responder)
         })
+    }
+
+    /// キーボードの入力を受けている差分ペイン。
+    fn focused_diff(&self) -> Option<Side> {
+        let responder = self.window.firstResponder()?;
+        let responder: &AnyObject = &responder;
+        SIDES.into_iter().find(|&side| {
+            let view: &AnyObject = &self.diff_pane(side).pane.view;
+            std::ptr::eq(view, responder)
+        })
+    }
+
+    /// 表示中の差分に変更があるか（次の変更 / 前の変更を選べるか）。
+    pub(crate) fn has_changes(&self) -> bool {
+        !self.navigation.borrow().hunks.is_empty()
+    }
+
+    /// 次の変更 / 前の変更（設計書 13 章）。差分ペインのカーソルを変更のまとまりの先頭の行へ移して
+    /// スクロールし、VoiceOver に「変更 2/5: 削除 2 行、追加 3 行」のように読み上げさせる。
+    ///
+    /// 動かすのはキーボードの入力を受けている差分ペインで、どちらでもなければ右（変更後）にする。
+    /// その側に行のないまとまりでは、すき間の直後の行にカーソルを置く。
+    pub(crate) fn go_to_change(&self, direction: Direction) {
+        let side = self.focused_diff().unwrap_or(Side::Modified);
+        let pane = self.diff_pane(side);
+        let caret = pane.pane.view.selectedRange().location;
+        let render = pane.layout.render();
+        // AppKit を呼ぶ前に借用を手放す。
+        let target = {
+            let navigation = self.navigation.borrow();
+            let from = match navigation.last {
+                Some(mark) if mark.side == side && mark.location == caret => {
+                    Anchor::Hunk(mark.hunk)
+                }
+                _ => Anchor::Row(render.model.row_of_line(render.index.line_of_offset(caret))),
+            };
+            step(&navigation.hunks, from, direction).and_then(|index| {
+                let text = announcement(&navigation.hunks, index)?;
+                Some((index, navigation.hunks.get(index)?.clone(), text))
+            })
+        };
+        let Some((index, hunk, text)) = target else {
+            return;
+        };
+        let line = hunk.lines(side).start;
+        // 末尾の後ろへの追加では、行のない側のすき間が最後の行の後ろにあるので、末尾に置く。
+        let location = if line > render.index.line_count() {
+            render.index.text_len()
+        } else {
+            render.index.line_start(line)
+        };
+        pane.pane.view.setSelectedRange(NSRange::new(location, 0));
+        self.window.makeFirstResponder(Some(&pane.pane.view));
+        pane.reveal_row(hunk.top_row);
+        self.navigation.borrow_mut().last = Some(NavigationMark {
+            hunk: index,
+            side,
+            location,
+        });
+        ffi::appkit::announce(&self.window, &text);
+        cfg_select! {
+            feature = "e2e-driver" => { crate::e2e::announced(&text); }
+            _ => {}
+        }
     }
 
     /// どちらかの入力に文字があるか。
@@ -1032,6 +1137,7 @@ impl WindowController {
             modified,
             model,
             stats,
+            hunks,
             hit_timeout,
             timings,
         } = output;
@@ -1061,6 +1167,8 @@ impl WindowController {
         self.sync_scroll(Side::Original);
         self.diff_status.simplified.set(hit_timeout);
         self.status_bar.show_stats(Some(stats));
+        // 前の世代で置いたカーソルの位置は、新しいまとまりの並びとは対応しない。
+        *self.navigation.borrow_mut() = Navigation { hunks, last: None };
         self.refresh_status();
         ApplyReport {
             generation,
@@ -1105,6 +1213,32 @@ impl WindowController {
     /// 差分ペインのスクロールビュー。
     pub(crate) fn diff_scroll(&self, side: Side) -> &NSScrollView {
         &self.diff_pane(side).pane.scroll
+    }
+
+    /// キーボードの入力を受けている差分ペイン。
+    pub(crate) fn focused_diff_pane(&self) -> Option<Side> {
+        self.focused_diff()
+    }
+
+    /// 差分ペインのカーソルの行（1 始まり）。カーソルが行の先頭になければ `None`。
+    pub(crate) fn diff_caret_line(&self, side: Side) -> Option<u32> {
+        let pane = self.diff_pane(side);
+        let caret = pane.pane.view.selectedRange();
+        let render = pane.layout.render();
+        let line = render.index.line_of_offset(caret.location);
+        (caret.length == 0 && render.index.line_start(line) == caret.location).then_some(line)
+    }
+
+    /// 差分ペインのカーソルを先頭に置き、キーボードの入力を受けさせる。
+    pub(crate) fn focus_diff(&self, side: Side) {
+        let view = &self.diff_pane(side).pane.view;
+        view.setSelectedRange(NSRange::new(0, 0));
+        self.window.makeFirstResponder(Some(view));
+    }
+
+    /// 差分ペインの表示の上端の段（小数）。
+    pub(crate) fn diff_top_row(&self, side: Side) -> Option<f64> {
+        self.diff_pane(side).top_row()
     }
 
     /// 全ペインで共通の行の高さ。

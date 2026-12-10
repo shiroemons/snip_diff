@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use crate::diff::{DetailedLineRangeMapping, DiffOptions, Timeout, compute_lines_diff};
 use crate::engine::Cancelled;
 use crate::text::LineIndex;
-use crate::view::{SideBySideModel, project_side_by_side};
+use crate::view::{Hunk, SideBySideModel, hunks, project_side_by_side};
 
 /// 片側のテキストと、その行頭位置の索引。
 #[derive(Debug)]
@@ -44,6 +44,8 @@ pub struct SideBySideDiff {
     pub modified: SideText,
     pub model: SideBySideModel,
     pub stats: DiffStats,
+    /// 変更のまとまりの並び（変更箇所の移動に使う）。
+    pub hunks: Vec<Hunk>,
     /// 時間の上限に当たって、範囲をまとめた粗い結果か（「簡易表示」）。
     pub hit_timeout: bool,
     pub timings: StageTimings,
@@ -97,6 +99,7 @@ pub fn compute_side_by_side(
     let diffed = Instant::now();
 
     let model = project_side_by_side(&diff, &original_index, &modified_index);
+    let hunks = hunks(&diff.changes, &model);
     let projected = Instant::now();
 
     // 行の切り出しはテキストを借りているので、テキストを結果に移す前に手放す。
@@ -112,6 +115,7 @@ pub fn compute_side_by_side(
         },
         model,
         stats: DiffStats::new(&diff.changes),
+        hunks,
         hit_timeout: diff.hit_timeout,
         timings: StageTimings {
             index: indexed - started,
@@ -169,6 +173,7 @@ mod tests {
             project_side_by_side(&diff, &original_index, &modified_index)
         );
         assert_eq!(result.hit_timeout, diff.hit_timeout);
+        assert_eq!(result.hunks, hunks(&diff.changes, &result.model));
         assert_eq!(result.original.index, original_index);
         assert_eq!(result.modified.index, modified_index);
     }
@@ -228,6 +233,25 @@ mod tests {
     #[test]
     fn identical_texts_have_no_stats() {
         assert_eq!(stats_of("a\nb\n", "a\nb\n"), DiffStats::default());
+    }
+
+    #[test]
+    fn hunks_follow_the_changes_with_their_top_rows() {
+        // 2 行目の書き換えと、末尾の 1 行の追加の 2 か所。追加は左のすき間（段 4）に並ぶ。
+        let hunks = compute_side_by_side(
+            utf16("a\nb\nc\nd\n"),
+            utf16("a\nB\nc\nd\ne\n"),
+            &OPTIONS,
+            &InfiniteTimeout,
+        )
+        .expect("取り消していないのに結果がない")
+        .hunks;
+
+        let ranges: Vec<_> = hunks
+            .iter()
+            .map(|hunk| (hunk.original.clone(), hunk.modified.clone(), hunk.top_row))
+            .collect();
+        assert_eq!(ranges, [(2..3, 2..3, 1), (5..5, 5..6, 4)]);
     }
 
     #[test]

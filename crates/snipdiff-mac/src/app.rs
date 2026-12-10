@@ -8,12 +8,12 @@ use objc2::rc::Retained;
 use objc2::runtime::{ProtocolObject, Sel};
 use objc2::{MainThreadOnly as _, sel};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSColor, NSEventModifierFlags, NSMenu,
-    NSMenuItem, NSPasteboard,
+    NSApplication, NSApplicationActivationPolicy, NSColor, NSDownArrowFunctionKey,
+    NSEventModifierFlags, NSF7FunctionKey, NSMenu, NSMenuItem, NSPasteboard, NSUpArrowFunctionKey,
 };
 use objc2_foundation::{MainThreadMarker, NSSize, NSString};
 use snipdiff_core::highlight::Language;
-use snipdiff_core::view::Side;
+use snipdiff_core::view::{Direction, Side};
 
 use crate::chrome;
 use crate::ffi;
@@ -171,9 +171,56 @@ fn build_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
     language_item.setTitle(&NSString::from_str("言語"));
     language_item.setSubmenu(Some(&language_menu));
     view_menu.addItem(&language_item);
+    view_menu.addItem(&NSMenuItem::separatorItem(mtm));
+    add_change_navigation(mtm, &view_menu);
     add_submenu(mtm, &main_menu, &view_menu);
 
     main_menu
+}
+
+/// 表示 > 次の変更 / 前の変更（設計書 13 章）。
+///
+/// キーは Monaco の差分エディタと同じ F7 / ⇧F7。F7 は fn が要るキーボードがあるので、⌥⌘↓ / ⌥⌘↑ も
+/// 割り当てる。こちらはメニューに出さない項目にして、キーだけを受ける。
+fn add_change_navigation(mtm: MainThreadMarker, menu: &NSMenu) {
+    let items = [
+        (
+            "次の変更",
+            sel!(nextChange:),
+            NSEventModifierFlags::empty(),
+            NSDownArrowFunctionKey,
+        ),
+        (
+            "前の変更",
+            sel!(previousChange:),
+            NSEventModifierFlags::Shift,
+            NSUpArrowFunctionKey,
+        ),
+    ];
+    for (title, action, f7_modifiers, arrow) in items {
+        let item = menu_item(mtm, title, action, &function_key(NSF7FunctionKey));
+        item.setKeyEquivalentModifierMask(f7_modifiers);
+        menu.addItem(&item);
+        let alternate = menu_item(mtm, title, action, &function_key(arrow));
+        alternate.setKeyEquivalentModifierMask(
+            NSEventModifierFlags::Option | NSEventModifierFlags::Command,
+        );
+        alternate.setHidden(true);
+        alternate.setAllowsKeyEquivalentWhenHidden(true);
+        menu.addItem(&alternate);
+    }
+}
+
+/// ファンクションキーと矢印キーのキー（AppKit の私用領域の文字）を、メニューのキーの文字列にする。
+fn function_key(code: u32) -> String {
+    char::from_u32(code).map_or_else(String::new, String::from)
+}
+
+/// 表示 > 次の変更 / 前の変更。
+pub(crate) fn go_to_change(state: &AppState, direction: Direction) {
+    if let Some(window) = state.window.get() {
+        window.go_to_change(direction);
+    }
 }
 
 /// 表示 > 言語 の項目か、ステータスバーの言語が選ばれた。`tag` は `chrome::LANGUAGES` の添字。
@@ -273,11 +320,12 @@ pub(crate) fn swap_inputs(state: &AppState) {
     }
 }
 
-/// アプリのデリゲートが受ける編集の項目を、今選べるか。
+/// アプリのデリゲートが受けるメニューとツールバーの項目を、今選べるか。
 ///
 /// 貼り付けて置換はペーストボードに文字列があるときだけ、クリアと入替はどちらかの入力に文字が
-/// あるときだけ選べる（何も変わらない操作を取り消しに積まない）。
-pub(crate) fn edit_item_enabled(state: &AppState, action: Sel) -> bool {
+/// あるときだけ選べる（何も変わらない操作を取り消しに積まない）。次の変更 / 前の変更は、表示中の差分に
+/// 変更があるときだけ選べる。
+pub(crate) fn item_enabled(state: &AppState, action: Sel) -> bool {
     let Some(window) = state.window.get() else {
         return false;
     };
@@ -286,6 +334,8 @@ pub(crate) fn edit_item_enabled(state: &AppState, action: Sel) -> bool {
         window.focused_input().is_some() && has_string()
     } else if action == sel!(pasteReplaceSide:) {
         has_string()
+    } else if action == sel!(nextChange:) || action == sel!(previousChange:) {
+        window.has_changes()
     } else if action == sel!(clearInputs:) || action == sel!(swapInputs:) {
         window.has_input()
     } else {

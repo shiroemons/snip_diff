@@ -6,8 +6,10 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Sel};
 use objc2::{AnyThread as _, MainThreadOnly as _};
 use objc2_app_kit::{
-    NSBackingStoreType, NSBaselineOffsetAttributeName, NSColor, NSFont, NSFontAttributeName,
-    NSFontCascadeListAttribute, NSFontDescriptor, NSFontWeightRegular,
+    NSAccessibilityAnnouncementKey, NSAccessibilityAnnouncementRequestedNotification,
+    NSAccessibilityPostNotificationWithUserInfo, NSAccessibilityPriorityKey,
+    NSAccessibilityPriorityLevel, NSBackingStoreType, NSBaselineOffsetAttributeName, NSColor,
+    NSFont, NSFontAttributeName, NSFontCascadeListAttribute, NSFontDescriptor, NSFontWeightRegular,
     NSForegroundColorAttributeName, NSMenuItem, NSParagraphStyle, NSParagraphStyleAttributeName,
     NSStringDrawing as _, NSTextView, NSWindow, NSWindowStyleMask,
 };
@@ -227,4 +229,26 @@ pub(crate) fn draw_string(
 ) {
     // SAFETY: 属性は text_attributes で作ったもので、各キーの値はそのキーが求める型のオブジェクト。
     unsafe { string.drawAtPoint_withAttributes(point, Some(attributes)) };
+}
+
+/// VoiceOver に `text` を読み上げさせる（`element` はアクセシビリティの要素。ウィンドウを渡す）。
+///
+/// 優先度は高にする。移動を続けて押したとき、前の読み上げを遮って今の位置を読ませるため。
+pub(crate) fn announce(element: &NSWindow, text: &str) {
+    // SAFETY: 3 つとも読み取るだけの extern static で、AppKit の読み込み後は常に有効。
+    let (notification, announcement_key, priority_key) = unsafe {
+        (
+            NSAccessibilityAnnouncementRequestedNotification,
+            NSAccessibilityAnnouncementKey,
+            NSAccessibilityPriorityKey,
+        )
+    };
+    let text = NSString::from_str(text);
+    let priority = NSNumber::new_isize(NSAccessibilityPriorityLevel::High.0);
+    let values: [&AnyObject; 2] = [text.as_ref(), priority.as_ref()];
+    let info = NSDictionary::from_slices(&[announcement_key, priority_key], &values);
+    let element: &AnyObject = element.as_ref();
+    // SAFETY: 要素はウィンドウで、アクセシビリティの要素として通知を送れる。利用者情報の値の型は
+    // Apple の文書のとおり（読み上げの文は文字列、優先度は NSAccessibilityPriorityLevel の数値）。
+    unsafe { NSAccessibilityPostNotificationWithUserInfo(element, notification, Some(&info)) };
 }

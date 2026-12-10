@@ -8,6 +8,7 @@ use objc2_app_kit::{
     NSMenuItem, NSMenuItemValidation, NSPopUpButton, NSToolbarItem, NSToolbarItemValidation,
 };
 use objc2_foundation::{MainThreadMarker, NSNotification, NSObject, NSObjectProtocol};
+use snipdiff_core::view::Direction;
 
 use super::{guarded, guarded_or};
 use crate::app::{self, AppState};
@@ -57,7 +58,7 @@ define_class!(
                     });
                     return true;
                 }
-                app::edit_item_enabled(self.ivars(), action)
+                app::item_enabled(self.ivars(), action)
             })
         }
     }
@@ -69,7 +70,7 @@ define_class!(
         fn validate_toolbar_item(&self, item: &NSToolbarItem) -> bool {
             guarded_or("validateToolbarItem:", true, || {
                 item.action()
-                    .is_none_or(|action| app::edit_item_enabled(self.ivars(), action))
+                    .is_none_or(|action| app::item_enabled(self.ivars(), action))
             })
         }
     }
@@ -123,6 +124,22 @@ define_class!(
         #[unsafe(method(swapInputs:))]
         fn swap_inputs(&self, _sender: Option<&AnyObject>) {
             guarded("swapInputs:", || app::swap_inputs(self.ivars()));
+        }
+
+        // SAFETY: 上のとおり。
+        #[unsafe(method(nextChange:))]
+        fn next_change(&self, _sender: Option<&AnyObject>) {
+            guarded("nextChange:", || {
+                app::go_to_change(self.ivars(), Direction::Next);
+            });
+        }
+
+        // SAFETY: 上のとおり。
+        #[unsafe(method(previousChange:))]
+        fn previous_change(&self, _sender: Option<&AnyObject>) {
+            guarded("previousChange:", || {
+                app::go_to_change(self.ivars(), Direction::Previous);
+            });
         }
 
         // SAFETY: 上のとおり。

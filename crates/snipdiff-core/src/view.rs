@@ -17,6 +17,7 @@
 mod draw;
 mod gutter;
 mod model;
+mod navigation;
 mod remap;
 mod side_by_side;
 mod update;
@@ -30,6 +31,7 @@ pub use gutter::{ChangeSign, GutterLine, MIN_GUTTER_DIGITS, diff_gutter, gutter_
 pub use model::{
     CharRange, CharRangeKind, LineKind, PaneModel, RowHit, Side, SideBySideModel, ViewLine,
 };
+pub use navigation::{Anchor, Direction, Hunk, announcement, hunks, step};
 pub use remap::{map_offset, map_range, map_row};
 pub use side_by_side::project_side_by_side;
 pub use update::{
