@@ -1,17 +1,18 @@
-//! 差分エンジン（`compute_lines_diff`）の時間とピークのメモリを測る。
+//! 差分の計算の 3 段（`compute_side_by_side`: 行の索引・差分・Side by Side の射影）の時間と、
+//! ピークのメモリを測る。アプリのワーカーと同じ関数を呼ぶので、測る範囲はアプリの core の部分と同じ。
 //!
 //! ```text
 //! cargo run --release -p snipdiff-core --example diff_bench
 //! ```
 //!
-//! 入力（左右とも 2 万行。差分の入口には改行を除いた行の列を渡す）:
-//! - `change-1pct`: scripts/bench/gen-data.sh の left20k.txt と right20k.txt を行に分けたものと同じ。
+//! 入力（左右とも 2 万行。アプリのワーカーと同じく、改行を含む 1 本の UTF-16 を渡す）:
+//! - `change-1pct`: scripts/bench/gen-data.sh の left20k.txt と right20k.txt と同じ（末尾に改行なし）。
 //!   "Line N: Original content for testing large file handling"（N = 1〜20000）の、N % 100 == 1 の行だけ
 //!   "Original" を "Modified" にする。
 //! - `replace-all`: 左は同じで、右はすべての行が違う文（"Row N: Replaced text for the full replacement benchmark case"）。
 //! - `replace-js`: 実際の JS どうしの全面置換。scripts/bench/data の real20k.js（react-dom）と other20k.js
 //!   （typescript.js）で、どちらも scripts/bench/gen-data.sh が作る。合成の行と違い、行の長さも中身もばらつく。
-//!   データがなければ、このケースは飛ばす。
+//!   アプリの入力と同じく、改行は LF にそろえる。データがなければ、このケースは飛ばす。
 //!
 //! 全面置換は時間の上限に当たって粗い結果になる（Monaco も同じ）ので、時間はほぼ上限の 5 秒になる。
 //! 見るのは、上限で止まること、その間のピークのメモリ、取り消してから戻るまでの遅れ（設計書 6 章の 2）。
@@ -20,7 +21,7 @@
 //! 空白の無視は、現行の既定（無視しない）と無視するの両方を測る。
 //!
 //! ピークのメモリは、ケースごとに自分を子プロセスとして `/usr/bin/time` の下で起動して、最大常駐セットサイズ
-//! （macOS では peak memory footprint も）を読む。入力を作るだけの子プロセスとの差を、差分の計算が使った分の
+//! （macOS では peak memory footprint も）を読む。入力を作るだけの子プロセスとの差を、3 段の計算が使った分の
 //! 見込みとする（アロケーターを数えるには unsafe が要り、core では使わないため）。
 
 use std::process::Command;
@@ -28,14 +29,17 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use snipdiff_core::diff::{DiffOptions, InfiniteTimeout, LinesDiff, Timeout, compute_lines_diff};
+use snipdiff_core::compute::{SideBySideDiff, StageTimings, compute_side_by_side};
+use snipdiff_core::diff::{DiffOptions, InfiniteTimeout, Timeout};
+use snipdiff_core::engine::Cancelled;
+use snipdiff_core::text::normalize_eol;
 
 const LINES: usize = 20_000;
 /// 現行の差分エディタの `maxComputationTime`。
 const MAX_COMPUTATION_TIME_MS: u64 = 5000;
 
-/// 改行を除いた UTF-16 の行の列（差分の入口に渡す形）。
-type Lines = Vec<Vec<u16>>;
+/// 改行を含む 1 本の UTF-16（アプリのワーカーに渡す形）。
+type Text = Arc<[u16]>;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Case {
@@ -68,7 +72,7 @@ impl Case {
     }
 
     /// 左右の入力。`replace-js` のデータがなければ `None`。
-    fn input(self) -> Option<(Lines, Lines)> {
+    fn input(self) -> Option<(Text, Text)> {
         let modified_line: fn(usize) -> String = match self {
             Self::ChangeOnePercent => |n| {
                 if n % 100 == 1 {
@@ -81,16 +85,19 @@ impl Case {
                 |n| format!("Row {n}: Replaced text for the full replacement benchmark case")
             }
             Self::ReplaceAllJs => {
-                return Some((read_lines("real20k.js")?, read_lines("other20k.js")?));
+                return Some((read_text("real20k.js")?, read_text("other20k.js")?));
             }
         };
-        let lines = |line: fn(usize) -> String| (1..=LINES).map(|n| utf16(&line(n))).collect();
-        Some((lines(original_line), lines(modified_line)))
+        let text = |line: fn(usize) -> String| {
+            let lines: Vec<String> = (1..=LINES).map(line).collect();
+            lines.join("\n").encode_utf16().collect()
+        };
+        Some((text(original_line), text(modified_line)))
     }
 
     /// 入力を作る。データがなければ飛ばすことを表示して `None` を返す。
     #[expect(clippy::print_stdout, reason = "計測の結果を表示する道具")]
-    fn input_or_skip(self) -> Option<(Lines, Lines)> {
+    fn input_or_skip(self) -> Option<(Text, Text)> {
         let input = self.input();
         if input.is_none() {
             println!(
@@ -106,17 +113,13 @@ fn original_line(n: usize) -> String {
     format!("Line {n}: Original content for testing large file handling")
 }
 
-fn utf16(text: &str) -> Vec<u16> {
-    text.encode_utf16().collect()
-}
-
-/// scripts/bench/data のファイルを行に分ける（差分の入口と同じく、改行は含めない）。
-fn read_lines(name: &str) -> Option<Lines> {
+/// scripts/bench/data のファイルを読み、アプリの入力と同じく改行を LF にそろえた UTF-16 にする。
+fn read_text(name: &str) -> Option<Text> {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../scripts/bench/data")
         .join(name);
-    let text = std::fs::read_to_string(path).ok()?;
-    Some(text.lines().map(utf16).collect())
+    let text: Vec<u16> = std::fs::read_to_string(path).ok()?.encode_utf16().collect();
+    Some(normalize_eol(&text).into())
 }
 
 const fn options(ignore_trim_whitespace: bool) -> DiffOptions {
@@ -128,14 +131,12 @@ const fn options(ignore_trim_whitespace: bool) -> DiffOptions {
 }
 
 fn run(
-    original: &[Vec<u16>],
-    modified: &[Vec<u16>],
+    original: &Text,
+    modified: &Text,
     options: &DiffOptions,
     cancel: &dyn Timeout,
-) -> Option<LinesDiff> {
-    let original: Vec<&[u16]> = original.iter().map(Vec::as_slice).collect();
-    let modified: Vec<&[u16]> = modified.iter().map(Vec::as_slice).collect();
-    compute_lines_diff(&original, &modified, options, cancel)
+) -> Result<SideBySideDiff, Cancelled> {
+    compute_side_by_side(Arc::clone(original), Arc::clone(modified), options, cancel)
 }
 
 /// 別のスレッドが立てた印で取り消す（engine が新しい世代で古い計算を止めるのと同じ形）。
@@ -160,31 +161,37 @@ fn bench_time(case: Case, ignore_trim_whitespace: bool) {
     // 1 回目は捨てる（ページフォールトとキャッシュを温める）。
     let warmup = run(&original, &modified, &options, &InfiniteTimeout)
         .expect("取り消していないのに結果がない");
-    let mut times: Vec<Duration> = (0..case.runs())
+    let timings: Vec<StageTimings> = (0..case.runs())
         .map(|_| {
-            let start = Instant::now();
-            let result = run(&original, &modified, &options, &InfiniteTimeout);
-            let elapsed = start.elapsed();
-            assert_eq!(result.as_ref(), Some(&warmup), "同じ入力で結果が変わった");
-            elapsed
+            let result = run(&original, &modified, &options, &InfiniteTimeout)
+                .expect("取り消していないのに結果がない");
+            assert_eq!(
+                (&result.model, result.hit_timeout),
+                (&warmup.model, warmup.hit_timeout),
+                "同じ入力で結果が変わった"
+            );
+            result.timings
         })
         .collect();
-    times.sort();
-    let inner: usize = warmup
-        .changes
-        .iter()
-        .map(|c| c.inner_changes.as_ref().map_or(0, Vec::len))
-        .sum();
+    let median = |stage: fn(&StageTimings) -> Duration| {
+        let mut times: Vec<Duration> = timings.iter().map(stage).collect();
+        times.sort();
+        times[times.len() / 2]
+    };
+    let mut totals: Vec<Duration> = timings.iter().map(StageTimings::total).collect();
+    totals.sort();
     println!(
-        "{:<12} 空白を無視={:<5} 最小 {:>9.3}ms  中央値 {:>9.3}ms  最大 {:>9.3}ms（{} 回）  行の変更 {} 件・文字の変更 {} 件  時間切れ={}",
+        "{:<12} 空白を無視={:<5} 最小 {:>9.3}ms  中央値 {:>9.3}ms  最大 {:>9.3}ms（{} 回）  中央値の内訳: 索引 {:.3}ms・差分 {:.3}ms・射影 {:.3}ms  段数 {}  時間切れ={}",
         case.name(),
         ignore_trim_whitespace,
-        milliseconds(times[0]),
-        milliseconds(times[times.len() / 2]),
-        milliseconds(times[times.len() - 1]),
-        times.len(),
-        warmup.changes.len(),
-        inner,
+        milliseconds(totals[0]),
+        milliseconds(totals[totals.len() / 2]),
+        milliseconds(totals[totals.len() - 1]),
+        totals.len(),
+        milliseconds(median(|t| t.index)),
+        milliseconds(median(|t| t.diff)),
+        milliseconds(median(|t| t.project)),
+        warmup.model.original().total_rows(),
         warmup.hit_timeout,
     );
 }
@@ -223,8 +230,8 @@ fn bench_cancel(case: Case, after: Duration) {
         "{:<12} {}ms 後に取り消し: 結果={}  取り消してから戻るまで {:.3}ms",
         case.name(),
         after.as_millis(),
-        if result.is_none() {
-            "None（捨てた）"
+        if result.is_err() {
+            "Cancelled（捨てた）"
         } else {
             "あり（取り消す前に終わった）"
         },
@@ -244,7 +251,7 @@ fn child(case: Case, compute: bool, ignore_trim_whitespace: bool) {
             &options(ignore_trim_whitespace),
             &InfiniteTimeout,
         );
-        assert!(result.is_some(), "取り消していないのに結果がない");
+        assert!(result.is_ok(), "取り消していないのに結果がない");
     }
     // 入力を最後まで生かしておき、入力だけの子プロセスと条件をそろえる。
     drop((original, modified));

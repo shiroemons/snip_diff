@@ -46,12 +46,12 @@ use objc2_foundation::{
     MainThreadMarker, NSActivityOptions, NSObjectProtocol, NSPoint, NSProcessInfo, NSRange,
     NSString, ns_string,
 };
+use snipdiff_core::compute::StageTimings;
 use snipdiff_core::engine::Generation;
 use snipdiff_core::highlight::Language;
 use snipdiff_core::text::LineIndex;
 use snipdiff_core::view::Side;
 
-use crate::compute::CoreTimings;
 use crate::diag::metric;
 use crate::ffi;
 use crate::ffi::text_view::SnipTextView;
@@ -137,7 +137,7 @@ enum WaitingKind {
 #[derive(Clone, Copy, Debug)]
 struct Drawing {
     waiting: Waiting,
-    core: CoreTimings,
+    core: StageTimings,
     replace: Duration,
     applied: Instant,
     /// まだ描かれていない差分ペイン（左・右の順）。

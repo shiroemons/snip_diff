@@ -13,6 +13,7 @@ const _: () = assert!(
     "u32 を usize に欠けずに変換できる環境だけを対象にする"
 );
 
+pub mod compute;
 pub mod diff;
 pub mod engine;
 pub mod highlight;

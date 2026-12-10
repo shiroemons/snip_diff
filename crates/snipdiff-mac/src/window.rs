@@ -17,6 +17,7 @@ use objc2_app_kit::{
     NSSplitViewDividerStyle, NSTextContainer, NSTextStorage, NSView, NSWindow,
 };
 use objc2_foundation::{MainThreadMarker, NSPoint, NSRange, NSRect, NSSize};
+use snipdiff_core::compute::{SideBySideDiff, StageTimings};
 use snipdiff_core::engine::{Delivery, Engine, Generation};
 use snipdiff_core::highlight::{
     EditWindow, HighlightRequest, HighlightResult, Language, PaneStyles,
@@ -25,7 +26,7 @@ use snipdiff_core::text::Eol;
 use snipdiff_core::view::{Side, diff_pane};
 
 use crate::colors::Palette;
-use crate::compute::{self, CoreTimings, DiffInput, DiffOutput};
+use crate::compute::{self, DiffInput};
 use crate::diff_view::{self, Geometry, PaneRender};
 use crate::ffi;
 use crate::ffi::diff_layout::{DiffLayoutIvars, DiffLayoutManager};
@@ -359,7 +360,7 @@ struct InputTexts {
 )]
 pub(crate) struct ApplyReport {
     pub(crate) generation: Generation,
-    pub(crate) core: CoreTimings,
+    pub(crate) core: StageTimings,
     /// 差し替え（テキストの置換・レイアウトと再描画の無効化）にかかった時間。
     pub(crate) replace: Duration,
     /// 描き直しを頼んだ差分ペイン（左・右の順）。
@@ -649,7 +650,7 @@ impl WindowController {
     }
 
     /// ワーカーの結果をメインスレッドで受け取る。
-    fn receive(&self, delivery: Delivery<DiffOutput>) {
+    fn receive(&self, delivery: Delivery<SideBySideDiff>) {
         let Delivery { generation, result } = delivery;
         // 結果は世代の順に届くが、表示中より古い結果では差し替えない（設計書 6 章の 3）。
         if generation <= self.displayed.get() {
@@ -676,9 +677,9 @@ impl WindowController {
         }
     }
 
-    fn apply(&self, generation: Generation, output: DiffOutput) -> ApplyReport {
+    fn apply(&self, generation: Generation, output: SideBySideDiff) -> ApplyReport {
         let started = Instant::now();
-        let DiffOutput {
+        let SideBySideDiff {
             original,
             modified,
             model,
@@ -825,7 +826,7 @@ impl DiffPane {
 }
 
 /// ワーカーのスレッドから呼ばれる。メインキューに回し、メインスレッドで差し替える。
-fn deliver(delivery: Delivery<DiffOutput>) {
+fn deliver(delivery: Delivery<SideBySideDiff>) {
     DispatchQueue::main().exec_async(move || {
         ffi::guarded("差分の結果の差し替え", || {
             with_current(|controller| controller.receive(delivery));
