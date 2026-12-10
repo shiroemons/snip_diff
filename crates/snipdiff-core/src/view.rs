@@ -15,6 +15,7 @@
 //! ここの関数は「表示行の番号」と「ペインのテキスト」で動き、Side by Side の行番号と同じだとは仮定しない。
 
 mod draw;
+mod gutter;
 mod model;
 mod remap;
 mod side_by_side;
@@ -25,6 +26,7 @@ mod whitespace;
 mod tests;
 
 pub use draw::{BackgroundCommand, ColorRole, DrawList, DrawOptions, WhitespaceMark, draw_pane};
+pub use gutter::{ChangeSign, GutterLine, MIN_GUTTER_DIGITS, diff_gutter, gutter_digits};
 pub use model::{
     CharRange, CharRangeKind, LineKind, PaneModel, RowHit, Side, SideBySideModel, ViewLine,
 };

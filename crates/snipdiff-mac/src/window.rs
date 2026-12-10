@@ -37,7 +37,9 @@ use crate::ffi::diff_layout::{DiffLayoutIvars, DiffLayoutManager};
 use crate::ffi::input_delegate::{InputDelegate, InputIvars};
 use crate::ffi::line_layout::InputLayoutDelegate;
 use crate::ffi::notify::BoundsObserver;
+use crate::ffi::ruler::GutterRuler;
 use crate::ffi::text_view::{EdgeGaps, SnipTextView};
+use crate::gutter::{self, Gutter};
 use crate::highlight::{HighlightWorker, Painter, StyleColors};
 use crate::input;
 use crate::text_style::{self, TextStyle};
@@ -117,6 +119,16 @@ impl TextPane {
         }
     }
 
+    /// 行番号のガターを、スクロールビューの縦のルーラーとして付ける。
+    fn attach_gutter(&self, mtm: MainThreadMarker, gutter: Gutter) -> Retained<GutterRuler> {
+        let ruler = GutterRuler::new(mtm, &self.scroll, gutter);
+        ruler.set_initial_thickness();
+        self.scroll.setVerticalRulerView(Some(&ruler));
+        self.scroll.setHasVerticalRuler(true);
+        self.scroll.setRulersVisible(true);
+        ruler
+    }
+
     /// 表示範囲に掛かる文字の範囲。まだレイアウトしていない所は、レイアウトせずに除く。
     fn visible_chars(&self) -> Range<usize> {
         let origin = self.view.textContainerOrigin();
@@ -190,6 +202,8 @@ pub(crate) struct InputPane {
     pub(crate) pane: TextPane,
     /// 上の細いバー（見出し・改行コード・貼り付け・クリア）。
     pub(crate) bar: InputBar,
+    /// 行番号のガター。
+    pub(crate) gutter: Retained<GutterRuler>,
     /// AppKit のデリゲートは弱参照なので、ここで持つ（テキストとレイアウトのデリゲート）。
     _delegate: Retained<InputDelegate>,
     _layout_delegate: Retained<InputLayoutDelegate>,
@@ -203,6 +217,7 @@ impl InputPane {
         style: &TextStyle,
         side: Side,
         controller: Weak<WindowController>,
+        palette: &Rc<Palette>,
         colors: &Rc<StyleColors>,
     ) -> Self {
         let painter = Rc::new(Painter::new(Rc::clone(colors)));
@@ -210,6 +225,17 @@ impl InputPane {
         let layout_delegate = InputLayoutDelegate::new(mtm, style.metrics, Rc::clone(&painter));
         layout.setDelegate(Some(ProtocolObject::from_ref(&*layout_delegate)));
         let pane = TextPane::new(mtm, style, true, &layout, painter);
+        let gutter = pane.attach_gutter(
+            mtm,
+            Gutter::input(
+                pane.view.clone(),
+                pane.layout.clone(),
+                pane.container.clone(),
+                pane.storage.clone(),
+                style,
+                Rc::clone(palette),
+            ),
+        );
         let scroll_observer = BoundsObserver::new(&pane.scroll.contentView(), || {
             with_current(WindowController::highlight_scrolled);
         });
@@ -228,6 +254,7 @@ impl InputPane {
         Self {
             pane,
             bar: InputBar::new(mtm, side),
+            gutter,
             _delegate: delegate,
             _layout_delegate: layout_delegate,
             _scroll_observer: scroll_observer,
@@ -240,6 +267,8 @@ impl InputPane {
 struct DiffPane {
     pane: TextPane,
     layout: Retained<DiffLayoutManager>,
+    /// 行番号と +/- の印のガター。
+    gutter: Retained<GutterRuler>,
     /// スクロールの通知の受け取り。捨てると受け取りをやめるので、ペインと同じだけ持つ。
     _scroll_observer: BoundsObserver,
 }
@@ -264,6 +293,16 @@ impl DiffPane {
             ),
         );
         let pane = TextPane::new(mtm, style, false, &layout, painter);
+        let gutter = pane.attach_gutter(
+            mtm,
+            Gutter::diff(
+                pane.view.clone(),
+                layout.clone(),
+                pane.container.clone(),
+                style,
+                Rc::clone(palette),
+            ),
+        );
         let scroll_observer = BoundsObserver::new(&pane.scroll.contentView(), move || {
             with_current(|controller| {
                 controller.sync_scroll(side);
@@ -273,6 +312,7 @@ impl DiffPane {
         Self {
             pane,
             layout,
+            gutter,
             _scroll_observer: scroll_observer,
         }
     }
@@ -324,6 +364,8 @@ impl DiffPane {
             let view = &self.pane.view;
             view.setNeedsDisplayInRect(view.visibleRect());
         }
+        // 行番号と印も同じ表示モデルから描くので、同じ条件で描き直す。
+        self.gutter.render_changed(changed);
         changed
     }
 
@@ -333,8 +375,9 @@ impl DiffPane {
         self.with_geometry(|geometry| geometry.row_at_y(top))
     }
 
-    /// 段（小数）が表示の上端に来るようにスクロールする。
-    fn scroll_to_row(&self, row: f64, x: f64) {
+    /// 段（小数）が表示の上端に、文書の横の位置 `left`（`gutter::text_left`）が本文の表示領域の左端に来るように
+    /// スクロールする。
+    fn scroll_to_row(&self, row: f64, left: f64) {
         let height = self.pane.scroll.contentView().bounds().size.height;
         // 移動先で表示の下端に来る行までレイアウトしてから位置を読む。連続レイアウトでは
         // 文書の高さがレイアウトした所までしかないので、上端の行だけをレイアウトすると、
@@ -348,6 +391,7 @@ impl DiffPane {
         let Some(y) = self.with_geometry(|geometry| geometry.y_of_row(row)) else {
             return;
         };
+        let x = left - self.pane.scroll.contentView().contentInsets().left;
         self.pane.view.scrollPoint(NSPoint::new(x, y));
     }
 }
@@ -451,8 +495,22 @@ impl WindowController {
         }
         let status_bar = StatusBar::new(mtm);
         let controller = Rc::new_cyclic(|this| {
-            let before = InputPane::new(mtm, &style, Side::Original, Weak::clone(this), &colors);
-            let after = InputPane::new(mtm, &style, Side::Modified, Weak::clone(this), &colors);
+            let before = InputPane::new(
+                mtm,
+                &style,
+                Side::Original,
+                Weak::clone(this),
+                &palette,
+                &colors,
+            );
+            let after = InputPane::new(
+                mtm,
+                &style,
+                Side::Modified,
+                Weak::clone(this),
+                &palette,
+                &colors,
+            );
             let original = DiffPane::new(mtm, &style, &palette, &colors, Side::Original);
             let modified = DiffPane::new(mtm, &style, &palette, &colors, Side::Modified);
             let content = layout(
@@ -517,6 +575,16 @@ impl WindowController {
             *slot = Arc::from(units);
         }
         self.submit_diff();
+        // 行番号の索引は、差分の計算を始めた後で作り直す（計算の始まりを遅らせない）。描画の前なので、
+        // Enter の直後のフレームから新しい行番号が出る。
+        let text = {
+            let texts = self.texts.borrow();
+            Arc::clone(match side {
+                Side::Original => &texts.original,
+                Side::Modified => &texts.modified,
+            })
+        };
+        self.input_pane(side).gutter.text_changed(Some(&text));
         // 送った写しは今の入力ペインのテキストと同じなので、写した後の編集を数え直す。
         self.highlight.pending[slot(side)].set(EditWindow::IDENTITY);
         if self.language().is_some() {
@@ -545,16 +613,16 @@ impl WindowController {
     }
 
     /// 入力ペインの文字が変わった。`NSTextStorage` が編集を処理している途中に呼ばれるので、
-    /// AppKit は呼ばず、位置の対応だけを更新する（`at` から `removed` 文字を `inserted` 文字に置き換えた）。
+    /// AppKit は呼ばず、位置の対応だけを更新し、行番号の索引に古い印を付ける
+    /// （`at` から `removed` 文字を `inserted` 文字に置き換えた）。
     pub(crate) fn input_edited(&self, side: Side, at: usize, removed: usize, inserted: usize) {
         let pending = &self.highlight.pending[slot(side)];
         let mut window = pending.get();
         window.record(at, removed, inserted);
         pending.set(window);
-        self.input_pane(side)
-            .pane
-            .painter
-            .record_edit(at, removed, inserted);
+        let input = self.input_pane(side);
+        input.pane.painter.record_edit(at, removed, inserted);
+        input.gutter.mark_stale();
     }
 
     /// ハイライトの言語を替える。`None` は Plain Text。
@@ -666,6 +734,10 @@ impl WindowController {
     /// 入力の変換の状態が変わったかもしれない（変換中は差分に送らない）。
     pub(crate) fn composition_changed(&self) {
         self.refresh_status();
+        // 変換中の文字も行数に入れる。編集のなかった側は索引が新しいままなので、作り直さない。
+        for side in SIDES {
+            self.input_pane(side).gutter.text_changed(None);
+        }
     }
 
     /// ステータスバーに、差分の統計と状態を写す。
@@ -1016,14 +1088,30 @@ impl WindowController {
         let Some(row) = source.top_row() else {
             return;
         };
-        let x = source.pane.scroll.contentView().bounds().origin.x;
-        target.scroll_to_row(row, x);
+        // ガターの幅は左右で違うことがあるので、原点ではなく本文の左端の位置で合わせる。
+        let left = gutter::text_left(&source.pane.scroll);
+        target.scroll_to_row(row, left);
     }
 }
 
 /// 計測の台本（`crate::e2e`）だけが使う操作。
 #[cfg(feature = "e2e-driver")]
 impl WindowController {
+    /// 差分ペインの行番号のガター。
+    pub(crate) fn diff_gutter(&self, side: Side) -> &GutterRuler {
+        &self.diff_pane(side).gutter
+    }
+
+    /// 差分ペインのスクロールビュー。
+    pub(crate) fn diff_scroll(&self, side: Side) -> &NSScrollView {
+        &self.diff_pane(side).pane.scroll
+    }
+
+    /// 全ペインで共通の行の高さ。
+    pub(crate) fn line_height(&self) -> f64 {
+        self.style.metrics.height
+    }
+
     /// 入力の文字に付けるフォント。
     pub(crate) fn input_font(&self) -> &objc2_app_kit::NSFont {
         &self.style.font
@@ -1091,8 +1179,8 @@ impl WindowController {
         let Some(top) = pane.top_row() else {
             return false;
         };
-        let x = pane.pane.scroll.contentView().bounds().origin.x;
-        pane.scroll_to_row((top + rows).max(0.0), x);
+        let left = gutter::text_left(&pane.pane.scroll);
+        pane.scroll_to_row((top + rows).max(0.0), left);
         pane.top_row()
             .is_some_and(|now| (now - top).abs() > f64::EPSILON)
     }

@@ -162,6 +162,25 @@ impl PaneRender {
     }
 }
 
+/// 行 `line` の文字が載る部分の上端の y（テキストビューの座標）。`origin_y` はテキストコンテナの
+/// 原点の y。入力ペインと差分ペインの両方で、行番号を本文の行に合わせるのにも使う。
+pub(crate) fn line_top(
+    layout: &NSLayoutManager,
+    index: &LineIndex,
+    origin_y: f64,
+    line: u32,
+) -> f64 {
+    let start = index.line_start(line.min(index.line_count()));
+    // 末尾の空の行にはグリフがないので、最後の改行の後ろの extra line fragment を使う。
+    let used = if start < index.text_len() {
+        let glyph = layout.glyphIndexForCharacterAtIndex(start);
+        layout_ffi::line_used_rect(layout, glyph)
+    } else {
+        layout.extraLineFragmentUsedRect()
+    };
+    origin_y + used.origin.y
+}
+
 /// 差分ペインの中の位置の計算。座標はテキストビューの座標（上から下へ y が増える）。
 #[derive(Debug)]
 pub(crate) struct Geometry<'a> {
@@ -180,16 +199,7 @@ impl Geometry<'_> {
 
     /// 表示行 `line` の文字が載る段の上端の y。すき間はこの上（段落の前の間隔）にある。
     pub(crate) fn line_top(&self, line: u32) -> f64 {
-        let render = self.render;
-        let start = render.index.line_start(line.min(render.index.line_count()));
-        // 末尾の空の行にはグリフがないので、最後の改行の後ろの extra line fragment を使う。
-        let used = if start < render.text.len() {
-            let glyph = self.layout.glyphIndexForCharacterAtIndex(start);
-            layout_ffi::line_used_rect(self.layout, glyph)
-        } else {
-            self.layout.extraLineFragmentUsedRect()
-        };
-        self.origin.y + used.origin.y
+        line_top(self.layout, &self.render.index, self.origin.y, line)
     }
 
     /// 空の最後の行の前後のすき間（テキストビューの背景で描く）の上端の y。なければ `None`。

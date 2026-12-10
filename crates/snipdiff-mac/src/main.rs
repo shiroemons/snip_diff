@@ -18,6 +18,7 @@ mod eol;
     reason = "objc2 の unsafe な呼び出しとクラス定義を ffi/ に閉じ込めるため"
 )]
 mod ffi;
+mod gutter;
 mod highlight;
 mod input;
 mod text_style;

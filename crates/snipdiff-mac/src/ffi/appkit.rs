@@ -9,7 +9,7 @@ use objc2_app_kit::{
     NSBackingStoreType, NSBaselineOffsetAttributeName, NSColor, NSFont, NSFontAttributeName,
     NSFontCascadeListAttribute, NSFontDescriptor, NSFontWeightRegular,
     NSForegroundColorAttributeName, NSMenuItem, NSParagraphStyle, NSParagraphStyleAttributeName,
-    NSTextView, NSWindow, NSWindowStyleMask,
+    NSStringDrawing as _, NSTextView, NSWindow, NSWindowStyleMask,
 };
 use objc2_foundation::{
     MainThreadMarker, NSArray, NSAttributedString, NSAttributedStringKey, NSDictionary, NSNumber,
@@ -117,11 +117,12 @@ pub(crate) fn foreground_attributes(
 
 /// 入力と差分ビューの文字に付ける属性（フォント・段落スタイル・文字の色・ベースラインの補正）。
 ///
-/// 文字の色は外観に追従する `textColor` にする。属性を付け直さずにライト / ダークが切り替わる。
+/// 文字の色は外観に追従する動的な色（本文は `textColor`）を渡す。属性を付け直さずにライト / ダークが切り替わる。
 pub(crate) fn text_attributes(
     font: &NSFont,
     paragraph: &NSParagraphStyle,
     baseline_offset: f64,
+    color: &NSColor,
 ) -> Retained<NSDictionary<NSAttributedStringKey, AnyObject>> {
     // SAFETY: 4 つとも読み取るだけの extern static で、AppKit の読み込み後は常に有効。
     let keys = unsafe {
@@ -132,7 +133,6 @@ pub(crate) fn text_attributes(
             NSBaselineOffsetAttributeName,
         ]
     };
-    let color = NSColor::textColor();
     let offset = NSNumber::new_f64(baseline_offset);
     let values: [&AnyObject; 4] = [
         font.as_ref(),
@@ -217,4 +217,14 @@ pub(crate) fn perform_after_delay(
     // SAFETY: メインスレッドから予約するので、メインスレッドのランループで呼ばれる。
     // selector は id 1 つを受けて戻り値のないメソッド（呼び出し側の取り決め）。
     unsafe { target.performSelector_withObject_afterDelay(selector, None, delay) };
+}
+
+/// 文字列を描く。`point` は描いているビューの座標で、文字列の左上（反転した座標）。
+pub(crate) fn draw_string(
+    string: &NSString,
+    point: NSPoint,
+    attributes: &NSDictionary<NSAttributedStringKey, AnyObject>,
+) {
+    // SAFETY: 属性は text_attributes で作ったもので、各キーの値はそのキーが求める型のオブジェクト。
+    unsafe { string.drawAtPoint_withAttributes(point, Some(attributes)) };
 }

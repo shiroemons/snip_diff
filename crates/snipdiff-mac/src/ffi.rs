@@ -17,6 +17,7 @@ pub(crate) mod line_layout;
 pub(crate) mod notify;
 pub(crate) mod paint;
 pub(crate) mod pasteboard;
+pub(crate) mod ruler;
 #[cfg(feature = "e2e-driver")]
 pub(crate) mod snapshot;
 pub(crate) mod sparkle;

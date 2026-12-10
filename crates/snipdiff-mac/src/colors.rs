@@ -1,7 +1,7 @@
 //! 色の役割と色の対応表（設計書 5 章）。
 //!
 //! 描画命令は色の役割だけを持ち、色の値はこの 1 か所で決める。値は Monaco 0.54 の vs / vs-dark の
-//! 既定値（`diffEditor.*` と `editorWhitespace.foreground`）。
+//! 既定値（`diffEditor.*` と `editorWhitespace.foreground` と `editorLineNumber.foreground`）。
 
 use objc2::rc::Retained;
 use objc2_app_kit::NSColor;
@@ -43,6 +43,7 @@ pub(crate) const fn palette(role: ColorRole) -> (Rgba, Rgba) {
         ColorRole::InsertedTextBackground => (Rgba::hex(0x9ccc_2c40), Rgba::hex(0x9ccc_2c33)),
         ColorRole::DiagonalFill => (Rgba::hex(0x2222_2233), Rgba::hex(0xcccc_cc33)),
         ColorRole::Whitespace => (Rgba::hex(0x3333_3333), Rgba::hex(0xe3e4_e229)),
+        ColorRole::LineNumber => (Rgba::hex(0x2378_93ff), Rgba::hex(0x8585_85ff)),
     }
 }
 
@@ -55,6 +56,7 @@ pub(crate) struct Palette {
     removed_text: Retained<NSColor>,
     diagonal_fill: Retained<NSColor>,
     whitespace: Retained<NSColor>,
+    line_number: Retained<NSColor>,
 }
 
 impl Palette {
@@ -70,6 +72,7 @@ impl Palette {
             removed_text: make(ColorRole::RemovedTextBackground),
             diagonal_fill: make(ColorRole::DiagonalFill),
             whitespace: make(ColorRole::Whitespace),
+            line_number: make(ColorRole::LineNumber),
         }
     }
 
@@ -81,6 +84,7 @@ impl Palette {
             ColorRole::RemovedTextBackground => &self.removed_text,
             ColorRole::DiagonalFill => &self.diagonal_fill,
             ColorRole::Whitespace => &self.whitespace,
+            ColorRole::LineNumber => &self.line_number,
         }
     }
 }
@@ -144,6 +148,11 @@ mod tests {
                 ColorRole::Whitespace,
                 rgba(0x33, 0x33, 0x33, 0x33),
                 rgba(0xe3, 0xe4, 0xe2, 0x29),
+            ),
+            (
+                ColorRole::LineNumber,
+                rgba(0x23, 0x78, 0x93, 0xff),
+                rgba(0x85, 0x85, 0x85, 0xff),
             ),
         ];
         for (role, light, dark) in expected {

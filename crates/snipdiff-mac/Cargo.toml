@@ -99,8 +99,12 @@ features = [
     "NSProgressIndicator",
     "NSResponder",
     "NSRunningApplication",
+    # 行番号のガター（設計書 5 章）。
+    "NSRulerView",
     "NSScrollView",
     "NSSplitView",
+    # 行番号を描く（drawAtPoint:withAttributes:）。
+    "NSStringDrawing",
     "NSText",
     "NSTextContainer",
     # バーの見出しとステータスバーの文字。

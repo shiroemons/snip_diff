@@ -9,13 +9,14 @@
 //! | `SNIPDIFF_TYPING_WAIT=echo` | `typing` で、差分を待たずに、入力ペインに文字が描かれたら次の打鍵へ進む（`ECHO_MS` だけを出す）。全面置換のデータと組み合わせると、差分の計算中に打ち続ける。打った時点で差分が計算中だった数を `ECHO_BUSY_COUNT` に出す |
 //! | `SNIPDIFF_E2E=scroll` | 読み込みの後に、差分ペインを先頭から 3 段ずつ 300 回、次に先頭から 1 画面ずつ末尾までスクロールし、1 回ごとの時間の p50・p95・最大を `SCROLL_LINE_*`・`SCROLL_PAGE_*` に出して終了する。1 回の時間は、スクロールの処理（新しく見えた行のレイアウトと右の同期）と、それで起きたテキストビューの `drawRect:` の時間の和（レイヤーの合成とウィンドウサーバーの時間は含まない）。動いたのに描画が起きなかった回の数を `SCROLL_UNDRAWN_COUNT` に出す |
 //! | `SNIPDIFF_E2E=align` | 読み込みの後に差分ビューの末尾へ飛び、左右の同じ段の y の差を `ALIGN_DY` に出して終了する |
-//! | `SNIPDIFF_E2E=snapshot` | 読み込みの後にウィンドウの中身（`snapshot-light.png` など）と、タイトルバーとツールバーを含む全体（`snapshot-light-window.png` など）を、ライトとダークで `SNIPDIFF_SNAPSHOT_DIR` に PNG で書き出して終了する。`SNIPDIFF_SNAPSHOT_NEXT` にファイルがあれば、先に右の入力をその中身に差し替える。`SNIPDIFF_SNAPSHOT_AT=end` なら、入力と差分ペインを末尾までスクロールしてから撮る |
+//! | `SNIPDIFF_E2E=snapshot` | 読み込みの後にウィンドウの中身（`snapshot-light.png` など）と、タイトルバーとツールバーを含む全体（`snapshot-light-window.png` など）を、ライトとダークで `SNIPDIFF_SNAPSHOT_DIR` に PNG で書き出して終了する。`SNIPDIFF_SNAPSHOT_NEXT` にファイルがあれば、先に右の入力をその中身に差し替える。`SNIPDIFF_SNAPSHOT_AT=end` なら、入力と差分ペインを末尾までスクロールしてから撮る。撮るたびに、本文がガターに隠れていないかを `SNAPSHOT_TILED` で出す |
 //! | `SNIPDIFF_E2E=highlight` | 読み込みの後に言語を JavaScript にし、表示範囲に色が付いて描かれるまでを `HL_VISIBLE_MS`、左右の全行を解析し終えるまでを `HL_FULL_MS`、結果を受け取ったときのメインスレッドの処理の最長を `HL_MAIN_MAX_MS` に出して終了する。`SNIPDIFF_HIGHLIGHT_AT=end` なら、先に入力と差分ペインを末尾までスクロールする |
 //! | `SNIPDIFF_E2E=crlf` | 読み込みの後に、左の入力の末尾へ CRLF の文字列を ⌘V と同じ道で貼り付け、1 文字打ってから ⌘Z を 2 回する。貼り付けが LF に直ったか（`CRLF_PASTED`）、1 回目の取り消しで打った文字だけが戻るか（`CRLF_UNDO_TYPING`）、2 回目で貼り付けの前に戻るか（`CRLF_UNDO_PASTE`）を 1 か 0 で出し、全部が 1 なら `CRLF_SCENARIO=1` を出して終了する |
 //! | `SNIPDIFF_E2E=ime` | 読み込みの後に、左の入力の末尾でインプットメソッドと同じ道（`setMarkedText:…`）で変換中の文字を 3 回伸ばしてから確定する（`insertText:…`）。変換中は差分に送らないか（`IME_MARKED_HELD`）、確定の操作の中で送るか（`IME_COMMIT_AT_ONCE`）、次の実行ループで送り直さないか（`IME_COMMIT_ONCE`）を 1 か 0 で出し、全部が 1 なら `IME_SCENARIO=1` を出して終了する |
 //! | `SNIPDIFF_E2E=cancel` | 読み込みの後に、右の入力を ⌘A → ⌘V と同じ道で `SNIPDIFF_CANCEL_TEXT` のファイルの中身に差し替え、`SNIPDIFF_CANCEL_AFTER_MS`（既定 4500）後に右の入力で ⌘Z と同じ取り消しをする。全面置換の計算の途中で次の入力が来たときの遅れを測る。取り消しの時点で差分が計算中だったかを `CANCEL_BUSY`、元の文字列に戻ったかを `CANCEL_RESTORED` に 1 か 0 で出し、取り消しから差分が描かれるまでを `CANCEL_MS` に出す（内訳の `CANCEL_WAIT_MS` に、古い計算が止まるまでの待ちが入る） |
 //! | `SNIPDIFF_E2E=chrome` | 読み込みの後に、両側を名前のないペーストボードから置き換え（左は CRLF）、入力ペインの上のバー・ステータスバー・ツールバーの部品を、クリックと同じくアクションをレスポンダーチェーンに送って動かす。改行コードの選択と取り消し、空白無視の切り替え、片側のクリアと取り消し、言語の選択（ステータスバーとメニュー）、変換中の表示を、1 手ごとに実行ループを挟んで確かめる。統計は同じ入力と設定で core が数えた値と比べる。手ごとに 1 か 0 を出し（`CHROME_*`）、全部が 1 なら `CHROME_SCENARIO=1` を出して終了する |
 //! | `SNIPDIFF_E2E=commands` | 読み込みの後に、左への貼り付けて置換（CRLF の多い文字列を名前のないペーストボードから）→ 取り消し → やり直し → 左右の入れ替え → 取り消し → クリア → 取り消し → 変換中のままクリアを、1 手ごとに実行ループを挟んで行う。左右の文字列・コピーの改行コード（入力ペインと差分ペイン）・差分に送った入力・変換中の文字の有無が期待どおりかを手ごとに 1 か 0 で出し（`COMMANDS_*`）、全部が 1 なら `COMMANDS_SCENARIO=1` を出して終了する。右の入力は空でないこと |
+//! | `SNIPDIFF_E2E=view` | 行番号のガターを確かめる。読み込んだままの状態で、4 枚のペインの本文がガターに隠れていないかを見た後、両側を名前のないペーストボードから置き換える。入力ペインの行番号が 1 行目から行の高さずつ並ぶか、差分ペインの行番号と +/- の印が差分のとおりで、すき間を飛ばして左右の同じ段に並ぶか、Enter の直後（同じ実行ループ）に行数が変わるか、行数の桁でガターが広がるか、広がった後と、幅の違う左右でスクロールを合わせた後に本文がガターに隠れないかを、1 手ごとに実行ループを挟み、差分の計算が終わるのを待って確かめる。手ごとに 1 か 0 を出し（`VIEW_*`）、全部が 1 なら `VIEW_SCENARIO=1` を出して終了する |
 //! | `SNIPDIFF_LANGUAGE=javascript` | `highlight` 以外の台本で、読み込みの後に言語を JavaScript にしてから進める |
 //! | `SNIPDIFF_HIGHLIGHT_NEXT` | `highlight` で、全行を解析し終えるたびに右の入力をこのパスの並び（`:` 区切り）の次のファイルに差し替え、差し替えてから左右の全行を解析し終えるまで（差分の計算を含む）を `HL_NEXT_FULL_MS` に出す。同じプロセスで操作を続けた後のメモリを測るために使う |
 //! | `SNIPDIFF_HIGHLIGHT_NEXT_BY=paste` | `SNIPDIFF_HIGHLIGHT_NEXT` の差し替えを、`setString:` でなく ⌘A → ⌘V と同じ道（選択してから `readSelectionFromPasteboard:`）で行う。取り消しのために残る元の全文の分もメモリに入る |
@@ -61,6 +62,7 @@ use crate::window::{ApplyReport, WindowController, with_current};
 
 mod chrome;
 mod commands;
+mod view;
 
 /// 読み込んでから打ち始めるまでの待ち（Electron 版の計測は 5 秒待つが、差分の再計算の待ちがないので短くする）。
 const SETTLE: Duration = Duration::from_secs(1);
@@ -93,6 +95,7 @@ enum Scenario {
     Cancel,
     Commands,
     Chrome,
+    View,
 }
 
 /// スクロールの台本の段階。
@@ -226,6 +229,7 @@ pub(crate) fn start(mtm: MainThreadMarker) {
         Ok("cancel") => Scenario::Cancel,
         Ok("commands") => Scenario::Commands,
         Ok("chrome") => Scenario::Chrome,
+        Ok("view") => Scenario::View,
         _ => Scenario::Load,
     };
     let (left, right) = match (
@@ -457,6 +461,9 @@ fn finish_measurement(drawing: Drawing) {
         }
         Some(Scenario::Chrome) if waiting.kind == WaitingKind::Load => {
             after(SETTLE, chrome::start);
+        }
+        Some(Scenario::View) if waiting.kind == WaitingKind::Load => {
+            after(SETTLE, view::start);
         }
         _ => {}
     }
@@ -1209,6 +1216,12 @@ fn write_snapshot(name: &str) {
         // 中身のビューと、タイトルバーとツールバーを含むウィンドウ全体（中身のビューの親）の 2 枚。
         // 比べるのは中身の 1 枚で、全体はツールバーの見た目を目で確かめるためのもの。
         let frame = ffi::snapshot::frame_view(&content);
+        // ガターの幅が変わった後の配置が、撮る時点で本文に反映されているか。
+        let tiled = view::expect_tiled(controller);
+        if let Err(reason) = &tiled {
+            crate::diag::log!("SNAPSHOT_TILED: {reason}");
+        }
+        report_check("SNAPSHOT_TILED", tiled.is_ok());
         let views = [Some((content, "")), frame.map(|frame| (frame, "-window"))];
         for (view, suffix) in views.into_iter().flatten() {
             let path = Path::new(&dir).join(format!("snapshot-{name}{suffix}.png"));

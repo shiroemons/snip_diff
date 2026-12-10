@@ -7,7 +7,8 @@ use std::ops::Range;
 
 use crate::text::LineIndex;
 
-use super::model::{CharRangeKind, LineKind, PaneModel, Side};
+use super::gutter::ChangeSign;
+use super::model::{CharRangeKind, LineKind, PaneModel};
 use super::update::PaneText;
 use super::whitespace::{RenderWhitespace, WhitespaceKind, for_each_whitespace};
 
@@ -26,6 +27,8 @@ pub enum ColorRole {
     DiagonalFill,
     /// 空白の印（`editorWhitespace.foreground`）。
     Whitespace,
+    /// ガターの行番号と +/- の印。色は行番号の色（`editorLineNumber.foreground`）を印にも使う。
+    LineNumber,
 }
 
 /// 描画の設定。
@@ -170,12 +173,8 @@ fn push_line(
         return;
     };
     let row = pane.row_of_line(line);
-    let removed = match view_line.kind {
-        LineKind::Unchanged => None,
-        LineKind::Deleted => Some(true),
-        LineKind::Inserted => Some(false),
-        LineKind::Modified => Some(pane.side() == Side::Original),
-    };
+    let removed =
+        ChangeSign::of(view_line.kind, pane.side()).map(|sign| sign == ChangeSign::Removed);
     if let Some(removed) = removed {
         let (line_role, text_role) = if removed {
             (

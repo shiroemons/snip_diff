@@ -2,7 +2,7 @@
 
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
-use objc2_app_kit::{NSFont, NSLayoutManager, NSMutableParagraphStyle, NSParagraphStyle};
+use objc2_app_kit::{NSColor, NSFont, NSLayoutManager, NSMutableParagraphStyle, NSParagraphStyle};
 use objc2_foundation::{NSArray, NSAttributedStringKey, NSDictionary, NSRect};
 
 use crate::ffi;
@@ -52,6 +52,10 @@ pub(crate) struct TextStyle {
     pub(crate) paragraph: Retained<NSParagraphStyle>,
     pub(crate) attributes: Retained<NSDictionary<NSAttributedStringKey, AnyObject>>,
     pub(crate) metrics: LineMetrics,
+    /// 文字を行の中央に置くために上げるベースラインの量（`NSBaselineOffsetAttributeName`）。
+    baseline_offset: f64,
+    /// 1 桁の幅（等幅フォントの送り幅）。
+    pub(crate) digit_width: f64,
 }
 
 impl TextStyle {
@@ -59,21 +63,22 @@ impl TextStyle {
     pub(crate) fn new(font_size: f64, tab_size: u32) -> Self {
         let font = ffi::appkit::monospaced_font(font_size);
         let height = line_height(font_size);
+        let digit_width = font.maximumAdvancement().width;
         let paragraph = NSMutableParagraphStyle::new();
         paragraph.setMinimumLineHeight(height);
         paragraph.setMaximumLineHeight(height);
         // タブは tab_size 桁ごとに止める（Monaco と同じ）。AppKit の既定は 28pt ごとの
         // タブ位置で、桁とずれる（14pt の等幅で約 3.3 桁）。
         paragraph.setTabStops(Some(&NSArray::new()));
-        paragraph
-            .setDefaultTabInterval(f64::from(tab_size.max(1)) * font.maximumAdvancement().width);
+        paragraph.setDefaultTabInterval(f64::from(tab_size.max(1)) * digit_width);
         let paragraph = Retained::into_super(paragraph);
         // 行の高さを広げた分は文字の上に入るので、その半分だけベースラインを上げて、
         // 文字を行の中央に置く。
         let layout = NSLayoutManager::new();
         let natural = layout.defaultLineHeightForFont(&font);
         let baseline_offset = ((height - natural) / 2.0).max(0.0);
-        let attributes = ffi::appkit::text_attributes(&font, &paragraph, baseline_offset);
+        let attributes =
+            ffi::appkit::text_attributes(&font, &paragraph, baseline_offset, &NSColor::textColor());
         let metrics = LineMetrics {
             height,
             baseline: (height - natural).max(0.0) + layout.defaultBaselineOffsetForFont(&font),
@@ -83,7 +88,18 @@ impl TextStyle {
             paragraph,
             attributes,
             metrics,
+            baseline_offset,
+            digit_width,
         }
+    }
+
+    /// 本文と同じフォント・段落スタイル・ベースラインの補正で、文字の色だけを変えた属性。
+    /// 行番号をこれで描くと、本文の行と同じ高さに同じベースラインで並ぶ。
+    pub(crate) fn attributes_with_color(
+        &self,
+        color: &NSColor,
+    ) -> Retained<NSDictionary<NSAttributedStringKey, AnyObject>> {
+        ffi::appkit::text_attributes(&self.font, &self.paragraph, self.baseline_offset, color)
     }
 }
 
