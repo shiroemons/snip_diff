@@ -28,9 +28,6 @@ pub(crate) fn saturating_u32(n: usize) -> u32 {
 }
 
 /// 正規化する前のテキストに含まれる改行コードの個数。
-///
-/// 「多い方」の判定の規則は、`tools/diff-oracle` で Monaco の `setValue` の後の `getEOL()` を
-/// フィクスチャにしてから決める（設計書 6 章の 7）。ここは数えるだけ。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct EolCounts {
     /// CR を前に持たない LF の個数。
@@ -46,6 +43,20 @@ impl EolCounts {
     #[must_use]
     pub const fn total(&self) -> usize {
         self.lf + self.crlf + self.cr
+    }
+
+    /// 多い方の改行コード（設計書 6 章の 7）。改行がなければ `None`（その側の設定を変えない）。
+    ///
+    /// Monaco の `setValue` の後の `getEOL()` と同じ規則で、CR を含む改行（CRLF と CR だけ）が半分を
+    /// 超えたら CRLF にする。同数なら LF。規則は tests/fixtures/diff/eol.json（`tools/diff-oracle` が
+    /// Monaco から作る）と突き合わせる。
+    #[must_use]
+    pub const fn majority(&self) -> Option<Eol> {
+        match self.total() {
+            0 => None,
+            total if 2 * (self.crlf + self.cr) > total => Some(Eol::Crlf),
+            _ => Some(Eol::Lf),
+        }
     }
 }
 
@@ -390,6 +401,46 @@ mod tests {
         assert_eq!(counts.total(), 6);
         assert_eq!(count_eols(&[]), EolCounts::default());
         assert_eq!(count_eols(&[CR]).cr, 1);
+    }
+
+    /// 多い方の判定を、Monaco の `setValue` の後の `getEOL()`（tests/fixtures/diff/eol.json）と突き合わせる。
+    /// 改行のないテキストでは Monaco はモデルの既定（LF）を返すが、こちらは設定を変えないので `None`。
+    #[test]
+    fn the_majority_eol_matches_monaco() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/diff/eol.json");
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("{} を読めない: {e}", path.display()));
+        let fixture: serde_json::Value = serde_json::from_str(&text).expect("JSON でない");
+        let cases = fixture["cases"].as_array().expect("cases がない");
+        assert!(!cases.is_empty(), "ケースがない");
+        for case in cases {
+            let name = &case["name"];
+            // 文字列か、UTF-16 のコードユニットの配列（孤立サロゲートを含むとき）。
+            let units: Vec<u16> = match &case["text"] {
+                serde_json::Value::String(text) => utf16(text),
+                serde_json::Value::Array(units) => units
+                    .iter()
+                    .map(|unit| {
+                        u16::try_from(unit.as_u64().expect("コードユニットが数でない"))
+                            .expect("コードユニットが 16 ビットを超える")
+                    })
+                    .collect(),
+                other => panic!("{name}: text の形が違う: {other}"),
+            };
+            let counts = count_eols(&units);
+            let monaco = match case["eol"].as_str() {
+                Some("\n") => Eol::Lf,
+                Some("\r\n") => Eol::Crlf,
+                other => panic!("{name}: eol の値が違う: {other:?}"),
+            };
+            if counts.total() == 0 {
+                assert_eq!(counts.majority(), None, "{name}");
+                assert_eq!(monaco, Eol::Lf, "{name}: 改行のないときの Monaco の既定");
+            } else {
+                assert_eq!(counts.majority(), Some(monaco), "{name}");
+            }
+        }
     }
 
     #[test]
