@@ -332,5 +332,9 @@ fn main() {
     }
     println!();
     println!("取り消し");
-    bench_cancel(Case::ReplaceAll, Duration::from_millis(200));
+    // 全面置換の計算は、時間とともに行の差分から文字の差分へ段階が変わる。どの段階でも取り消しが
+    // 効くかを見るため、5 秒の上限の中で時刻を散らして取り消す。
+    for after in [50, 200, 1_000, 2_500, 4_500] {
+        bench_cancel(Case::ReplaceAll, Duration::from_millis(after));
+    }
 }
