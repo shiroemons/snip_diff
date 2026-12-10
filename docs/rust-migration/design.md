@@ -391,9 +391,18 @@ session のコマンドが改行コードと文字の大きさをどう変える
 - シナリオに足すもの: 入力ペインの中で選択した文字列をドラッグで移動し、取り消しで戻る（ペーストボードに文字列の型だけを書くので、ドラッグの移動が壊れていないことを確かめる）。ほかのアプリから書式付きの文字列を貼っても、フォント・行の高さ・色が変わらない。
 - 既存テストの移植: 単体 465 件と E2E（12 ファイル、skip を除いた有効件数を数える）のすべてを、下の 5 つの分類に分け、旧テスト名 → 新テスト名の対応表（tests/migration-map.tsv）を成果物にする。捨てる例: React の描画や props に依存するテスト、UpdateNotification（Sparkle に置換）、compactThemes。
   - 旧テスト名の一覧は、段階 2 の開始時（Electron 版のコードがまだあるうち）に vitest と Playwright の一覧出力から 1 回だけ作って凍結する。
+    - 凍結した一覧は tests/migration-old-tests.tsv。単体 465 件と E2E 159 件で、名前は describe からテストまでを「 > 」でつなぐ（vitest の一覧出力と同じ形）。
+    - 単体のうち diffUtils と compactThemes の 20 件は、vitest の設定で除外されていて今は走らない（Monaco のモックが読み込みで失敗する）。一覧出力に出ないので、ソースから名前を拾った。
+    - E2E のうち 26 件は、対象の要素がないなどの理由で、実行時に必ず skip される。有効件数は 133 件。skip の判定はコードを読んで行い、E2E は走らせていない（クリップボードを書き換えるテストがあるため）。
   - core と描画への分類は GUI に依存しないので、段階 1 の後に GPUI へ撤退した場合もそのまま使う。
   - CI のスクリプトで、凍結した旧テスト名がすべて対応表にあること、対応表の新テスト名が `cargo test -- --list` などに実在することを検査する（台帳が古くならないように）。この検査は切り替えのリリースまでで止める（その後も回すと、Rust のテスト名を変えるたびに台帳を直すことになるため）。
+    - 検査は scripts/check-migration-map.sh で、scripts/check-rust.sh から回す。切り替えのリリースの前に `--complete` を付けて、core・シナリオ・描画の行に新テスト名がすべて入っていることも確かめる。
   - 分類は「core へ / シナリオへ / 描画へ / 捨てる（理由）/ 移植の対象外（未使用のコードのテスト。updateLeftBuffer 系や createBuffer の言語の上書きなど）」の 5 つ。捨てると対象外を分けて、件数の突き合わせで迷わないようにする。
+    - 対応表の列は kind・old_file・old_name・class・new_test・note。class の値は順に core・scenario・render・drop・out-of-scope。
+    - new_test は `<crate>::<テストのパス>`（例: `snipdiff_core::text::tests::the_majority_eol_matches_monaco`）で、移植したときに埋める。note には、core なら移す先のモジュールと確かめること、drop と out-of-scope なら理由を書く。
+    - 段階 2 の開始時の分類は、core 128 件、シナリオ 64 件、描画 4 件、捨てる 353 件、対象外 75 件。
+    - 捨てるのが多いのは、何も検査していないテストが多いためである。たとえば unicode-tooltip の 78 件は、エディターが見えることしか確かめていない。Unicode の検出と説明文は core の unicode に、印の描画とツールチップはシナリオと描画に、新しくテストを書く。
+    - 対象外の 75 件は、製品のコードで使われない関数と定数のテストである。内訳は diffStore の 7 つの操作（swapBuffers など）が 24 件、shared/utils の 9 つの関数（detectEOL・createBuffer など）が 43 件、SUPPORTED_LANGUAGES が 8 件。detectEOL は createBuffer から呼ばれるが、初期化では結果が既定値で上書きされ、ほかの呼び出し元は未使用の操作だけである。
   - useCompactMode.test は、DOM の照合に依存するものを「捨てる」、範囲の計算は「core へ」に分ける。
   - 設定画面のテストは、即時反映と「現在のセッションへの反映」（11 章）の振る舞いとしてシナリオへ移す。
 

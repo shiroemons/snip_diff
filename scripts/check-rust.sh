@@ -38,6 +38,9 @@ run cargo test --locked --workspace --all-features
 
 run cargo doc --locked --workspace --no-deps --document-private-items
 
+# 旧テストの対応表が、凍結した旧テスト名の一覧と食い違っていないか（設計書 15 章）。切り替えのリリースで外す。
+run scripts/check-migration-map.sh
+
 if [[ ${#failed[@]} -ne 0 ]]; then
     echo "失敗した検査: ${#failed[@]} 件" >&2
     printf '  %s\n' "${failed[@]}" >&2
