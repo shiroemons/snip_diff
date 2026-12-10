@@ -43,17 +43,21 @@ define_class!(
     unsafe impl NSMenuItemValidation for AppDelegate {
         #[unsafe(method(validateMenuItem:))]
         fn validate_menu_item(&self, item: &NSMenuItem) -> bool {
-            // 表示 > 言語 の項目には、選んでいる言語の印を付ける。どの項目も選べる。
             guarded_or("validateMenuItem:", true, || {
-                if item.action() == Some(sel!(selectLanguage:)) {
+                let Some(action) = item.action() else {
+                    return true;
+                };
+                // 表示 > 言語 の項目には、選んでいる言語の印を付ける。どの言語も選べる。
+                if action == sel!(selectLanguage:) {
                     let checked = app::language_checked(self.ivars(), item.tag());
                     item.setState(if checked {
                         NSControlStateValueOn
                     } else {
                         NSControlStateValueOff
                     });
+                    return true;
                 }
-                true
+                app::edit_item_enabled(self.ivars(), action)
             })
         }
     }
@@ -68,6 +72,35 @@ define_class!(
                 };
                 app::select_language(self.ivars(), item.tag());
             });
+        }
+
+        // SAFETY: メニューの項目から呼ばれる。引数は送り主（id）1 つで戻り値はない。
+        #[unsafe(method(pasteReplace:))]
+        fn paste_replace(&self, _sender: Option<&AnyObject>) {
+            guarded("pasteReplace:", || app::paste_replace_focused(self.ivars()));
+        }
+
+        // SAFETY: メニューの項目から呼ばれる。引数は送り主（id）1 つで戻り値はない。
+        #[unsafe(method(pasteReplaceSide:))]
+        fn paste_replace_side(&self, sender: Option<&AnyObject>) {
+            guarded("pasteReplaceSide:", || {
+                let Some(item) = sender.and_then(AnyObject::downcast_ref::<NSMenuItem>) else {
+                    return;
+                };
+                app::paste_replace_side(self.ivars(), item.tag());
+            });
+        }
+
+        // SAFETY: メニューの項目から呼ばれる。引数は送り主（id）1 つで戻り値はない。
+        #[unsafe(method(clearInputs:))]
+        fn clear_inputs(&self, _sender: Option<&AnyObject>) {
+            guarded("clearInputs:", || app::clear_inputs(self.ivars()));
+        }
+
+        // SAFETY: メニューの項目から呼ばれる。引数は送り主（id）1 つで戻り値はない。
+        #[unsafe(method(swapInputs:))]
+        fn swap_inputs(&self, _sender: Option<&AnyObject>) {
+            guarded("swapInputs:", || app::swap_inputs(self.ivars()));
         }
 
         // SAFETY: performSelector から呼ばれる。引数は id 1 つで戻り値はない。

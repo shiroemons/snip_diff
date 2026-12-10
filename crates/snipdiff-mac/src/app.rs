@@ -7,9 +7,13 @@ use std::time::Instant;
 use objc2::rc::Retained;
 use objc2::runtime::{ProtocolObject, Sel};
 use objc2::{MainThreadOnly as _, sel};
-use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy, NSColor, NSMenu, NSMenuItem};
+use objc2_app_kit::{
+    NSApplication, NSApplicationActivationPolicy, NSColor, NSEventModifierFlags, NSMenu,
+    NSMenuItem, NSPasteboard,
+};
 use objc2_foundation::{MainThreadMarker, NSSize, NSString};
 use snipdiff_core::highlight::Language;
+use snipdiff_core::view::Side;
 
 use crate::ffi;
 use crate::ffi::sparkle::Updater;
@@ -134,6 +138,22 @@ fn build_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
     edit_menu.addItem(&menu_item(mtm, "コピー", sel!(copy:), "c"));
     edit_menu.addItem(&menu_item(mtm, "ペースト", sel!(paste:), "v"));
     edit_menu.addItem(&menu_item(mtm, "すべてを選択", sel!(selectAll:), "a"));
+    // 以下はアプリのデリゲートが受ける（設計書 9 章）。
+    edit_menu.addItem(&NSMenuItem::separatorItem(mtm));
+    let paste_replace = menu_item(mtm, "貼り付けて置換", sel!(pasteReplace:), "v");
+    paste_replace.setKeyEquivalentModifierMask(
+        NSEventModifierFlags::Control | NSEventModifierFlags::Command,
+    );
+    edit_menu.addItem(&paste_replace);
+    // 項目のタグを SIDE_TAGS の添字にする。
+    for (tag, title) in (0..).zip(["Before に貼り付けて置換", "After に貼り付けて置換"])
+    {
+        let item = menu_item(mtm, title, sel!(pasteReplaceSide:), "");
+        item.setTag(tag);
+        edit_menu.addItem(&item);
+    }
+    edit_menu.addItem(&menu_item(mtm, "クリア", sel!(clearInputs:), "k"));
+    edit_menu.addItem(&menu_item(mtm, "左右を入れ替え", sel!(swapInputs:), "K"));
     add_submenu(mtm, &main_menu, &edit_menu);
 
     let view_menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str("表示"));
@@ -178,6 +198,67 @@ pub(crate) fn language_checked(state: &AppState, tag: isize) -> bool {
         .ok()
         .and_then(|slot| LANGUAGES.get(slot))
         .is_some_and(|&language| language == current)
+}
+
+/// 編集 > Before / After に貼り付けて置換 の項目のタグの並び。
+const SIDE_TAGS: [Side; 2] = [Side::Original, Side::Modified];
+
+/// 編集 > 貼り付けて置換。キーボードの入力を受けている入力ペインの全文を、利用者のクリップボードの
+/// 文字列で置き換える。
+pub(crate) fn paste_replace_focused(state: &AppState) {
+    if let Some(window) = state.window.get()
+        && let Some(side) = window.focused_input()
+    {
+        window.paste_replace(side, &NSPasteboard::generalPasteboard());
+    }
+}
+
+/// 編集 > Before / After に貼り付けて置換。`tag` は項目のタグ（`SIDE_TAGS` の添字）。
+pub(crate) fn paste_replace_side(state: &AppState, tag: isize) {
+    let Some(&side) = usize::try_from(tag)
+        .ok()
+        .and_then(|slot| SIDE_TAGS.get(slot))
+    else {
+        crate::diag::log!("貼り付けて置換のメニューのタグが不正: {tag}");
+        return;
+    };
+    if let Some(window) = state.window.get() {
+        window.paste_replace(side, &NSPasteboard::generalPasteboard());
+    }
+}
+
+/// 編集 > クリア。両側を空にする。
+pub(crate) fn clear_inputs(state: &AppState) {
+    if let Some(window) = state.window.get() {
+        window.clear(None);
+    }
+}
+
+/// 編集 > 左右を入れ替え。
+pub(crate) fn swap_inputs(state: &AppState) {
+    if let Some(window) = state.window.get() {
+        window.swap();
+    }
+}
+
+/// アプリのデリゲートが受ける編集の項目を、今選べるか。
+///
+/// 貼り付けて置換はペーストボードに文字列があるときだけ、クリアと入替はどちらかの入力に文字が
+/// あるときだけ選べる（何も変わらない操作を取り消しに積まない）。
+pub(crate) fn edit_item_enabled(state: &AppState, action: Sel) -> bool {
+    let Some(window) = state.window.get() else {
+        return false;
+    };
+    let has_string = || ffi::pasteboard::has_string(&NSPasteboard::generalPasteboard());
+    if action == sel!(pasteReplace:) {
+        window.focused_input().is_some() && has_string()
+    } else if action == sel!(pasteReplaceSide:) {
+        has_string()
+    } else if action == sel!(clearInputs:) || action == sel!(swapInputs:) {
+        window.has_input()
+    } else {
+        true
+    }
 }
 
 fn menu_item(mtm: MainThreadMarker, title: &str, action: Sel, key: &str) -> Retained<NSMenuItem> {

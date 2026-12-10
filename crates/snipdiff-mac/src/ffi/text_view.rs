@@ -27,8 +27,8 @@ use snipdiff_core::text::Eol;
 #[derive(Debug)]
 pub(crate) struct TextViewIvars {
     /// コピー時に付ける改行コード。入力ペインと Side by Side の差分ペインはその側、
-    /// Unified の差分ビューは After 側の値を入れる。
-    eol: Eol,
+    /// Unified の差分ビューは After 側の値を入れる。正本は session で、変わったら写す。
+    eol: Cell<Eol>,
     /// 文書の端のすき間の高さ（pt）。入力ペインは両方 0。
     edges: Cell<EdgeGaps>,
 }
@@ -117,15 +117,24 @@ impl SnipTextView {
         mtm: MainThreadMarker,
         frame: NSRect,
         container: &NSTextContainer,
-        eol: Eol,
     ) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(TextViewIvars {
-            eol,
+            // ウィンドウが session の値を写すまでの初期値。
+            eol: Cell::new(Eol::Lf),
             edges: Cell::default(),
         });
         // SAFETY: initWithFrame:textContainer: は NSTextView の指定イニシャライザで、
         // 引数の型は宣言と一致している。テキストコンテナを渡すので TextKit 1 で動く。
         unsafe { msg_send![super(this), initWithFrame: frame, textContainer: Some(container)] }
+    }
+
+    /// コピー時に付ける改行コード。
+    pub(crate) fn eol(&self) -> Eol {
+        self.ivars().eol.get()
+    }
+
+    pub(crate) fn set_eol(&self, eol: Eol) {
+        self.ivars().eol.set(eol);
     }
 
     /// 文書の端のすき間の高さを変える。
@@ -179,7 +188,7 @@ impl SnipTextView {
     /// super は呼ばない。super に任せると RTF などほかの型に LF のまま載り、
     /// 型の間で改行が食い違うため。属性付きのコピーは差分ツールには要らない。
     fn write_selection_as_plain_text(&self, pboard: &NSPasteboard) -> bool {
-        let Some(text) = crate::eol::selected_text_for_copy(self, self.ivars().eol) else {
+        let Some(text) = crate::eol::selected_text_for_copy(self, self.eol()) else {
             return false;
         };
         // SAFETY: 読み取るだけの extern static で、AppKit の読み込み後は常に有効。

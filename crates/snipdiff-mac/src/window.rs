@@ -10,20 +10,20 @@ use std::time::{Duration, Instant};
 
 use dispatch2::DispatchQueue;
 use objc2::rc::Retained;
-use objc2::runtime::ProtocolObject;
+use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{AnyThread as _, MainThreadOnly as _, Message as _};
 use objc2_app_kit::{
-    NSAutoresizingMaskOptions, NSBorderType, NSLayoutManager, NSScrollView, NSSplitView,
-    NSSplitViewDividerStyle, NSTextContainer, NSTextStorage, NSView, NSWindow,
+    NSAutoresizingMaskOptions, NSBorderType, NSLayoutManager, NSPasteboard, NSScrollView,
+    NSSplitView, NSSplitViewDividerStyle, NSTextContainer, NSTextStorage, NSView, NSWindow,
 };
-use objc2_foundation::{MainThreadMarker, NSPoint, NSRange, NSRect, NSSize};
+use objc2_foundation::{MainThreadMarker, NSPoint, NSRange, NSRect, NSSize, NSString};
 use snipdiff_core::compute::{SideBySideDiff, StageTimings};
 use snipdiff_core::engine::{Delivery, Engine, Generation};
 use snipdiff_core::highlight::{
     EditWindow, HighlightRequest, HighlightResult, Language, PaneStyles,
 };
 use snipdiff_core::session::{Command, Defaults, Effect, Session};
-use snipdiff_core::text::Eol;
+use snipdiff_core::text::{self, Eol};
 use snipdiff_core::view::{Side, diff_pane};
 
 use crate::colors::Palette;
@@ -36,6 +36,7 @@ use crate::ffi::line_layout::InputLayoutDelegate;
 use crate::ffi::notify::BoundsObserver;
 use crate::ffi::text_view::{EdgeGaps, SnipTextView};
 use crate::highlight::{HighlightWorker, Painter, StyleColors};
+use crate::input;
 use crate::text_style::{self, TextStyle};
 
 /// 差分パネルの初期の高さ（現行の `usePanelResize` と同じ）。
@@ -75,7 +76,6 @@ impl TextPane {
         mtm: MainThreadMarker,
         style: &TextStyle,
         editable: bool,
-        eol: Eol,
         layout: &NSLayoutManager,
         painter: Rc<Painter>,
     ) -> Self {
@@ -96,7 +96,7 @@ impl TextPane {
         container.setWidthTracksTextView(false);
         layout.addTextContainer(&container);
 
-        let view = SnipTextView::new(mtm, NSRect::ZERO, &container, eol);
+        let view = SnipTextView::new(mtm, NSRect::ZERO, &container);
         configure_text_view(&view, style, editable);
 
         let scroll = NSScrollView::initWithFrame(NSScrollView::alloc(mtm), NSRect::ZERO);
@@ -204,7 +204,7 @@ impl InputPane {
         let layout = NSLayoutManager::new();
         let layout_delegate = InputLayoutDelegate::new(mtm, style.metrics, Rc::clone(&painter));
         layout.setDelegate(Some(ProtocolObject::from_ref(&*layout_delegate)));
-        let pane = TextPane::new(mtm, style, true, Eol::Lf, &layout, painter);
+        let pane = TextPane::new(mtm, style, true, &layout, painter);
         let scroll_observer = BoundsObserver::new(&pane.scroll.contentView(), || {
             with_current(WindowController::highlight_scrolled);
         });
@@ -257,7 +257,7 @@ impl DiffPane {
                 Rc::clone(&painter),
             ),
         );
-        let pane = TextPane::new(mtm, style, false, Eol::Lf, &layout, painter);
+        let pane = TextPane::new(mtm, style, false, &layout, painter);
         let scroll_observer = BoundsObserver::new(&pane.scroll.contentView(), move || {
             with_current(|controller| {
                 controller.sync_scroll(side);
@@ -465,6 +465,9 @@ impl WindowController {
             }
         });
         CURRENT.set(Rc::downgrade(&controller));
+        for side in SIDES {
+            controller.show_eol(side);
+        }
         Ok(controller)
     }
 
@@ -474,20 +477,15 @@ impl WindowController {
 
     /// 入力が変わったとき（変換中でないとき）に呼ばれる。左右の写しをワーカーに送る。
     pub(crate) fn input_changed(&self, side: Side, units: Vec<u16>) {
-        let input = {
+        {
             let mut texts = self.texts.borrow_mut();
             let slot = match side {
                 Side::Original => &mut texts.original,
                 Side::Modified => &mut texts.modified,
             };
             *slot = Arc::from(units);
-            DiffInput {
-                original: Arc::clone(&texts.original),
-                modified: Arc::clone(&texts.modified),
-                options: self.session.borrow().diff_options(),
-            }
-        };
-        self.submitted.set(self.engine.submit(input));
+        }
+        self.submit_diff();
         // 送った写しは今の入力ペインのテキストと同じなので、写した後の編集を数え直す。
         self.highlight.pending[slot(side)].set(EditWindow::IDENTITY);
         if self.language().is_some() {
@@ -497,6 +495,19 @@ impl WindowController {
             feature = "e2e-driver" => { crate::e2e::submitted(self); }
             _ => {}
         }
+    }
+
+    /// 最後に写した左右の入力と今の設定で、差分をワーカーに送る。
+    fn submit_diff(&self) {
+        let input = {
+            let texts = self.texts.borrow();
+            DiffInput {
+                original: Arc::clone(&texts.original),
+                modified: Arc::clone(&texts.modified),
+                options: self.session.borrow().diff_options(),
+            }
+        };
+        self.submitted.set(self.engine.submit(input));
     }
 
     /// 入力ペインの文字が変わった。`NSTextStorage` が編集を処理している途中に呼ばれるので、
@@ -514,13 +525,138 @@ impl WindowController {
 
     /// ハイライトの言語を替える。`None` は Plain Text。
     pub(crate) fn set_language(&self, language: Option<Language>) {
-        let effects = self
-            .session
-            .borrow_mut()
-            .apply(Command::SetLanguage(language));
-        // 言語を替えるコマンドが頼むのは、ハイライトのやり直しだけ（同じ言語なら何も頼まない）。
-        if effects.contains(&Effect::Rehighlight) {
-            self.rehighlight();
+        self.run(Command::SetLanguage(language), &[]);
+    }
+
+    /// `side` の全文を、ペーストボードの文字列で置き換える（貼り付けて置換。設計書 6 章の 7）。
+    /// 改行は LF にし、その側の改行コードを貼った文字列の多い方に合わせる。文字列がなければ何もしない。
+    pub(crate) fn paste_replace(&self, side: Side, pasteboard: &NSPasteboard) {
+        let Some(pasted) = ffi::pasteboard::read_string(pasteboard) else {
+            return;
+        };
+        let eols = text::count_eols(&pasted);
+        self.run(
+            Command::PasteReplace { side, eols },
+            &text::normalize_eol(&pasted),
+        );
+        self.name_undo("貼り付けて置換");
+    }
+
+    /// 片側を空にする。`None` なら両側（メニューのクリア）。改行コードは変えない。
+    pub(crate) fn clear(&self, side: Option<Side>) {
+        self.run(side.map_or(Command::ClearBoth, Command::Clear), &[]);
+        self.name_undo("クリア");
+    }
+
+    /// 左右の入力を、改行コードごと入れ替える。
+    pub(crate) fn swap(&self) {
+        self.run(Command::Swap, &[]);
+        self.name_undo("左右の入れ替え");
+    }
+
+    /// その側の改行コードを変える。取り消しとやり直しからも呼ぶ。
+    fn set_eol(&self, side: Side, eol: Eol) {
+        self.run(Command::SetEol(side, eol), &[]);
+    }
+
+    /// キーボードの入力を受けている入力ペイン。
+    pub(crate) fn focused_input(&self) -> Option<Side> {
+        let responder = self.window.firstResponder()?;
+        let responder: &AnyObject = &responder;
+        SIDES.into_iter().find(|&side| {
+            let view: &AnyObject = &self.input_pane(side).pane.view;
+            std::ptr::eq(view, responder)
+        })
+    }
+
+    /// どちらかの入力に文字があるか。
+    pub(crate) fn has_input(&self) -> bool {
+        SIDES
+            .into_iter()
+            .any(|side| self.input_pane(side).pane.storage.length() > 0)
+    }
+
+    /// コマンドを session に通し、返った依頼を順に実行する。`pasted` は `ReplaceInput` で入れる文字列
+    /// （改行は LF にしたもの）。
+    fn run(&self, command: Command, pasted: &[u16]) {
+        let previous_eols = SIDES.map(|side| self.session.borrow().eol(side));
+        // 依頼を実行する間は借用を持たない（置き換えの途中で、デリゲートから入力の変更が届く）。
+        let effects = self.session.borrow_mut().apply(command);
+        for effect in effects {
+            match effect {
+                Effect::ReplaceInput(side) => self.replace_input(side, pasted),
+                Effect::ClearInput(side) => self.replace_input(side, &[]),
+                Effect::SwapInputs => self.swap_inputs(),
+                Effect::EolChanged(side) => self.eol_changed(side, previous_eols[slot(side)]),
+                Effect::Recompute => {
+                    self.submit_diff();
+                    cfg_select! {
+                        feature = "e2e-driver" => { crate::e2e::submitted(self); }
+                        _ => {}
+                    }
+                }
+                Effect::Rehighlight => self.rehighlight(),
+                // 文字の大きさ・タブ幅・折り返し・印の描き方を変えるコマンドは、まだ送る所がない。
+                Effect::Relayout | Effect::Redraw => {
+                    crate::diag::log!("まだ実行できない依頼: {effect:?}");
+                }
+            }
+        }
+    }
+
+    /// 入力ペインの全文を `units`（改行は LF）にする。同じ文字列なら何もしない（取り消しに空の操作を
+    /// 積まない）。
+    fn replace_input(&self, side: Side, units: &[u16]) {
+        let pane = &self.input_pane(side).pane;
+        let current = pane.storage.string();
+        if current.length() == units.len() && ffi::appkit::copy_utf16(&current) == units {
+            return;
+        }
+        let replacement = ffi::appkit::attributed_string(units, &self.style.attributes);
+        input::replace_all(&pane.view, &pane.storage, &replacement);
+    }
+
+    /// 左右の入力を入れ替える。変換中の文字は先に確定し、確定した文字ごと入れ替える。
+    fn swap_inputs(&self) {
+        let [original, modified] = SIDES.map(|side| {
+            let pane = &self.input_pane(side).pane;
+            input::commit_marked_text(&pane.view);
+            ffi::appkit::copy_utf16(&pane.storage.string())
+        });
+        self.replace_input(Side::Original, &modified);
+        self.replace_input(Side::Modified, &original);
+    }
+
+    /// その側の改行コードをペインに写し、取り消したら `previous` に戻す操作を登録する。
+    ///
+    /// テキストの置き換えと同じ取り消しのグループに入るので、入替や貼り付けて置換を 1 回取り消すと、
+    /// 改行コードも一緒に戻る（テキストだけが戻ると、コピーの改行コードがテキストと食い違う）。
+    fn eol_changed(&self, side: Side, previous: Eol) {
+        self.show_eol(side);
+        let view = &self.input_pane(side).pane.view;
+        if let Some(undo) = view.undoManager() {
+            ffi::undo::register(&undo, view, move || {
+                with_current(|controller| controller.set_eol(side, previous));
+            });
+        }
+    }
+
+    /// session の改行コードを、その側の入力ペインと差分ペインのコピーに写す。
+    fn show_eol(&self, side: Side) {
+        let eol = self.session.borrow().eol(side);
+        self.input_pane(side).pane.view.set_eol(eol);
+        self.diff_pane(side).pane.view.set_eol(eol);
+    }
+
+    /// この操作で積んだ取り消しに名前を付ける（「取り消す」の項目に出る）。何も積んでいなければ、
+    /// 前の操作の名前を変えないよう、何もしない。
+    fn name_undo(&self, name: &str) {
+        let Some(undo) = self.before.pane.view.undoManager() else {
+            return;
+        };
+        // 取り消しの管理は、操作の中で最初に積んだときにグループを開く（groupsByEvent）。
+        if undo.groupingLevel() > 0 {
+            undo.setActionName(&NSString::from_str(name));
         }
     }
 
@@ -528,7 +664,7 @@ impl WindowController {
     /// ワーカーの解析状態を捨てさせる（メモリを返す）。
     fn rehighlight(&self) {
         *self.highlight.latest.borrow_mut() = [None, None];
-        for side in [Side::Original, Side::Modified] {
+        for side in SIDES {
             self.input_pane(side).pane.repaint(None);
             self.diff_pane(side).pane.repaint(None);
         }
@@ -543,7 +679,7 @@ impl WindowController {
     /// 今の入力と表示範囲をハイライトのワーカーに送る。
     fn submit_highlight(&self) {
         // 表示範囲を求める間に AppKit がレイアウトのデリゲートを呼ぶので、借用より先に求める。
-        let visible = [Side::Original, Side::Modified].map(|side| {
+        let visible = SIDES.map(|side| {
             vec![
                 self.input_pane(side).pane.visible_chars(),
                 self.diff_pane(side).pane.visible_chars(),
@@ -753,6 +889,19 @@ impl WindowController {
 /// 計測の台本（`crate::e2e`）だけが使う操作。
 #[cfg(feature = "e2e-driver")]
 impl WindowController {
+    /// 入力の文字に付けるフォント。
+    pub(crate) fn input_font(&self) -> &objc2_app_kit::NSFont {
+        &self.style.font
+    }
+
+    /// その側のコピーの改行コード（入力ペイン, 差分ペイン）。
+    pub(crate) fn copy_eols(&self, side: Side) -> [Eol; 2] {
+        [
+            self.input_pane(side).pane.view.eol(),
+            self.diff_pane(side).pane.view.eol(),
+        ]
+    }
+
     pub(crate) fn submitted(&self) -> Generation {
         self.submitted.get()
     }
@@ -798,7 +947,7 @@ impl WindowController {
 
     /// 左右の入力ペインを末尾までスクロールする。
     pub(crate) fn scroll_inputs_to_end(&self) {
-        for side in [Side::Original, Side::Modified] {
+        for side in SIDES {
             let pane = &self.input_pane(side).pane;
             pane.view
                 .scrollRangeToVisible(NSRange::new(pane.storage.length(), 0));
@@ -902,6 +1051,9 @@ fn deliver_highlight(result: HighlightResult) {
 }
 
 /// 左右の配列の添字。
+/// 左・右の順の両側。`slot` の添字と同じ並び。
+const SIDES: [Side; 2] = [Side::Original, Side::Modified];
+
 const fn slot(side: Side) -> usize {
     match side {
         Side::Original => 0,

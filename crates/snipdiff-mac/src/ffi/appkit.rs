@@ -182,7 +182,7 @@ pub(crate) fn attributed_string(
 }
 
 /// 文字列の `index` の文字に付いたフォント。レイアウトの後に読めば、フォントの置き換えの後の値になる。
-#[cfg(test)]
+#[cfg(any(test, feature = "e2e-driver"))]
 pub(crate) fn font_at(string: &NSAttributedString, index: usize) -> Option<Retained<NSFont>> {
     // SAFETY: 属性が続く範囲は受け取らない（null を渡してよい引数）。キーは AppKit の定数。
     let value = unsafe {

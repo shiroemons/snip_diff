@@ -1,7 +1,7 @@
 //! 入力ペインの編集の扱い（設計書 6 章の 1・7）。
 
 use objc2::rc::Retained;
-use objc2_app_kit::{NSTextInputClient as _, NSTextView};
+use objc2_app_kit::{NSTextInputClient as _, NSTextStorage, NSTextView};
 use objc2_foundation::{NSArray, NSAttributedString, NSRange, NSString, NSValue};
 use snipdiff_core::text::{self, LF};
 
@@ -91,6 +91,46 @@ fn replace_with_normalized(
         view.setSelectedRange(at);
         view.scrollRangeToVisible(at);
     }
+}
+
+/// 全文を置き換える（貼り付けて置換・クリア・入替）。取り消しは 1 回で戻る単位にし、カーソルは先頭に
+/// 置いて先頭を表示する（Monaco の `setValue` と同じ）。
+///
+/// 文字は `replacement` の属性で入れる。`replaceCharactersInRange:withString:` は前後の文字の属性を
+/// 引き継ぐので、空のペインに入れると属性がなく、等幅フォントにならない。
+pub(crate) fn replace_all(
+    view: &NSTextView,
+    storage: &NSTextStorage,
+    replacement: &NSAttributedString,
+) {
+    commit_marked_text(view);
+    let whole = NSRange::new(0, storage.length());
+    view.breakUndoCoalescing();
+    // 取り消しの登録は shouldChangeTextInRange が行う。デリゲートも呼ばれるが、改行は LF にしてあるので
+    // そのまま通る。
+    if !view.shouldChangeTextInRange_replacementString(whole, Some(&replacement.string())) {
+        return;
+    }
+    storage.replaceCharactersInRange_withAttributedString(whole, replacement);
+    view.didChangeText();
+    view.breakUndoCoalescing();
+    let start = NSRange::new(0, 0);
+    view.setSelectedRange(start);
+    view.scrollRangeToVisible(start);
+}
+
+/// 変換中の文字があれば、インプットメソッドに変換を終えさせ、今の文字のまま確定する。
+///
+/// メニューの ⌘ のキーは変換中でもインプットメソッドより先に届く。変換中の範囲を残したまま全文を
+/// 置き換えると、その範囲が文書の外を指す。
+pub(crate) fn commit_marked_text(view: &NSTextView) {
+    if !view.hasMarkedText() {
+        return;
+    }
+    if let Some(context) = view.inputContext() {
+        context.discardMarkedText();
+    }
+    view.unmarkText();
 }
 
 /// 置き換えた後の、最後に挿入した文字列の末尾の位置。

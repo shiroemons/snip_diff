@@ -15,7 +15,6 @@ path = "src/main.rs"
 [features]
 # シナリオテストと計測のための台本実行機能。製品ビルドには入れない（設計書 15 章）。
 e2e-driver = [
-    "objc2-app-kit/NSEvent",
     "objc2-foundation/NSProcessInfo",
     "objc2-app-kit/NSBitmapImageRep",
     "objc2-app-kit/NSImageRep",
@@ -73,6 +72,8 @@ features = [
     "NSColor",
     "NSColorList",
     "NSControl",
+    # メニューの修飾キー（⌃⌘V の NSEventModifierFlags）。
+    "NSEvent",
     "NSFont",
     "NSFontDescriptor",
     "NSGraphics",
@@ -89,6 +90,8 @@ features = [
     "NSText",
     "NSTextContainer",
     "NSTextInputClient",
+    # 全文を置き換える前に、変換中の文字をインプットメソッドに確定させる（discardMarkedText）。
+    "NSTextInputContext",
     "NSTextLayoutManager",
     "NSTextStorage",
     "NSTextView",
