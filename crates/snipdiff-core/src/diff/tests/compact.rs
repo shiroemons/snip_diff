@@ -329,6 +329,16 @@ fn changes_without_char_changes_paint_whole_lines() {
     assert_eq!(ranges.coarse_char_changes, 0);
 }
 
+/// 変更のない差分（同じテキストどうし）では、どちらの側も何も塗らない。
+#[test]
+fn no_changes_paint_nothing() {
+    let text = Document::from_str("same\ntext\n");
+    let ranges = compact(&diff_of(Vec::new()), &text, &text, &CompactLimits::DEFAULT);
+    assert!(ranges.original.is_empty(), "{:?}", ranges.original);
+    assert!(ranges.modified.is_empty(), "{:?}", ranges.modified);
+    assert_eq!(ranges.coarse_char_changes, 0);
+}
+
 /// テキストと食い違う差分（テキストより後ろの行）でも panic せず、範囲の外の行は塗らない。
 #[test]
 fn lines_outside_the_text_are_not_painted() {

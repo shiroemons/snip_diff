@@ -64,7 +64,7 @@ unit	app/renderer/components/Footer.test.tsx	Footer > Language selection > shoul
 unit	app/renderer/components/Footer.test.tsx	Footer > Render whitespace selection > should display current renderWhitespace value	scenario		空白表示モードの現在値が表示に反映される
 unit	app/renderer/components/Footer.test.tsx	Footer > Render whitespace selection > should default to all	core	snipdiff_core::session::tests::the_initial_options_match_the_current_app	session: 空白表示モードの既定値は all
 unit	app/renderer/components/Footer.test.tsx	Footer > Render whitespace selection > should change renderWhitespace when selected	core	snipdiff_core::session::tests::the_whitespace_mode_redraws	session: 空白表示モードの変更が設定に反映される
-unit	app/renderer/components/Footer.test.tsx	Footer > Render whitespace selection > should support all renderWhitespace options	core		constants: 空白表示モード5種（none/boundary/selection/trailing/all）
+unit	app/renderer/components/Footer.test.tsx	Footer > Render whitespace selection > should support all renderWhitespace options	core	snipdiff_core::view::whitespace::tests::every_mode_renders_differently	constants: 空白表示モード5種（none/boundary/selection/trailing/all）
 unit	app/renderer/components/Footer.test.tsx	Footer > Stats display > should show correct stat classes	drop		CSS クラス名の確認のみ
 unit	app/renderer/components/Footer.test.tsx	Footer > Stats display > should display zero stats correctly	scenario	e2e::chrome::CHROME_STATS_ZERO	統計が 0 のとき +0 -0 0 hunks と出る
 unit	app/renderer/components/Footer.test.tsx	Footer > Development mode indicator > should not display DEV indicator in test environment	drop		開発モード表示は React 固有で Rust 版に対応物なし
@@ -231,7 +231,7 @@ unit	app/renderer/features/diff/hooks/useCompactMode.test.ts	useCompactMode > co
 unit	app/renderer/features/diff/hooks/useCompactMode.test.ts	useCompactMode > compactMode が true の時 > should handle lineChanges with charChanges	render	e2e::compact::COMPACT_ON	文字単位の差分が行内ハイライトの範囲として描かれる
 unit	app/renderer/features/diff/hooks/useCompactMode.test.ts	useCompactMode > compactMode が true の時 > should clear existing decorations before creating new ones	drop		Monaco の decorations collection の clear 呼び出しの検査
 unit	app/renderer/features/diff/hooks/useCompactMode.test.ts	useCompactMode > エッジケース > should handle null lineChanges	drop		Monaco の lineChanges が null の場合の防御で振る舞いがない
-unit	app/renderer/features/diff/hooks/useCompactMode.test.ts	useCompactMode > エッジケース > should handle empty lineChanges array	render		変更行が無いとき行内ハイライトが描かれない
+unit	app/renderer/features/diff/hooks/useCompactMode.test.ts	useCompactMode > エッジケース > should handle empty lineChanges array	core	snipdiff_core::diff::tests::compact::no_changes_paint_nothing	変更行が無いとき行内ハイライトが描かれない
 unit	app/renderer/features/diff/hooks/useCompactMode.test.ts	useCompactMode > エッジケース > should handle null lineChange in array	drop		Monaco の lineChange が null の場合の防御で振る舞いがない
 unit	app/renderer/features/diff/hooks/useCompactMode.test.ts	useCompactMode > エッジケース > should handle missing model	drop		Monaco のモデル未取得時の防御で振る舞いがない
 unit	app/renderer/features/diff/hooks/useCompactMode.test.ts	useCompactMode > エッジケース > should handle line with maxColumn = 1 (empty line)	render	e2e::compact::COMPACT_ON	空行の変更が行全体のマーカーで描かれる

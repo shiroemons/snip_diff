@@ -201,6 +201,23 @@ mod tests {
         assert_eq!(render(SAMPLE, RenderWhitespace::None, &[]), "____________");
     }
 
+    /// 設定の 5 つの値は、どれも別の表示になる（どの値を選んでも意味がある）。
+    #[test]
+    fn every_mode_renders_differently() {
+        let modes = [
+            RenderWhitespace::None,
+            RenderWhitespace::Boundary,
+            RenderWhitespace::Selection,
+            RenderWhitespace::Trailing,
+            RenderWhitespace::All,
+        ];
+        let rendered: std::collections::HashSet<String> = modes
+            .iter()
+            .map(|&mode| render(SAMPLE, mode, &[1..4, 9..12]))
+            .collect();
+        assert_eq!(rendered.len(), modes.len(), "{rendered:?}");
+    }
+
     #[test]
     fn all_renders_every_space_and_tab() {
         assert_eq!(render(SAMPLE, RenderWhitespace::All, &[]), "··_·_··_→_·→");
