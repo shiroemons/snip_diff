@@ -121,6 +121,16 @@ const algorithmCases = [
   { algorithm: 'myers', seed: 14, len1: 40, len2: 1, alphabet: 2 },
   { algorithm: 'myers', seed: 15, len1: 0, len2: 10, alphabet: 2 },
   { algorithm: 'myers', seed: 16, len1: 50, len2: 50, alphabet: 1 },
+  // 長さが近く、d が大きい組。経路の共有と使い回しが多く、経路の持ち方の誤りが出やすい。
+  // 長さの偶奇の 4 通りと n = m ± 1 を含め、d が FastInt32Array の伸びの境目（10 → 20 → 40）をまたぐ。
+  { algorithm: 'myers', seed: 31, len1: 400, len2: 400, alphabet: 2 },
+  { algorithm: 'myers', seed: 32, len1: 401, len2: 400, alphabet: 3 },
+  { algorithm: 'myers', seed: 33, len1: 400, len2: 401, alphabet: 4 },
+  { algorithm: 'myers', seed: 34, len1: 401, len2: 401, alphabet: 2 },
+  { algorithm: 'myers', seed: 35, len1: 1200, len2: 1199, alphabet: 3 },
+  { algorithm: 'myers', seed: 36, len1: 999, len2: 1000, alphabet: 4 },
+  { algorithm: 'myers', seed: 37, len1: 60, len2: 61, alphabet: 2 },
+  { algorithm: 'myers', seed: 38, len1: 41, len2: 40, alphabet: 3 },
   { algorithm: 'dp', seed: 21, len1: 30, len2: 40, alphabet: 3 },
   { algorithm: 'dp', seed: 22, len1: 100, len2: 120, alphabet: 4 },
   { algorithm: 'dp', seed: 23, len1: 1, len2: 30, alphabet: 2 },
