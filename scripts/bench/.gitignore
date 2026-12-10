@@ -2,8 +2,9 @@
 data/
 # swiftc でビルドした winwatch のバイナリ
 winwatch
-# Electron 版の既定の --user-data-dir と、measure.sh の一時ログ
+# Electron 版の既定の --user-data-dir と、stage1.sh が electron-stage1 に使う --user-data-dir と、measure.sh の一時ログ
 ud-electron/
+ud-electron-stage1/
 stdout.*
 # Playwright の依存（node_modules へのリンクなど）
 pw/node_modules
