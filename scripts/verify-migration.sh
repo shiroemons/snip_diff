@@ -161,6 +161,14 @@ for arch in $archs; do
     expect_equal "最小 OS（${arch}）" "$SNIPDIFF_MIN_MACOS" "$minos"
 done
 
+# 台本実行機能（feature e2e-driver）は製品に入れない（設計書 15 章）。strip した実行ファイルではシンボルを
+# 調べられないので、台本だけが読む環境変数の名前が実行ファイルの中にないことで確かめる。
+if LC_ALL=C grep -a -q "SNIPDIFF_E2E" "$exe"; then
+    fail "実行ファイルに台本実行機能が入っている（SNIPDIFF_E2E が見つかった）"
+else
+    pass "実行ファイルに台本実行機能が入っていない"
+fi
+
 echo "--- 署名"
 if codesign --verify --strict --deep "$app" 2>&1; then
     pass "codesign --verify --strict --deep"

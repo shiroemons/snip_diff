@@ -252,6 +252,8 @@ pub(crate) fn start(mtm: MainThreadMarker) {
     ) else {
         return;
     };
+    // この環境変数の名前は、製品のビルドに台本実行機能が入っていないことの目印にもなる
+    // （scripts/verify-migration.sh が実行ファイルにこの文字列がないことを確かめる）。台本の外では使わない。
     let scenario = match std::env::var("SNIPDIFF_E2E").as_deref() {
         Ok("typing") => Scenario::Typing,
         Ok("align") => Scenario::Align,
