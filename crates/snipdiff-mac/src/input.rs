@@ -1,8 +1,8 @@
 //! 入力ペインの編集の扱い（設計書 6 章の 1・7）。
 
 use objc2::rc::Retained;
-use objc2_app_kit::{NSTextInputClient as _, NSTextStorage, NSTextView};
-use objc2_foundation::{NSArray, NSRange, NSString, NSValue};
+use objc2_app_kit::{NSTextInputClient as _, NSTextView};
+use objc2_foundation::{NSArray, NSAttributedString, NSRange, NSString, NSValue};
 use snipdiff_core::text::{self, LF};
 
 use crate::eol;
@@ -15,7 +15,7 @@ use crate::ffi::input_delegate::InputIvars;
 /// 単数形の代わりにこちらを呼ぶので、貼り付け・ドロップ・IME の確定がすべてここを通る。
 pub(crate) fn should_change_text(
     view: &NSTextView,
-    storage: &NSTextStorage,
+    ivars: &InputIvars,
     ranges: &NSArray<NSValue>,
     strings: Option<&NSArray<NSString>>,
 ) -> bool {
@@ -34,7 +34,7 @@ pub(crate) fn should_change_text(
         return true;
     }
     let affected = ffi::appkit::ranges_from_values(ranges);
-    let current = storage.string();
+    let current = ivars.storage.string();
     let normalized: Vec<_> = affected
         .iter()
         .zip(&replacements)
@@ -43,21 +43,28 @@ pub(crate) fn should_change_text(
             eol::normalize_insertion(units, next == [LF]).into_owned()
         })
         .collect();
-    replace_with_normalized(view, storage, ranges, &affected, &normalized);
+    replace_with_normalized(view, ivars, ranges, &affected, &normalized);
     false
 }
 
 /// 正規化した文字列で置き換える。取り消しは 1 回で戻る単位にし、操作名は「ペースト」にする。
+///
+/// 文字は入力の書式（`typing_attributes`）を付けて入れる。`replaceCharactersInRange:withString:` は前後の
+/// 文字の属性を引き継ぐので、空のペインに入れると属性がなく、既定のフォント（12pt）になる。
 fn replace_with_normalized(
     view: &NSTextView,
-    storage: &NSTextStorage,
+    ivars: &InputIvars,
     ranges: &NSArray<NSValue>,
     affected: &[NSRange],
     normalized: &[Vec<u16>],
 ) {
-    let strings: Vec<Retained<NSString>> = normalized
+    let replacements: Vec<Retained<NSAttributedString>> = normalized
         .iter()
-        .map(|units| ffi::appkit::ns_string_from_utf16(units))
+        .map(|units| ffi::appkit::attributed_string(units, &ivars.typing_attributes))
+        .collect();
+    let strings: Vec<Retained<NSString>> = replacements
+        .iter()
+        .map(|replacement| replacement.string())
         .collect();
     view.breakUndoCoalescing();
     // 取り消しの登録は shouldChangeTextInRanges が行う。ここでデリゲートがもう一度呼ばれるが、
@@ -66,10 +73,11 @@ fn replace_with_normalized(
     if !view.shouldChangeTextInRanges_replacementStrings(ranges, Some(&replacement_strings)) {
         return;
     }
+    let storage = &ivars.storage;
     storage.beginEditing();
     // 後ろから置き換えると、前の範囲の位置がずれない（AppKit が渡す範囲は昇順で重ならない）。
-    for (range, string) in affected.iter().zip(&strings).rev() {
-        storage.replaceCharactersInRange_withString(*range, string);
+    for (range, replacement) in affected.iter().zip(&replacements).rev() {
+        storage.replaceCharactersInRange_withAttributedString(*range, replacement);
     }
     storage.endEditing();
     view.didChangeText();

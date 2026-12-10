@@ -102,7 +102,7 @@ define_class!(
             guarded_or(
                 "textView:shouldChangeTextInRanges:replacementStrings:",
                 true,
-                || input::should_change_text(view, &self.ivars().storage, ranges, strings),
+                || input::should_change_text(view, self.ivars(), ranges, strings),
             )
         }
 
