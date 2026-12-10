@@ -145,13 +145,36 @@ pub fn describe(code_point: u32) -> Option<Description> {
 /// 強調した範囲の文字の説明。ASCII 以外の文字（設定の `nonBasicASCII`）で強調しただけの文字にも、定型文を返す。
 #[must_use]
 pub fn describe_highlight(range: &HighlightRange) -> Description {
+    describe_marked(range.kind, range.code_point)
+}
+
+/// `kind` として強調した文字 `code_point` の説明。
+#[must_use]
+pub fn describe_marked(kind: HighlightKind, code_point: u32) -> Description {
     // 不可視・紛らわしい文字として強調した文字は、必ず describe が説明を返す。返さないのは nonBasicASCII だけ。
     debug_assert!(
-        range.kind == HighlightKind::NonBasicAscii || describe(range.code_point).is_some(),
-        "強調した U+{:04X} に説明がない",
-        range.code_point
+        kind == HighlightKind::NonBasicAscii || describe(code_point).is_some(),
+        "強調した U+{code_point:04X} に説明がない"
     );
-    describe(range.code_point).unwrap_or_else(|| non_basic_ascii(range.code_point))
+    describe(code_point).unwrap_or_else(|| non_basic_ascii(code_point))
+}
+
+impl Description {
+    /// 読み上げる文。浮き窓と同じ順に、種類・名前・説明・節（見出しと本文）を行に並べる。本文の
+    /// Markdown のコードの記号（バッククォート）は、読み上げで記号の名前が挟まらないよう外す。
+    #[must_use]
+    pub fn plain_text(&self) -> String {
+        let mut lines = vec![
+            Cow::Borrowed(self.category.label()),
+            Cow::Borrowed(self.name.as_ref()),
+            Cow::Borrowed(self.description.as_ref()),
+        ];
+        for section in self.sections() {
+            lines.push(Cow::Borrowed(section.heading));
+            lines.push(section.body);
+        }
+        lines.join("\n").replace('`', "")
+    }
 }
 
 fn translation(code_point: u32) -> Option<&'static Translation> {

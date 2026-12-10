@@ -8,6 +8,7 @@
 use std::ops::Range;
 use std::sync::Arc;
 
+use super::describe::{Description, describe, describe_marked};
 use super::detect::{HighlightKind, UnicodeHighlights, compute_highlights};
 use crate::highlight::{EditWindow, ProjectedSources};
 use crate::session::UnicodeHighlight;
@@ -268,6 +269,38 @@ impl PaneMarks {
     }
 }
 
+/// 表示中のテキスト `text` の位置 `offset` にある文字の範囲と説明（マウスを置いた文字と、カーソル位置の
+/// 文字）。`mark` はその位置の枠（[`PaneMarks::at`]）。
+///
+/// 枠のある文字は枠の種類で説明する（ASCII 以外の文字として強調しただけの文字にも説明を出す）。枠のない
+/// 文字は、説明のある文字だけ（現行と同じく、強調したかによらない。多すぎて枠を省いたときも出る）。
+/// サロゲートペアの後ろの半分の位置は、その文字の位置とみなす。
+#[must_use]
+pub fn describe_at(
+    text: &[u16],
+    offset: usize,
+    mark: Option<&Mark>,
+) -> Option<(Range<usize>, Description)> {
+    if let Some(mark) = mark.filter(|mark| mark.range.contains(&offset)) {
+        return Some((
+            mark.range.clone(),
+            describe_marked(mark.kind, mark.code_point),
+        ));
+    }
+    let in_second_half = offset
+        .checked_sub(1)
+        .and_then(|before| text.get(before..=offset))
+        .is_some_and(|pair| {
+            (0xD800..=0xDBFF).contains(&pair[0]) && (0xDC00..=0xDFFF).contains(&pair[1])
+        });
+    let start = if in_second_half { offset - 1 } else { offset };
+    let code_point = char::decode_utf16(text.get(start..)?.iter().copied())
+        .next()?
+        .ok()?;
+    describe(u32::from(code_point))
+        .map(|description| (start..start + code_point.len_utf16(), description))
+}
+
 fn signed(value: usize) -> isize {
     isize::try_from(value).unwrap_or(isize::MAX)
 }
@@ -389,5 +422,51 @@ mod tests {
         let found = marks.in_range(0..pane.len());
         assert_eq!(ranges(&found), vec![0..1, 4..5]);
         assert_eq!(found[1].code_point, 0x043E);
+    }
+
+    #[test]
+    fn 位置の文字の説明は枠の種類か_説明のある文字で引く() {
+        let text = utf16("a\u{200B}b\u{00E9}\u{1D41A}");
+        // 枠のない、説明のない文字。
+        assert_eq!(describe_at(&text, 0, None), None);
+        // 枠がなくても、説明のある文字は説明する（多すぎて枠を省いたときと同じ）。
+        let (range, description) = describe_at(&text, 1, None).expect("ゼロ幅スペース");
+        assert_eq!(range, 1..2);
+        assert_eq!(description.name, "ゼロ幅スペース (U+200B)");
+        // ASCII 以外の文字として強調しただけの文字は、枠の種類で説明する。
+        let mark = Mark {
+            range: 3..4,
+            kind: HighlightKind::NonBasicAscii,
+            code_point: 0xE9,
+        };
+        assert_eq!(describe_at(&text, 3, None), None, "枠がなければ説明しない");
+        let (range, description) = describe_at(&text, 3, Some(&mark)).expect("枠のある文字");
+        assert_eq!(range, 3..4);
+        assert_eq!(description.code_point, 0xE9);
+        // 位置に掛からない枠は使わない。
+        assert_eq!(describe_at(&text, 2, Some(&mark)), None);
+        // サロゲートペアは、どちらの半分の位置でも 1 文字として引く。
+        for offset in [4, 5] {
+            let (range, description) = describe_at(&text, offset, None).expect("BMP の外の文字");
+            assert_eq!(range, 4..6, "{offset}");
+            assert_eq!(description.code_point, 0x1D41A);
+        }
+        assert_eq!(describe_at(&text, 6, None), None, "末尾");
+    }
+
+    #[test]
+    fn 読み上げる文は浮き窓と同じ順に並べる() {
+        let description = describe(0x043E).expect("キリル文字の о");
+        let text = description.plain_text();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines[0], "紛らわしい文字");
+        assert_eq!(lines[1], description.name);
+        assert!(text.contains(description.description.as_ref()));
+        let similar = text.find("類似文字").expect("類似文字の節");
+        let risk = text.find("セキュリティリスク/影響").expect("リスクの節");
+        assert!(similar < risk, "{text}");
+        // 例の節の `google.com` は、記号を外して読む。
+        assert!(text.contains("google.com"), "{text}");
+        assert!(!text.contains('`'), "{text}");
     }
 }

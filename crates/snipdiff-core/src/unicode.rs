@@ -23,10 +23,10 @@ mod word;
 mod tests;
 
 pub use control::{ControlGlyph, control_glyph};
-pub use describe::{Category, Description, Section, describe, describe_highlight};
+pub use describe::{Category, Description, Section, describe, describe_highlight, describe_marked};
 pub use detect::{
     BOM, HighlightKind, HighlightRange, MAX_HIGHLIGHTS, TokenKind, UnicodeHighlights,
     compute_highlights,
 };
-pub use marks::{Crowded, Mark, PaneMarks, UnicodeScan};
+pub use marks::{Crowded, Mark, PaneMarks, UnicodeScan, describe_at};
 pub use tables::{MONACO_VERSION, UCD_VERSION};

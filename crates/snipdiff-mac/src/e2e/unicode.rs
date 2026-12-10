@@ -7,7 +7,9 @@
 use std::collections::VecDeque;
 use std::ops::Range;
 
-use objc2_foundation::{NSPoint, NSRange, NSRect, NSSize};
+use objc2::sel;
+use objc2_app_kit::NSApplication;
+use objc2_foundation::{MainThreadMarker, NSPoint, NSRange, NSRect, NSSize};
 use snipdiff_core::session::{Command, UnicodeHighlight, ViewMode};
 use snipdiff_core::unicode::{Crowded, MAX_HIGHLIGHTS};
 use snipdiff_core::view::Side;
@@ -16,6 +18,7 @@ use super::view::{paste, read, when_settled};
 use super::{SETTLE, after, metric, report_check, terminate};
 use crate::chrome::SIDES;
 use crate::ffi;
+use crate::unicode::NO_DESCRIPTION;
 use crate::window::{TextPane, WindowController, with_current};
 
 /// ゼロ幅スペース（不可視）。
@@ -40,7 +43,25 @@ enum Action {
     Invisible(bool),
     /// 左を、上限を超える数のゼロ幅スペースにする。
     Crowded,
+    /// 左の入力（`diff` なら左の差分ペイン）で、最初の `target` の文字の上にポインタを置く。浮き窓に
+    /// `expect` を含む説明が出る（`None` なら閉じる）。
+    Hover {
+        diff: bool,
+        target: u16,
+        expect: Option<&'static str>,
+    },
+    /// 左の入力のカーソルを、最初の `target` の文字の `after` 文字後ろに置き、編集メニューの「カーソル
+    /// 位置の文字の説明を表示」を実行する。浮き窓と読み上げに `expect` を含む説明が出る（`None` なら
+    /// 浮き窓を閉じ、説明がないことを読み上げる）。
+    Caret {
+        target: u16,
+        after: usize,
+        expect: Option<&'static str>,
+    },
 }
+
+/// 「ふつう」の文字（`plain` の p）。説明がない。
+const PLAIN: u16 = b'p' as u16;
 
 /// 手の後の状態を確かめ、違えば理由を返す。
 type Check = fn(&WindowController) -> Result<(), String>;
@@ -67,6 +88,19 @@ pub(super) fn start() {
                 expect_frames(controller)
             },
         },
+        hover("UNICODE_HOVER", false, CYRILLIC_O, Some("U+043E")),
+        hover(
+            "UNICODE_HOVER_ZERO_WIDTH",
+            false,
+            ZERO_WIDTH_SPACE,
+            Some("U+200B"),
+        ),
+        hover("UNICODE_HOVER_AWAY", false, PLAIN, None),
+        hover("UNICODE_HOVER_DIFF", true, CYRILLIC_O, Some("U+043E")),
+        hover("UNICODE_HOVER_DIFF_AWAY", true, PLAIN, None),
+        // ゼロ幅スペースの後ろ（b の前）では、後ろの b に説明がないので、前のゼロ幅スペースを説明する。
+        caret("UNICODE_CARET", ZERO_WIDTH_SPACE, 1, Some("U+200B")),
+        caret("UNICODE_CARET_NONE", PLAIN, 0, None),
         Step {
             name: "UNICODE_TYPE",
             action: Action::TypeAtStart,
@@ -130,10 +164,11 @@ fn run(mut steps: VecDeque<Step>, passed: bool) {
     };
     let mut immediate = Ok(());
     with_current(|controller| {
-        perform(controller, step.action);
-        if let Some(check) = step.immediate {
-            immediate = check(controller).map_err(|reason| format!("直後: {reason}"));
-        }
+        let performed = perform(controller, step.action);
+        immediate = performed
+            .and_then(|()| step.immediate.map_or(Ok(()), |check| check(controller)))
+            .and_then(|()| expect_shown(step.action))
+            .map_err(|reason| format!("直後: {reason}"));
     });
     after(SETTLE, move || {
         when_settled(0, move || {
@@ -161,7 +196,66 @@ fn when_scanned(tries: u32, then: impl FnOnce() + Send + 'static) {
     }
 }
 
-fn perform(controller: &WindowController, action: Action) {
+/// 文字の上にポインタを置く手。
+const fn hover(name: &'static str, diff: bool, target: u16, expect: Option<&'static str>) -> Step {
+    Step {
+        name,
+        action: Action::Hover {
+            diff,
+            target,
+            expect,
+        },
+        immediate: None,
+        settled: |_| Ok(()),
+    }
+}
+
+/// カーソルを置いて「カーソル位置の文字の説明を表示」を実行する手。
+const fn caret(
+    name: &'static str,
+    target: u16,
+    after: usize,
+    expect: Option<&'static str>,
+) -> Step {
+    Step {
+        name,
+        action: Action::Caret {
+            target,
+            after,
+            expect,
+        },
+        immediate: None,
+        settled: |_| Ok(()),
+    }
+}
+
+/// 手を実行する。手の前提（探す文字がある、メニューの項目がある）が崩れていれば理由を返す。
+fn perform(controller: &WindowController, action: Action) -> Result<(), String> {
+    match action {
+        Action::Hover { diff, target, .. } => {
+            let pane = if diff {
+                controller.diff_text_pane(Side::Original)
+            } else {
+                &controller.input_pane(Side::Original).pane
+            };
+            let at = position(pane, target)?;
+            let rect = pane.char_rect(at..at + 1);
+            let point = NSPoint::new(
+                rect.origin.x + rect.size.width / 2.0,
+                rect.origin.y + rect.size.height / 2.0,
+            );
+            crate::unicode::pointer_moved(&pane.view, point);
+            return Ok(());
+        }
+        Action::Caret { target, after, .. } => {
+            let pane = &controller.input_pane(Side::Original).pane;
+            let at = position(pane, target)? + after;
+            controller.window().makeFirstResponder(Some(&pane.view));
+            pane.view.setSelectedRange(NSRange::new(at, 0));
+            return show_description_from_menu(controller);
+        }
+        _ => {}
+    }
     match action {
         Action::Setup => {
             paste(controller, Side::Original, LEFT);
@@ -185,6 +279,73 @@ fn perform(controller: &WindowController, action: Action) {
             let text = "\u{200B}".repeat(MAX_HIGHLIGHTS + 1);
             paste(controller, Side::Original, &text);
         }
+        Action::Hover { .. } | Action::Caret { .. } => {}
+    }
+    Ok(())
+}
+
+/// ペインのテキストで、最初の `target` の位置。
+fn position(pane: &TextPane, target: u16) -> Result<usize, String> {
+    ffi::appkit::copy_utf16(&pane.storage.string())
+        .iter()
+        .position(|&unit| unit == target)
+        .ok_or_else(|| format!("U+{target:04X} がない"))
+}
+
+/// 編集メニューの「カーソル位置の文字の説明を表示」の項目を探し、そのアクションをキーボードの入力を
+/// 受けているビューに送る（透明なウィンドウにはキーウィンドウがないため。edit の `press_find` と同じ）。
+fn show_description_from_menu(controller: &WindowController) -> Result<(), String> {
+    let mtm = MainThreadMarker::new().ok_or("メインスレッドでない")?;
+    let menu = NSApplication::sharedApplication(mtm)
+        .mainMenu()
+        .ok_or("メインメニューがない")?;
+    let item = super::edit::find_item(&menu, sel!(showCharacterDescription:), 0)
+        .ok_or("「カーソル位置の文字の説明を表示」の項目がない")?;
+    let responder = controller
+        .window()
+        .firstResponder()
+        .ok_or("ファーストレスポンダーがない")?;
+    if ffi::controls::send_item_action_to(mtm, &item, &responder) {
+        Ok(())
+    } else {
+        Err("アクションが受け手に届かなかった".to_owned())
+    }
+}
+
+/// ポインタとカーソルの手の後の、浮き窓と読み上げ。
+fn expect_shown(action: Action) -> Result<(), String> {
+    let (panel, announced) = crate::unicode::shown_description();
+    match action {
+        Action::Hover { expect, .. } => expect_panel(panel.as_deref(), expect),
+        Action::Caret { expect, .. } => {
+            expect_panel(panel.as_deref(), expect)?;
+            let announced = announced.unwrap_or_default();
+            let ok = expect.map_or(announced == NO_DESCRIPTION, |expect| {
+                announced.contains(expect)
+            });
+            if ok {
+                Ok(())
+            } else {
+                Err(format!(
+                    "読み上げが違う: 期待 {expect:?}、実際 {announced:?}"
+                ))
+            }
+        }
+        _ => Ok(()),
+    }
+}
+
+/// 浮き窓が `expect` を含む説明を出している（`None` なら閉じている）。
+fn expect_panel(panel: Option<&str>, expect: Option<&str>) -> Result<(), String> {
+    let ok = match (panel, expect) {
+        (None, None) => true,
+        (Some(panel), Some(expect)) => panel.contains(expect),
+        _ => false,
+    };
+    if ok {
+        Ok(())
+    } else {
+        Err(format!("浮き窓が違う: 期待 {expect:?}、実際 {panel:?}"))
     }
 }
 
@@ -301,7 +462,7 @@ fn is_frame_color([red, green, blue]: [f64; 3]) -> bool {
 
 fn finish(passed: bool) {
     metric("UNICODE_SCENARIO", f64::from(u8::from(passed)));
-    if let Some(mtm) = objc2_foundation::MainThreadMarker::new() {
+    if let Some(mtm) = MainThreadMarker::new() {
         terminate(mtm);
     }
 }

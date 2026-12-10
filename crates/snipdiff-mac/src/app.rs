@@ -144,6 +144,14 @@ fn build_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
     edit_menu.addItem(&menu_item(mtm, "すべてを選択", sel!(selectAll:), "a"));
     edit_menu.addItem(&NSMenuItem::separatorItem(mtm));
     add_find(mtm, &edit_menu);
+    // キーボードの利用者がマウスを置かずに説明を読むための項目（設計書 8 章）。入力ペインと差分ペインの
+    // テキストビュー（SnipTextView）が受ける。キーは割り当てない（標準の操作と重ならないキーがない）。
+    edit_menu.addItem(&menu_item(
+        mtm,
+        "カーソル位置の文字の説明を表示",
+        sel!(showCharacterDescription:),
+        "",
+    ));
     // 以下はアプリのデリゲートが受ける（設計書 9 章）。
     edit_menu.addItem(&NSMenuItem::separatorItem(mtm));
     let paste_replace = menu_item(mtm, "貼り付けて置換", sel!(pasteReplace:), "v");

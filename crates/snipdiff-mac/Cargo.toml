@@ -19,7 +19,6 @@ e2e-driver = [
     "objc2-app-kit/NSBitmapImageRep",
     "objc2-app-kit/NSColorSpace",
     "objc2-app-kit/NSImageRep",
-    "objc2-app-kit/NSScreen",
 ]
 
 [dependencies]
@@ -94,6 +93,8 @@ features = [
     "NSMenuItem",
     # ポップアップの選択肢（NSPopUpButtonCell の親クラス）。
     "NSMenuItemCell",
+    # 文字の説明の浮き窓（非アクティブのパネル。設計書 8 章）。
+    "NSPanel",
     "NSParagraphStyle",
     "NSPasteboard",
     # 改行コード・言語・テーマを選ぶポップアップ。
@@ -105,6 +106,8 @@ features = [
     "NSRunningApplication",
     # 行番号のガター（設計書 5 章）。
     "NSRulerView",
+    # 文字の説明の浮き窓を、画面の見える範囲に収める。
+    "NSScreen",
     "NSScrollView",
     # 差分パネルのヘッダーの Unified / Side by Side の切り替え（設計書 9 章）。
     "NSSegmentedCell",

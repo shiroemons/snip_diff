@@ -13,10 +13,11 @@
 use std::cell::{Cell, RefCell};
 
 use objc2::rc::Retained;
-use objc2::{DefinedClass as _, MainThreadOnly, define_class, msg_send};
+use objc2::runtime::AnyObject;
+use objc2::{AnyThread as _, DefinedClass as _, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
-    NSEvent, NSPasteboard, NSPasteboardType, NSPasteboardTypeString, NSResponder, NSText,
-    NSTextContainer, NSTextView, NSView,
+    NSEvent, NSLayoutManager, NSPasteboard, NSPasteboardType, NSPasteboardTypeString, NSResponder,
+    NSText, NSTextContainer, NSTextView, NSTrackingArea, NSTrackingAreaOptions, NSView,
 };
 use objc2_foundation::{
     MainThreadMarker, NSArray, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize,
@@ -25,7 +26,7 @@ use objc2_foundation::{
 use super::diff_layout::DiffLayoutManager;
 use super::guarded;
 use snipdiff_core::text::Eol;
-use snipdiff_core::unicode::PaneMarks;
+use snipdiff_core::unicode::{Mark, PaneMarks};
 
 #[derive(Debug)]
 pub(crate) struct TextViewIvars {
@@ -77,6 +78,7 @@ define_class!(
         // ここで拾う。帯の上でなければ、選択などはテキストビューに任せる。
         #[unsafe(method(mouseDown:))]
         fn mouse_down(&self, event: &NSEvent) {
+            crate::unicode::hide_description();
             let handled = guarded("mouseDown:", || {
                 crate::window::fold_band_clicked(self, event.locationInWindow())
             });
@@ -84,6 +86,48 @@ define_class!(
                 // SAFETY: 親クラスの同じメソッドを、受け取った引数のまま呼ぶ。
                 unsafe { msg_send![super(self), mouseDown: event] }
             }
+        }
+
+        // 文字の説明の浮き窓（設計書 8 章）: 説明のある文字の上にポインタが来たら出し、ほかの所へ動くか、
+        // ビューから出るか、打鍵・スクロール・クリックで閉じる。
+        #[unsafe(method(mouseMoved:))]
+        fn mouse_moved(&self, event: &NSEvent) {
+            // SAFETY: 親クラスの同じメソッドを、受け取った引数のまま呼ぶ。
+            unsafe { msg_send![super(self), mouseMoved: event] }
+            guarded("mouseMoved:", || {
+                let point = self.convertPoint_fromView(event.locationInWindow(), None);
+                crate::unicode::pointer_moved(self, point);
+            });
+        }
+
+        #[unsafe(method(mouseExited:))]
+        fn mouse_exited(&self, event: &NSEvent) {
+            crate::unicode::hide_description();
+            // SAFETY: 親クラスの同じメソッドを、受け取った引数のまま呼ぶ。
+            unsafe { msg_send![super(self), mouseExited: event] }
+        }
+
+        #[unsafe(method(scrollWheel:))]
+        fn scroll_wheel(&self, event: &NSEvent) {
+            crate::unicode::hide_description();
+            // SAFETY: 親クラスの同じメソッドを、受け取った引数のまま呼ぶ。
+            unsafe { msg_send![super(self), scrollWheel: event] }
+        }
+
+        #[unsafe(method(keyDown:))]
+        fn key_down(&self, event: &NSEvent) {
+            crate::unicode::hide_description();
+            // SAFETY: 親クラスの同じメソッドを、受け取った引数のまま呼ぶ。
+            unsafe { msg_send![super(self), keyDown: event] }
+        }
+
+        // 編集メニューの「カーソル位置の文字の説明を表示」。キーボードの利用者がマウスを置かずに説明を
+        // 読めるよう、浮き窓に出し、VoiceOver にも読ませる。
+        #[unsafe(method(showCharacterDescription:))]
+        fn show_character_description(&self, _sender: Option<&AnyObject>) {
+            guarded("showCharacterDescription:", || {
+                crate::unicode::describe_caret(self);
+            });
         }
 
         // 文書の先頭のすき間の分だけ、テキストコンテナを下げる。行の y（line fragment の矩形は
@@ -150,7 +194,49 @@ impl SnipTextView {
         });
         // SAFETY: initWithFrame:textContainer: は NSTextView の指定イニシャライザで、
         // 引数の型は宣言と一致している。テキストコンテナを渡すので TextKit 1 で動く。
-        unsafe { msg_send![super(this), initWithFrame: frame, textContainer: Some(container)] }
+        let view: Retained<Self> =
+            unsafe { msg_send![super(this), initWithFrame: frame, textContainer: Some(container)] };
+        // ポインタの動きを受け取る（文字の説明の浮き窓）。範囲は見えている部分なので、スクロールしても
+        // 付け直さなくてよい。前面のアプリのときだけ受ける（ツールチップと同じ）。
+        let owner: &AnyObject = &view;
+        // SAFETY: owner は追跡領域を付けるビュー自身で、追跡領域（ビューが持つ）より長く生きる。
+        // userInfo は使わない。
+        let area = unsafe {
+            NSTrackingArea::initWithRect_options_owner_userInfo(
+                NSTrackingArea::alloc(),
+                NSRect::ZERO,
+                NSTrackingAreaOptions::MouseMoved
+                    | NSTrackingAreaOptions::MouseEnteredAndExited
+                    | NSTrackingAreaOptions::ActiveInActiveApp
+                    | NSTrackingAreaOptions::InVisibleRect,
+                Some(owner),
+                None,
+            )
+        };
+        view.addTrackingArea(&area);
+        view
+    }
+
+    /// レイアウトマネージャーとテキストコンテナを借りて `f` を呼ぶ。どちらかがなければ `None`。
+    pub(crate) fn with_layout<R>(
+        &self,
+        f: impl FnOnce(&NSLayoutManager, &NSTextContainer) -> R,
+    ) -> Option<R> {
+        // SAFETY: テキストビューはレイアウトマネージャーとテキストコンテナを保持しないが、ペイン
+        // （`TextPane`）がビューと同じ間だけ保持しているので、呼んでいる間は生きている。
+        let layout = unsafe { self.layoutManager() }?;
+        // SAFETY: 同上。
+        let container = unsafe { self.textContainer() }?;
+        Some(f(&layout, &container))
+    }
+
+    /// 位置 `offset` の文字の枠。
+    pub(crate) fn unicode_mark_at(&self, offset: usize) -> Option<Mark> {
+        self.ivars()
+            .unicode
+            .borrow()
+            .as_ref()
+            .and_then(|marks| marks.at(offset))
     }
 
     /// コピー時に付ける改行コード。
@@ -194,15 +280,9 @@ impl SnipTextView {
         let Some(marks) = marks.as_ref() else {
             return;
         };
-        // SAFETY: テキストビューはレイアウトマネージャーとテキストコンテナを保持しないが、ペイン
-        // （`TextPane`）がビューと同じ間だけ保持しているので、描いている間は生きている。
-        let layout = unsafe { self.layoutManager() };
-        // SAFETY: 同上。
-        let container = unsafe { self.textContainer() };
-        let (Some(layout), Some(container)) = (layout, container) else {
-            return;
-        };
-        crate::unicode::draw_marks(self, &layout, &container, marks, dirty);
+        self.with_layout(|layout, container| {
+            crate::unicode::draw_marks(self, layout, container, marks, dirty);
+        });
     }
 
     /// 文書の端のすき間の高さを変える。

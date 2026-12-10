@@ -10,8 +10,8 @@ use objc2_app_kit::{
     NSAccessibilityPostNotificationWithUserInfo, NSAccessibilityPriorityKey,
     NSAccessibilityPriorityLevel, NSBackingStoreType, NSBaselineOffsetAttributeName, NSColor,
     NSFont, NSFontAttributeName, NSFontCascadeListAttribute, NSFontDescriptor, NSFontWeightRegular,
-    NSForegroundColorAttributeName, NSMenuItem, NSParagraphStyle, NSParagraphStyleAttributeName,
-    NSStringDrawing as _, NSTextView, NSWindow, NSWindowStyleMask,
+    NSForegroundColorAttributeName, NSMenuItem, NSPanel, NSParagraphStyle,
+    NSParagraphStyleAttributeName, NSStringDrawing as _, NSTextView, NSWindow, NSWindowStyleMask,
 };
 use objc2_foundation::{
     MainThreadMarker, NSArray, NSAttributedString, NSAttributedStringKey, NSDictionary,
@@ -38,6 +38,20 @@ pub(crate) fn new_window(mtm: MainThreadMarker, size: NSSize) -> Retained<NSWind
     // AppKit 側で解放されると Retained と二重解放になるため、自動解放を止める。
     unsafe { window.setReleasedWhenClosed(false) };
     window
+}
+
+/// 枠がなく、出してもアプリを前面にしないパネルを作る（文字の説明の浮き窓）。
+pub(crate) fn new_floating_panel(mtm: MainThreadMarker) -> Retained<NSPanel> {
+    let panel = NSPanel::initWithContentRect_styleMask_backing_defer(
+        NSPanel::alloc(mtm),
+        NSRect::ZERO,
+        NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel,
+        NSBackingStoreType::Buffered,
+        false,
+    );
+    // SAFETY: 閉じたときに AppKit 側で解放されると、Retained と二重解放になるため止める。
+    unsafe { panel.setReleasedWhenClosed(false) };
+    panel
 }
 
 /// nil ターゲット（レスポンダチェーン）へ action を送るメニュー項目を作る。
@@ -105,6 +119,17 @@ pub(crate) fn monospaced_font(size: f64) -> Retained<NSFont> {
             .fontDescriptorByAddingAttributes(&attributes)
     };
     NSFont::fontWithDescriptor_size(&descriptor, size).unwrap_or(base)
+}
+
+/// フォントと文字の色の属性。
+pub(crate) fn font_attributes(
+    font: &NSFont,
+    color: &NSColor,
+) -> Retained<NSDictionary<NSAttributedStringKey, AnyObject>> {
+    // SAFETY: 2 つとも読み取るだけの extern static で、AppKit の読み込み後は常に有効。
+    let keys = unsafe { [NSFontAttributeName, NSForegroundColorAttributeName] };
+    let values: [&AnyObject; 2] = [font.as_ref(), color.as_ref()];
+    NSDictionary::from_slices(&keys, &values)
 }
 
 /// 文字の色だけの属性（ハイライトの色を描く直前に返す）。

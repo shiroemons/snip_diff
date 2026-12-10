@@ -361,7 +361,7 @@ fn press_find(window: &NSWindow) -> Result<(), String> {
 }
 
 /// `action` と `tag` を持つ項目を、サブメニューもたどって探す。
-fn find_item(menu: &NSMenu, action: Sel, tag: isize) -> Option<Retained<NSMenuItem>> {
+pub(super) fn find_item(menu: &NSMenu, action: Sel, tag: isize) -> Option<Retained<NSMenuItem>> {
     menu.itemArray().iter().find_map(|item| {
         if item.action() == Some(action) && item.tag() == tag {
             Some(item)
