@@ -90,6 +90,25 @@ pub(crate) fn send_action(mtm: MainThreadMarker, control: &NSControl) -> bool {
     unsafe { NSApplication::sharedApplication(mtm).sendAction_to_from(action, None, Some(control)) }
 }
 
+/// メニューの項目のアクションを、`target` に直接送る。透明なウィンドウのモードではアプリが前面になく
+/// キーウィンドウもないので、宛先のないアクションはファーストレスポンダーに届かない。キーウィンドウの
+/// ときに AppKit が選ぶ受け手を、呼ぶ側が渡す。
+#[cfg(feature = "e2e-driver")]
+pub(crate) fn send_item_action_to(
+    mtm: MainThreadMarker,
+    item: &objc2_app_kit::NSMenuItem,
+    target: &objc2_app_kit::NSResponder,
+) -> bool {
+    let Some(action) = item.action() else {
+        return false;
+    };
+    // SAFETY: アクションはメニューを作るときに設定したもので、受け手は送り主 1 つを引数に取る。送り主と
+    // 受け手は、この呼び出しの間だけ借りる。
+    unsafe {
+        NSApplication::sharedApplication(mtm).sendAction_to_from(action, Some(target), Some(item))
+    }
+}
+
 /// 1 つだけを選べる分割コントロール。選ぶと、ターゲットなしで `action` を送る（`send_to_responder_chain`
 /// と同じく、アプリのデリゲートが受ける）。
 pub(crate) fn segmented(

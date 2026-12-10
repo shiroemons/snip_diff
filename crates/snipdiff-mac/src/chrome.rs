@@ -606,6 +606,11 @@ impl Toolbar {
     pub(crate) fn ignore_whitespace_button(&self) -> &NSButton {
         &self.ignore_whitespace
     }
+
+    #[cfg(feature = "e2e-driver")]
+    pub(crate) fn word_wrap_button(&self) -> &NSButton {
+        &self.word_wrap
+    }
 }
 
 /// ツールバーのトグル（オンの間は押した状態で示す）。`description` はアクセシビリティの名前。

@@ -19,6 +19,7 @@
 //! | `SNIPDIFF_E2E=view` | 行番号のガター・変更箇所の移動・表示メニューの文字の大きさと差分パネルの畳み方を確かめる。読み込んだままの状態で、4 枚のペインの本文がガターに隠れていないかを見た後、両側を名前のないペーストボードから置き換える。入力ペインの行番号が 1 行目から行の高さずつ並ぶか、差分ペインの行番号と +/- の印が差分のとおりで、すき間を飛ばして左右の同じ段に並ぶか、Enter の直後（同じ実行ループ）に行数が変わるか、行数の桁でガターが広がるか、広がった後と、幅の違う左右でスクロールを合わせた後に本文がガターに隠れないかを確かめる。変更箇所の移動は、F7・⇧F7・⌥⌘↓・⌥⌘↑ をメインメニューのキーの照合に渡し、移った差分ペイン・カーソルの行・読み上げの文と、表示の外の変更へスクロールしたかを確かめる。⌘+・⇧ なしの + のキー・⌘-・⌘0 で、4 枚のペインの文字と行の高さと行番号の書式が新しい大きさにそろうか、取り消しとやり直しで戻った文字も今の大きさになるかを確かめる。差分パネルの最小化と最大化はメニューの項目を実行し、畳み方・メニューの印・キーボードの入力の移り先・元の高さに戻るかと、最小化の間の F7 で戻るかを確かめる。1 手ごとに実行ループを挟み、差分の計算が終わるのを待って確かめる。手ごとに 1 か 0 を出し（`VIEW_*`）、全部が 1 なら `VIEW_SCENARIO=1` を出して終了する |
 //! | `SNIPDIFF_E2E=fold` | Unified と折りたたみを確かめる。両側を名前のないペーストボードから置き換え（右は 1 行を書き換え、言語は JavaScript）、設定の hideUnchangedRegions を既定値の反映で切り替えて、帯の隠した行の数・表示行の数・行番号を見る。帯のクリック（帯の段の位置を本文の行と同じ計算で求めて渡す）、表示 > すべて展開、編集の後の引き継ぎ、折りたたみ直し、表示 > Unified（左のペインを隠し、行番号を 2 列にする）と Unified での帯のクリック、表示 > Side by Side、折りたたんだ表示での F7 を、1 手ごとに実行ループを挟んで確かめる。手ごとに 1 か 0 を出し（`FOLD_*`）、全部が 1 なら `FOLD_SCENARIO=1` を出して終了する |
 //! | `SNIPDIFF_E2E=overview` | overview ruler（差分パネルの右端の、変更の位置を示す帯）を確かめる。両側を名前のないペーストボードから置き換え（400 行のうち、右は 1 行に文字を足し、1 行を消し、3 行を足す）、帯が差分ペインの右に幅 30 で置かれるか、帯の列と位置が実際のレイアウトの行の位置と合うか、段の数から求めた文書の高さが全体をレイアウトした高さと合うかを見る。帯に合成したマウスのイベントを渡し、つまみの外を押したらつまみの中心がそこに来るようにスクロールするか、つまみのドラッグで同じだけ動くか、下端を押すと末尾に行くか、左のペインが付いてくるか、押している間とポインタが上にある間のつまみの色を見る。続けて表示 > Compact で帯を隠して差分ペインが全体の幅を使うか、切ると戻るか、表示 > Unified の帯の位置を見る。1 手ごとに実行ループを挟む。手ごとに 1 か 0 を出し（`OVERVIEW_*`）、全部が 1 なら `OVERVIEW_SCENARIO=1` を出して終了する |
+//! | `SNIPDIFF_E2E=edit` | 入力ペインの字下げの編集・検索・折り返しを確かめる。左を名前のないペーストボードから置き換え、Enter・Tab・Backspace・⇧Tab のキーをウィンドウに渡して、左の文字列・選択範囲・差分に送った長さを確かめる。続けて「検索…」の項目のキーが ⌘F であることを確かめてから、そのアクションをファーストレスポンダーに送って入力ペインと差分ペインの find bar を出し（透明なウィンドウにはキーウィンドウがないため）、ツールバーの折り返しを押して、長い 1 行目が何段を占めるかを行番号の位置で確かめる。結果を `EDIT_SCENARIO` に出して終了する |
 //! | `SNIPDIFF_E2E=panel` | 差分パネルのヘッダー・区切りのドラッグの範囲・幅による表示の形の自動切替を確かめる。読み込んだままの状態で、ヘッダーの Unified / Side by Side の切り替えと最小化・最大化のボタンを、クリックと同じくアクションをレスポンダーチェーンに送って動かし、表示の形・左の差分ペイン・ヘッダーの選択と説明・ステータスバー・表示メニューの印、畳み方・ヘッダーが残るか・ボタンの説明を見る。上下の分割のデリゲートに区切りの範囲を問い合わせ、差分パネルの高さが 200 から（中身の高さ − 100）× 0.8 に収まるかを見る。ウィンドウの中身の幅を 880 と 1400 に変え、幅が狭い間は Side by Side を選んでいても Unified で出し、Side by Side を押しても Unified のままかを見る。1 手ごとに実行ループを挟む。手ごとに 1 か 0 を出し（`PANEL_*`）、全部が 1 なら `PANEL_SCENARIO=1` を出して終了する |
 //! | `SNIPDIFF_E2E=compact` | Compact を確かめる。両側を名前のないペーストボードから置き換え（右は 1 行に文字を足し、空行を 1 行足し、左の 1 行を消す）、差分パネルのヘッダーの Compact のチェックボックスをクリックと同じくアクションをレスポンダーチェーンに送って入れる。差分ペインが Compact で描かれるか（行の背景・すき間の斜線・+/- の印を描かず、文字の範囲を Compact の色で、空行を薄い色で塗る）、折りたたむか、ヘッダーとメニューの印、行の差分を計算し直さずに使い回したかを見る。続けて表示 > Unified、Compact のまま右の入力の編集、表示 > Side by Side、表示 > Compact で切る、を 1 手ごとに実行ループを挟んで確かめる。手ごとに 1 か 0 を出し（`COMPACT_*`）、全部が 1 なら `COMPACT_SCENARIO=1` を出して終了する |
 //! | `SNIPDIFF_E2E=compact-on` | 読み込みの後に、Compact をオンにしてから（表示中の差分を使い回す）、Compact の強調が描かれるまでを `COMPACT_ON_MS` に出して終了する。内訳の `COMPACT_ON_CORE_COMPACT_MS` が Compact の文字範囲の計算 |
@@ -70,6 +71,7 @@ use crate::window::{ApplyReport, WindowController, with_current};
 mod chrome;
 mod commands;
 mod compact;
+mod edit;
 mod fold;
 mod overview;
 mod panel;
@@ -110,6 +112,7 @@ enum Scenario {
     Fold,
     Panel,
     Overview,
+    Edit,
     Compact,
     /// 全面置換などの読み込みの後に Compact をオンにし、強調が描かれるまでを測る。
     CompactOn,
@@ -252,6 +255,7 @@ pub(crate) fn start(mtm: MainThreadMarker) {
         Ok("fold") => Scenario::Fold,
         Ok("panel") => Scenario::Panel,
         Ok("overview") => Scenario::Overview,
+        Ok("edit") => Scenario::Edit,
         Ok("compact") => Scenario::Compact,
         Ok("compact-on") => Scenario::CompactOn,
         _ => Scenario::Load,
@@ -477,6 +481,9 @@ fn finish_measurement(drawing: Drawing) {
         }
         Some(Scenario::Overview) if waiting.kind == WaitingKind::Load => {
             after(SETTLE, overview::start);
+        }
+        Some(Scenario::Edit) if waiting.kind == WaitingKind::Load => {
+            after(SETTLE, edit::start);
         }
         Some(Scenario::Panel) if waiting.kind == WaitingKind::Load => {
             after(SETTLE, panel::start);

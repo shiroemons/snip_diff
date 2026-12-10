@@ -342,6 +342,12 @@ impl InputPane {
         }
     }
 
+    /// テキストコンテナの幅がテキストビューに追従しているか（折り返しているか）。
+    #[cfg(feature = "e2e-driver")]
+    pub(crate) fn wraps(&self) -> bool {
+        self.pane.container.widthTracksTextView()
+    }
+
     /// 長い行を折り返すかを切り替える（設計書 10 章。入力ペインだけで、折り返した行の字下げはなし）。
     /// 切り替える前に表示の上端にあった文字の行を、切り替えた後も上端に置く。
     fn set_wrap(&self, wrap: bool) {
