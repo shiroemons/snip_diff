@@ -438,6 +438,13 @@ pub(crate) fn toggle_ignore_whitespace(state: &AppState) {
     }
 }
 
+/// ツールバーの折り返し。
+pub(crate) fn toggle_word_wrap(state: &AppState) {
+    if let Some(window) = state.window.get() {
+        window.toggle_word_wrap();
+    }
+}
+
 /// ツールバーのテーマ。`tag` は `chrome::THEMES` の添字。
 pub(crate) fn select_theme(mtm: MainThreadMarker, tag: isize) {
     let Some(theme) = chrome::item_at(&chrome::THEMES, tag) else {

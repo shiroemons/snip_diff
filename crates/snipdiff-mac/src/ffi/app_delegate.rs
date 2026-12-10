@@ -262,6 +262,14 @@ define_class!(
         }
 
         // SAFETY: 上のとおり。
+        #[unsafe(method(toggleWordWrap:))]
+        fn toggle_word_wrap(&self, _sender: Option<&AnyObject>) {
+            guarded("toggleWordWrap:", || {
+                app::toggle_word_wrap(self.ivars());
+            });
+        }
+
+        // SAFETY: 上のとおり。
         #[unsafe(method(toggleCompact:))]
         fn toggle_compact(&self, _sender: Option<&AnyObject>) {
             guarded("toggleCompact:", || {

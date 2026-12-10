@@ -3,7 +3,9 @@
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2_app_kit::{NSColor, NSFont, NSLayoutManager, NSMutableParagraphStyle, NSParagraphStyle};
-use objc2_foundation::{NSArray, NSAttributedStringKey, NSDictionary, NSRect};
+use objc2_foundation::{
+    NSArray, NSAttributedStringKey, NSDictionary, NSObjectProtocol as _, NSRect,
+};
 
 use crate::ffi;
 
@@ -95,6 +97,12 @@ impl TextStyle {
             digit_width,
             tab_size,
         }
+    }
+
+    /// 同じ文字の大きさとタブ幅で作った書式か（折り返しだけを切り替えたときに、書式を付け直さないため）。
+    pub(crate) fn same_as(&self, other: &Self) -> bool {
+        let other_font: &AnyObject = &other.font;
+        self.tab_size == other.tab_size && self.font.isEqual(Some(other_font))
     }
 
     /// 本文と同じフォント・段落スタイル・ベースラインの補正で、文字の色だけを変えた属性。

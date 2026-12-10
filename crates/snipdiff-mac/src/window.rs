@@ -220,6 +220,21 @@ impl TextPane {
         ffi::appkit::set_typing_attributes(&self.view, &style.attributes);
     }
 
+    /// 文字 `index` を含む行の上端が表示の上端に来るように、縦にスクロールする（横の位置は保つ）。
+    fn scroll_char_to_top(&self, index: usize) {
+        let used = if index < self.storage.length() {
+            let glyph = self.layout.glyphIndexForCharacterAtIndex(index);
+            ffi::diff_layout::line_used_rect(&self.layout, glyph)
+        } else {
+            self.layout.extraLineFragmentUsedRect()
+        };
+        let clip = self.scroll.contentView();
+        self.view.scrollPoint(NSPoint::new(
+            gutter::text_left(&self.scroll) - clip.contentInsets().left,
+            used.origin.y + self.view.textContainerOrigin().y,
+        ));
+    }
+
     /// 表示の上端の行（小数）と、本文の左端の位置。書式を変えた後に同じ所を見せるために読む。
     fn viewpoint(&self, style: &TextStyle) -> (f64, f64) {
         let top = self.scroll.contentView().bounds().origin.y - self.view.textContainerOrigin().y;
@@ -325,6 +340,40 @@ impl InputPane {
             layout_delegate,
             _scroll_observer: scroll_observer,
         }
+    }
+
+    /// 長い行を折り返すかを切り替える（設計書 10 章。入力ペインだけで、折り返した行の字下げはなし）。
+    /// 切り替える前に表示の上端にあった文字の行を、切り替えた後も上端に置く。
+    fn set_wrap(&self, wrap: bool) {
+        let pane = &self.pane;
+        if pane.container.widthTracksTextView() == wrap {
+            return;
+        }
+        let first = pane.visible_chars().start;
+        if wrap {
+            gutter::scroll_text_left_to(&pane.scroll, 0.0);
+            pane.scroll.setHasHorizontalScroller(false);
+            pane.view.setHorizontallyResizable(false);
+            // 幅はクリップビューに合わせる（自動の伸び縮みで、ウィンドウの幅を変えても追従する）。
+            // コンテナの幅は、テキストビューの幅から左右の余白を除いた分。
+            let width = pane.scroll.contentSize().width;
+            let inset = pane.view.textContainerInset().width;
+            pane.view
+                .setFrameSize(NSSize::new(width, pane.view.frame().size.height));
+            pane.container
+                .setContainerSize(NSSize::new((width - inset - inset).max(0.0), f64::MAX));
+            pane.container.setWidthTracksTextView(true);
+        } else {
+            pane.container.setWidthTracksTextView(false);
+            pane.container
+                .setContainerSize(NSSize::new(f64::MAX, f64::MAX));
+            pane.view.setHorizontallyResizable(true);
+            pane.scroll.setHasHorizontalScroller(true);
+            pane.view.sizeToFit();
+        }
+        pane.scroll_char_to_top(first);
+        // 行の位置が変わるので、行番号を描き直す（スクロールしなかったときはルーラーが描き直されない）。
+        self.gutter.setNeedsDisplay(true);
     }
 
     /// 文字の大きさかタブ幅を変えた。行の寸法・書式・行番号を差し替え、見えていた行と本文の左端の桁を
@@ -995,23 +1044,30 @@ impl WindowController {
         Rc::clone(&self.style.borrow())
     }
 
-    /// 文字の大きさかタブ幅が変わった（設計書 13 章の表示メニュー）。4 枚のペインと行番号の書式を
-    /// 差し替える。折り返しはまだないので、設定の `word_wrap` は読まない。
+    /// 文字の大きさ・タブ幅・折り返しが変わった（設計書 13 章の表示メニュー、9 章のツールバー）。
+    /// 書式が変わったときだけ、4 枚のペインと行番号の書式を差し替える（全文の書式を付け直すので、
+    /// 折り返しだけの切り替えでは行わない）。折り返しは入力ペインだけに効かせる。
     fn relayout(&self) {
-        let new = Rc::new(style_for(self.session.borrow().options()));
-        let old = self.style.replace(Rc::clone(&new));
-        for side in SIDES {
-            self.input_pane(side).restyle(&old, &new);
+        let options = *self.session.borrow().options();
+        let new = Rc::new(style_for(&options));
+        if !self.style.borrow().same_as(&new) {
+            let old = self.style.replace(Rc::clone(&new));
+            for side in SIDES {
+                self.input_pane(side).restyle(&old, &new);
+            }
+            // 差分ペインはそれぞれ見えていた段を保ち、最後に右を左に合わせる。途中で同期が走ると、
+            // まだ古い寸法の相手を新しい寸法で動かしてしまうので止めておく。
+            let syncing = self.syncing.replace(true);
+            for side in SIDES {
+                self.diff_pane(side).restyle(&old, &new);
+            }
+            self.syncing.set(syncing);
+            self.sync_scroll(Side::Original);
+            self.refresh_overview_scale();
         }
-        // 差分ペインはそれぞれ見えていた段を保ち、最後に右を左に合わせる。途中で同期が走ると、
-        // まだ古い寸法の相手を新しい寸法で動かしてしまうので止めておく。
-        let syncing = self.syncing.replace(true);
         for side in SIDES {
-            self.diff_pane(side).restyle(&old, &new);
+            self.input_pane(side).set_wrap(options.word_wrap);
         }
-        self.syncing.set(syncing);
-        self.sync_scroll(Side::Original);
-        self.refresh_overview_scale();
     }
 
     /// 入力ペインの字下げの設定（タブ幅と、字下げに空白を使うか）。
@@ -1240,6 +1296,7 @@ impl WindowController {
         self.status_bar.show_language(session.language());
         self.toolbar
             .show_ignore_whitespace(session.options().ignore_whitespace);
+        self.toolbar.show_word_wrap(session.options().word_wrap);
         let compact = session.compact();
         self.diff_header.show_compact(compact);
         drop(session);
@@ -1370,6 +1427,12 @@ impl WindowController {
     pub(crate) fn toggle_ignore_whitespace(&self) {
         let on = self.session.borrow().options().ignore_whitespace;
         self.run(Command::SetIgnoreWhitespace(!on), &[]);
+    }
+
+    /// ツールバーの折り返しを切り替える（入力ペインの長い行を折り返す）。
+    pub(crate) fn toggle_word_wrap(&self) {
+        let on = self.session.borrow().options().word_wrap;
+        self.run(Command::SetWordWrap(!on), &[]);
     }
 
     /// Compact を切り替える（表示 > Compact と、差分パネルのヘッダーのチェックボックス）。

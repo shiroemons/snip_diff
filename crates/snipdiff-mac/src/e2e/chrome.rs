@@ -129,12 +129,12 @@ fn check_wiring(controller: &WindowController) -> bool {
             && ffi::controls::has_responder(mtm, button)
     });
     report_check("CHROME_PASTE_BUTTONS", paste_wired);
-    // 伸縮するスペースと、テーマ・空白無視・入替・クリアの 4 つ。
+    // 伸縮するスペースと、テーマ・空白無視・折り返し・入替・クリアの 5 つ。
     let toolbar_items = controller
         .window()
         .toolbar()
         .map(|toolbar| toolbar.items().len());
-    let toolbar_ok = toolbar_items == Some(5);
+    let toolbar_ok = toolbar_items == Some(6);
     if !toolbar_ok {
         crate::diag::log!("ツールバーの項目の数が違う: {toolbar_items:?}");
     }

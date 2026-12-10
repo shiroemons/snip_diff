@@ -520,15 +520,14 @@ impl InputBar {
     }
 }
 
-/// ウィンドウのツールバー: テーマ・空白無視・入替・クリア。
-///
-/// 折り返しのトグルは、折り返しのレイアウト（段階 2 の後半）ができてから足す。
+/// ウィンドウのツールバー: テーマ・空白無視・折り返し・入替・クリア。
 #[derive(Debug)]
 pub(crate) struct Toolbar {
     object: Retained<NSToolbar>,
     /// `NSToolbar` のデリゲートは弱参照なので、ウィンドウと一緒に持ち続ける。
     _delegate: Retained<ToolbarDelegate>,
     ignore_whitespace: Retained<NSButton>,
+    word_wrap: Retained<NSButton>,
 }
 
 impl Toolbar {
@@ -538,18 +537,26 @@ impl Toolbar {
         let theme_item = toolbar_item(mtm, "theme", "テーマ");
         theme_item.setView(Some(&theme));
 
-        let ignore_whitespace = NSButton::initWithFrame(
-            NSButton::alloc(mtm),
-            NSRect::new(NSPoint::ZERO, NSSize::new(32.0, 24.0)),
+        let ignore_whitespace = toggle_button(
+            mtm,
+            "space",
+            "空白の違いを無視",
+            "行頭と行末の空白の違いを無視",
+            sel!(toggleIgnoreWhitespace:),
         );
-        ignore_whitespace.setButtonType(NSButtonType::PushOnPushOff);
-        ignore_whitespace.setBezelStyle(NSBezelStyle::Toolbar);
-        ignore_whitespace.setImage(symbol("space", "空白の違いを無視").as_deref());
-        ignore_whitespace.setImagePosition(NSCellImagePosition::ImageOnly);
-        ignore_whitespace.setToolTip(Some(&NSString::from_str("行頭と行末の空白の違いを無視")));
-        ffi::controls::send_to_responder_chain(&ignore_whitespace, sel!(toggleIgnoreWhitespace:));
         let ignore_item = toolbar_item(mtm, "ignoreWhitespace", "空白無視");
         ignore_item.setView(Some(&ignore_whitespace));
+
+        // SF Symbols に折り返しの記号はないので、改行の矢印を使う。
+        let word_wrap = toggle_button(
+            mtm,
+            "arrow.turn.down.left",
+            "折り返し",
+            "入力の長い行を折り返す",
+            sel!(toggleWordWrap:),
+        );
+        let wrap_item = toolbar_item(mtm, "wordWrap", "折り返し");
+        wrap_item.setView(Some(&word_wrap));
 
         let swap_item = toolbar_item(mtm, "swap", "入れ替え");
         swap_item.setImage(symbol("arrow.left.arrow.right", "左右を入れ替え").as_deref());
@@ -563,8 +570,10 @@ impl Toolbar {
         clear_item.setBordered(true);
         ffi::controls::send_item_to_responder_chain(&clear_item, sel!(clearInputs:));
 
-        let delegate =
-            ToolbarDelegate::new(mtm, vec![theme_item, ignore_item, swap_item, clear_item]);
+        let delegate = ToolbarDelegate::new(
+            mtm,
+            vec![theme_item, ignore_item, wrap_item, swap_item, clear_item],
+        );
         let toolbar = NSToolbar::initWithIdentifier(
             NSToolbar::alloc(mtm),
             &NSString::from_str("SnipDiffToolbar"),
@@ -576,6 +585,7 @@ impl Toolbar {
             object: toolbar,
             _delegate: delegate,
             ignore_whitespace,
+            word_wrap,
         }
     }
 
@@ -585,17 +595,46 @@ impl Toolbar {
     }
 
     pub(crate) fn show_ignore_whitespace(&self, on: bool) {
-        self.ignore_whitespace.setState(if on {
-            NSControlStateValueOn
-        } else {
-            NSControlStateValueOff
-        });
+        show_toggle(&self.ignore_whitespace, on);
+    }
+
+    pub(crate) fn show_word_wrap(&self, on: bool) {
+        show_toggle(&self.word_wrap, on);
     }
 
     #[cfg(feature = "e2e-driver")]
     pub(crate) fn ignore_whitespace_button(&self) -> &NSButton {
         &self.ignore_whitespace
     }
+}
+
+/// ツールバーのトグル（オンの間は押した状態で示す）。`description` はアクセシビリティの名前。
+fn toggle_button(
+    mtm: MainThreadMarker,
+    symbol_name: &str,
+    description: &str,
+    tooltip: &str,
+    action: Sel,
+) -> Retained<NSButton> {
+    let button = NSButton::initWithFrame(
+        NSButton::alloc(mtm),
+        NSRect::new(NSPoint::ZERO, NSSize::new(32.0, 24.0)),
+    );
+    button.setButtonType(NSButtonType::PushOnPushOff);
+    button.setBezelStyle(NSBezelStyle::Toolbar);
+    button.setImage(symbol(symbol_name, description).as_deref());
+    button.setImagePosition(NSCellImagePosition::ImageOnly);
+    button.setToolTip(Some(&NSString::from_str(tooltip)));
+    ffi::controls::send_to_responder_chain(&button, action);
+    button
+}
+
+fn show_toggle(button: &NSButton, on: bool) {
+    button.setState(if on {
+        NSControlStateValueOn
+    } else {
+        NSControlStateValueOff
+    });
 }
 
 /// 横に伸びるバーの土台。幅は仮の値で、ウィンドウに置いたときに自動で伸び縮みする。
