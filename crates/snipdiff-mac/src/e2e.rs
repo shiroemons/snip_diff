@@ -13,6 +13,7 @@
 //! | `SNIPDIFF_E2E=highlight` | 読み込みの後に言語を JavaScript にし、表示範囲に色が付いて描かれるまでを `HL_VISIBLE_MS`、左右の全行を解析し終えるまでを `HL_FULL_MS`、結果を受け取ったときのメインスレッドの処理の最長を `HL_MAIN_MAX_MS` に出して終了する。`SNIPDIFF_HIGHLIGHT_AT=end` なら、先に入力と差分ペインを末尾までスクロールする |
 //! | `SNIPDIFF_E2E=crlf` | 読み込みの後に、左の入力の末尾へ CRLF の文字列を ⌘V と同じ道で貼り付け、1 文字打ってから ⌘Z を 2 回する。貼り付けが LF に直ったか（`CRLF_PASTED`）、1 回目の取り消しで打った文字だけが戻るか（`CRLF_UNDO_TYPING`）、2 回目で貼り付けの前に戻るか（`CRLF_UNDO_PASTE`）を 1 か 0 で出し、全部が 1 なら `CRLF_SCENARIO=1` を出して終了する |
 //! | `SNIPDIFF_E2E=ime` | 読み込みの後に、左の入力の末尾でインプットメソッドと同じ道（`setMarkedText:…`）で変換中の文字を 3 回伸ばしてから確定する（`insertText:…`）。変換中は差分に送らないか（`IME_MARKED_HELD`）、確定の操作の中で送るか（`IME_COMMIT_AT_ONCE`）、次の実行ループで送り直さないか（`IME_COMMIT_ONCE`）を 1 か 0 で出し、全部が 1 なら `IME_SCENARIO=1` を出して終了する |
+//! | `SNIPDIFF_E2E=cancel` | 読み込みの後に、右の入力を ⌘A → ⌘V と同じ道で `SNIPDIFF_CANCEL_TEXT` のファイルの中身に差し替え、`SNIPDIFF_CANCEL_AFTER_MS`（既定 4500）後に右の入力で ⌘Z と同じ取り消しをする。全面置換の計算の途中で次の入力が来たときの遅れを測る。取り消しの時点で差分が計算中だったかを `CANCEL_BUSY`、元の文字列に戻ったかを `CANCEL_RESTORED` に 1 か 0 で出し、取り消しから差分が描かれるまでを `CANCEL_MS` に出す（内訳の `CANCEL_WAIT_MS` に、古い計算が止まるまでの待ちが入る） |
 //! | `SNIPDIFF_LANGUAGE=javascript` | `highlight` 以外の台本で、読み込みの後に言語を JavaScript にしてから進める |
 //! | `SNIPDIFF_HIGHLIGHT_NEXT` | `highlight` で、全行を解析し終えるたびに右の入力をこのパスの並び（`:` 区切り）の次のファイルに差し替え、差し替えてから左右の全行を解析し終えるまで（差分の計算を含む）を `HL_NEXT_FULL_MS` に出す。同じプロセスで操作を続けた後のメモリを測るために使う |
 //! | `SNIPDIFF_HIGHLIGHT_NEXT_BY=paste` | `SNIPDIFF_HIGHLIGHT_NEXT` の差し替えを、`setString:` でなく ⌘A → ⌘V と同じ道（選択してから `readSelectionFromPasteboard:`）で行う。取り消しのために残る元の全文の分もメモリに入る |
@@ -81,6 +82,7 @@ enum Scenario {
     Crlf,
     Ime,
     Scroll,
+    Cancel,
 }
 
 /// スクロールの台本の段階。
@@ -124,6 +126,8 @@ struct Waiting {
 enum WaitingKind {
     Load,
     Key,
+    /// `cancel` の台本の取り消し。
+    Cancel,
 }
 
 /// 差し替えが済み、差分ペインの描画を待っている操作。
@@ -209,6 +213,7 @@ pub(crate) fn start(mtm: MainThreadMarker) {
         Ok("crlf") => Scenario::Crlf,
         Ok("ime") => Scenario::Ime,
         Ok("scroll") => Scenario::Scroll,
+        Ok("cancel") => Scenario::Cancel,
         _ => Scenario::Load,
     };
     let (left, right) = match (
@@ -359,6 +364,7 @@ fn finish_measurement(drawing: Drawing) {
     let prefix = match waiting.kind {
         WaitingKind::Load => "DIFF",
         WaitingKind::Key => "KEY",
+        WaitingKind::Cancel => "CANCEL",
     };
     metric(&format!("{prefix}_MS"), ms(total));
     // 内訳は時系列の順: 入力から送るまで → 差分の計算 → 結果がメインスレッドで扱われるまでの待ち
@@ -389,7 +395,7 @@ fn finish_measurement(drawing: Drawing) {
     });
     // 打鍵の後は、次の行頭へ移ってから KEY_INTERVAL 待って打つ（next_stroke）。
     let delay = match waiting.kind {
-        WaitingKind::Load => SETTLE,
+        WaitingKind::Load | WaitingKind::Cancel => SETTLE,
         WaitingKind::Key => Duration::ZERO,
     };
     // highlight の台本は、言語を選ぶ時刻を起点にするので自分で選ぶ。
@@ -421,7 +427,93 @@ fn finish_measurement(drawing: Drawing) {
         Some(Scenario::Ime) if waiting.kind == WaitingKind::Load => {
             after(SETTLE, start_ime);
         }
+        Some(Scenario::Cancel) if waiting.kind == WaitingKind::Load => {
+            after(SETTLE, start_cancel);
+        }
+        Some(Scenario::Cancel) if waiting.kind == WaitingKind::Cancel => {
+            after(delay, finish_cancel);
+        }
         _ => {}
+    }
+}
+
+/// `cancel` の台本で、差し替えてから取り消すまでの既定の時間。2 万行の全面置換の計算（約 5 秒）の終わり近く。
+const CANCEL_AFTER: Duration = Duration::from_millis(4500);
+
+/// 全面置換の計算の途中で次の入力が来たときの遅れの台本（16 章の「新しい入力から古い計算が止まるまで」）。
+/// 右の入力を全面置換の文字列に貼り替え、計算の途中で取り消して元に戻す。
+fn start_cancel() {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let replacement = std::env::var_os("SNIPDIFF_CANCEL_TEXT")
+        .ok_or_else(|| "SNIPDIFF_CANCEL_TEXT がない".to_owned())
+        .and_then(|path| {
+            std::fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))
+        });
+    let replacement = match replacement {
+        Ok(text) => NSString::from_str(&text),
+        Err(error) => {
+            crate::diag::log!("全面置換の文字列を読めなかった: {error}");
+            terminate(mtm);
+            return;
+        }
+    };
+    let wait = std::env::var("SNIPDIFF_CANCEL_AFTER_MS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .map_or(CANCEL_AFTER, Duration::from_millis);
+    let mut original = None;
+    with_current(|controller| {
+        let view = &controller.input_pane(Side::Modified).pane.view;
+        let before = ffi::appkit::copy_utf16(&view.string());
+        let lengths = controller.input_lengths();
+        controller.window().makeFirstResponder(Some(view));
+        view.setSelectedRange(NSRange::new(0, view.string().length()));
+        if ffi::pasteboard::paste_string(view, &replacement) {
+            original = Some((before, lengths));
+        } else {
+            crate::diag::log!("右の入力に貼り付けられなかった");
+        }
+    });
+    let Some((before, lengths)) = original else {
+        terminate(mtm);
+        return;
+    };
+    // 貼り付けを 1 回の取り消しの単位に閉じる（⌘V が 1 つのイベントで届くときと同じ）。
+    post_event_boundary();
+    after(wait, move || undo_replacement(before, lengths));
+}
+
+/// 右の入力の貼り替えを取り消し、元の入力の差分が描かれるまでを測り始める。
+fn undo_replacement(before: Vec<u16>, lengths: (usize, usize)) {
+    with_current(|controller| {
+        let busy = controller.diff_in_flight();
+        metric("CANCEL_BUSY", f64::from(u8::from(busy)));
+    });
+    // 取り消しの中で入力が送られるので、待つ操作は取り消しの前に置く。
+    DRIVER.with_borrow_mut(|driver| {
+        if let Some(driver) = driver.as_mut() {
+            driver.waiting = Some(Waiting {
+                started: Instant::now(),
+                lengths,
+                target: None,
+                kind: WaitingKind::Cancel,
+            });
+        }
+    });
+    let restored = undo_input(Side::Modified) == Some(before);
+    report_check("CANCEL_RESTORED", restored);
+}
+
+/// 取り消した後の差分が描かれたら終える。
+fn finish_cancel() {
+    if let Some(mtm) = MainThreadMarker::new() {
+        metric(
+            "APP_ACTIVE",
+            f64::from(u8::from(NSApplication::sharedApplication(mtm).isActive())),
+        );
+        terminate(mtm);
     }
 }
 
@@ -535,10 +627,10 @@ fn undo_twice(before: Vec<u16>, pasted: Vec<u16>) {
     });
     let typed = current == Some(typed_text);
     report_check("CRLF_TYPED", typed);
-    let typing = undo_original_input() == Some(pasted);
+    let typing = undo_input(Side::Original) == Some(pasted);
     report_check("CRLF_UNDO_TYPING", typing);
     after(SETTLE, move || {
-        let paste = undo_original_input() == Some(before);
+        let paste = undo_input(Side::Original) == Some(before);
         report_check("CRLF_UNDO_PASTE", paste);
         metric(
             "CRLF_SCENARIO",
@@ -550,15 +642,15 @@ fn undo_twice(before: Vec<u16>, pasted: Vec<u16>) {
     });
 }
 
-/// 左の入力で ⌘Z と同じ取り消しを 1 回して、その後の文字列を返す。
+/// `side` の入力で ⌘Z と同じ取り消しを 1 回して、その後の文字列を返す。
 ///
 /// ⌘Z はメニューから undo: をファーストレスポンダーへ送り、ウィンドウの取り消しの管理に届く。
 /// 計測のアプリは前面にないことがあり、キーウィンドウがないとメニューの送り先が決まらないので、
 /// 入力のテキストビューの取り消しの管理（ウィンドウのものと同じ）を直接呼ぶ。
-fn undo_original_input() -> Option<Vec<u16>> {
+fn undo_input(side: Side) -> Option<Vec<u16>> {
     let mut text = None;
     with_current(|controller| {
-        let view = &controller.input_pane(Side::Original).pane.view;
+        let view = &controller.input_pane(side).pane.view;
         if let Some(undo) = view.undoManager() {
             undo.undo();
         }

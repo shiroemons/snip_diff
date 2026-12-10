@@ -28,6 +28,8 @@
 #   ELECTRON_ROUNDS Electron 版を測る組の数（1 組目から）。省略時は 1
 #   HIDDEN          1 なら透明なウィンドウのモード
 #   ONLY            測るケースの名前（空白区切り。paste、hl-top、electron-ops など）。省略時は全部
+#   RUST_EXE        Rust 版の実行ファイル（feature e2e-driver 入りの release ビルド）。指定するとビルドせずに
+#                   これを .app に包む。実装の前後を同じ条件で比べるときに、前の版の写しを渡す
 #   QUIET           ほかのプロセスの CPU 使用率（ps の %cpu）の合計の上限。省略時は 100（1 コア分）。
 #                   各ケースの前に、これ以下になるまで待つ（最大 20 分）。ケースの後に超えていたら、そのケース
 #                   だけを測り直す（1 ケースにつき最大 3 回。3 回とも外れたら、その組のそのケースは値なし）
@@ -86,12 +88,16 @@ mkdir -p "$out"
 out=$(cd "$out" && pwd)
 
 # --- Rust 版の .app を作る ---
-(cd "$repo" && cargo build --locked --release --features e2e-driver -p snipdiff-mac) || exit 1
+if [ -z "${RUST_EXE:-}" ]; then
+  (cd "$repo" && cargo build --locked --release --features e2e-driver -p snipdiff-mac) || exit 1
+  RUST_EXE=$repo/target/release/SnipDiff
+fi
+[ -x "$RUST_EXE" ] || { echo "RUST_EXE が実行できない: $RUST_EXE" >&2; exit 1; }
 rust_app=$out/SnipDiffE2E.app
 rust_exe=$rust_app/Contents/MacOS/SnipDiff
 rm -rf "$rust_app"
 mkdir -p "$rust_app/Contents/MacOS"
-cp "$repo/target/release/SnipDiff" "$rust_exe"
+cp "$RUST_EXE" "$rust_exe"
 cat > "$rust_app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -307,6 +313,9 @@ run_round() {
     SNIPDIFF_LANGUAGE=javascript "SNIPDIFF_BENCH_LEFT=$data/real20k.js" "SNIPDIFF_BENCH_RIGHT=$data/other20k.js"
   step replace run_rust "$d/rust-replace.log" SNIPDIFF_E2E=align \
     "SNIPDIFF_BENCH_LEFT=$data/left20k.txt" "SNIPDIFF_BENCH_RIGHT=$data/replaced20k.txt"
+  # 全面置換の計算の 4.5 秒後に ⌘Z で戻す（新しい入力から古い計算が止まるまでの待ちが CANCEL_WAIT_MS に入る）
+  step cancel run_rust "$d/rust-cancel.log" SNIPDIFF_E2E=cancel "SNIPDIFF_CANCEL_TEXT=$data/replaced20k.txt" \
+    "SNIPDIFF_BENCH_LEFT=$data/left20k.txt" "SNIPDIFF_BENCH_RIGHT=$data/right20k.txt"
   step hl-top run_rust "$d/rust-hl-top.log" SNIPDIFF_E2E=highlight \
     "SNIPDIFF_BENCH_LEFT=$data/real20k.js" "SNIPDIFF_BENCH_RIGHT=$data/real20k-edited.js"
   step hl-end run_rust "$d/rust-hl-end.log" SNIPDIFF_E2E=highlight SNIPDIFF_HIGHLIGHT_AT=end \
