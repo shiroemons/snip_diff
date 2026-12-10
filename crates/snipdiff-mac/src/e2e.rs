@@ -312,12 +312,19 @@ pub(crate) fn applied(report: &ApplyReport) {
                 .target
                 .is_some_and(|(target, _)| report.generation >= target)
         })?;
+        // 描かれたことは文字の描画（drawGlyphsForGlyphRange:）で知るので、文字のないペインからは
+        // 通知が来ない。空の入力のペインは待たない。
+        let (original, modified) = waiting.lengths;
+        let pending = [
+            report.redrawn[0] && original > 0,
+            report.redrawn[1] && modified > 0,
+        ];
         let drawing = Drawing {
             waiting,
             core: report.core,
             replace: report.replace,
             applied: Instant::now(),
-            pending: report.redrawn,
+            pending,
         };
         driver.drawing = Some(drawing);
         Some(drawing)
