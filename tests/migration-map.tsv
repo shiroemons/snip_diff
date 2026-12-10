@@ -8,10 +8,10 @@ unit	app/main/autoUpdater.test.ts	Auto Updater Periodic Check > stopPeriodicUpda
 unit	app/main/autoUpdater.test.ts	Auto Updater Periodic Check > stopPeriodicUpdateCheck behavior > should be safe to call multiple times	drop		何も検査していない（setInterval 自体の検査・更新は Sparkle）
 unit	app/renderer/App.test.tsx	App > Rendering > should render main components	drop		画面部品の描画有無のみ（React 依存）
 unit	app/renderer/App.test.tsx	App > Rendering > should initialize session on mount	core	snipdiff_core::session::tests::a_new_session_with_the_initial_defaults_is_plain_text_and_lf	session: 起動時に空のセッションが1つ作られる
-unit	app/renderer/App.test.tsx	App > Theme management > should apply dark theme by default in auto mode	scenario		テーマ自動でシステムがダークなら暗い配色になる
-unit	app/renderer/App.test.tsx	App > Theme management > should apply light theme when system uses light colors	scenario		テーマ自動でシステムがライトなら明るい配色になる
+unit	app/renderer/App.test.tsx	App > Theme management > should apply dark theme by default in auto mode	scenario	e2e::menus::MENUS_THEME_SYSTEM	テーマ自動でシステムがダークなら暗い配色になる
+unit	app/renderer/App.test.tsx	App > Theme management > should apply light theme when system uses light colors	scenario	e2e::menus::MENUS_THEME_SYSTEM	テーマ自動でシステムがライトなら明るい配色になる
 unit	app/renderer/App.test.tsx	App > Theme management > should apply explicit theme when set	scenario		設定で明示したテーマが起動時に適用される
-unit	app/renderer/App.test.tsx	App > Theme management > should handle theme changes	scenario		システムのテーマ変更に追従して配色が切り替わる
+unit	app/renderer/App.test.tsx	App > Theme management > should handle theme changes	scenario	e2e::menus::MENUS_THEME_SYSTEM	システムのテーマ変更に追従して配色が切り替わる
 unit	app/renderer/App.test.tsx	App > Theme management > should handle missing Electron API gracefully	drop		ブラウザー実行モード向けの分岐で Rust 版に無い
 unit	app/renderer/App.test.tsx	App > Theme management > should apply explicit theme in browser mode when theme is not auto	drop		ブラウザー実行モード向けの分岐で Rust 版に無い
 unit	app/renderer/App.test.tsx	App > Theme management > should handle theme.get error during initial load	drop		IPC の取得エラー処理（Electron 固有）

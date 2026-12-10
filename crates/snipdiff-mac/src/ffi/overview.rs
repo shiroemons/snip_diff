@@ -33,7 +33,11 @@ define_class!(
         // SAFETY: シグネチャは NSView の drawRect: と一致している。
         #[unsafe(method(drawRect:))]
         fn draw_rect(&self, dirty: NSRect) {
-            guarded("drawRect:", || overview::draw(self, dirty));
+            guarded("drawRect:", || {
+                overview::draw(self, dirty);
+                #[cfg(feature = "e2e-driver")]
+                crate::e2e::record_drawing_appearance(self);
+            });
         }
 
         // 高さが変わると、帯の位置もつまみの位置も変わる。

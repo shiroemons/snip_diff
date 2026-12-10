@@ -13,9 +13,9 @@ use objc2::runtime::Sel;
 use objc2::sel;
 use objc2_app_kit::{
     NSApplication, NSControlStateValueOn, NSEvent, NSEventModifierFlags, NSEventType, NSMenu,
-    NSMenuItem,
+    NSMenuItem, NSView,
 };
-use objc2_foundation::{MainThreadMarker, NSBundle, NSPoint, ns_string};
+use objc2_foundation::{MainThreadMarker, NSBundle, NSIsEmptyRect, NSPoint, ns_string};
 use snipdiff_core::session::ViewMode;
 use snipdiff_core::view::Side;
 
@@ -454,11 +454,54 @@ fn expect_theme(controller: &WindowController, tag: isize) -> Result<(), String>
         .zip(THEMES)
         .map(|(item_tag, _)| item_tag == tag)
         .collect();
-    if appearance == expected_appearance && popup == tag && checks == expected_checks {
+    if appearance != expected_appearance || popup != tag || checks != expected_checks {
+        return Err(format!(
+            "テーマがそろっていない: 外観 {appearance:?}、ポップアップ {popup}、メニューの印 {checks:?}"
+        ));
+    }
+    // システムに従うときは、システムの今の外観で描かれていればよい（システムの設定は台本から変えない）。
+    let dark = match tag {
+        1 => false,
+        2 => true,
+        _ => ffi::color::is_dark(&NSApplication::sharedApplication(mtm).effectiveAppearance()),
+    };
+    expect_redrawn(controller, dark)
+}
+
+/// 自前で描くビューのうち見えているものが、どれも `dark` の外観で描き直されたか（設計書 6 章）。色は
+/// すべて動的な `NSColor` なので、描き直されれば新しい外観の色になる。
+fn expect_redrawn(controller: &WindowController, dark: bool) -> Result<(), String> {
+    let mut views: Vec<(String, &NSView)> = Vec::new();
+    for side in [Side::Original, Side::Modified] {
+        let input = controller.input_pane(side);
+        views.push((format!("入力 {side:?}"), &input.pane.view));
+        views.push((format!("入力の行番号 {side:?}"), &input.gutter));
+        views.push((
+            format!("差分 {side:?}"),
+            &controller.diff_text_pane(side).view,
+        ));
+        views.push((
+            format!("差分の行番号 {side:?}"),
+            controller.diff_gutter(side),
+        ));
+    }
+    views.push(("概観".to_owned(), controller.overview_view()));
+    let stale: Vec<String> = views
+        .into_iter()
+        .filter(|(_, view)| {
+            !view.isHiddenOrHasHiddenAncestor() && !NSIsEmptyRect(view.visibleRect())
+        })
+        .filter_map(|(name, view)| {
+            let drawn = super::drawn_dark(view);
+            (drawn != Some(dark)).then(|| format!("{name}: {drawn:?}"))
+        })
+        .collect();
+    if stale.is_empty() {
         Ok(())
     } else {
         Err(format!(
-            "テーマがそろっていない: 外観 {appearance:?}、ポップアップ {popup}、メニューの印 {checks:?}"
+            "外観 dark={dark} で描き直されていないビュー: {}",
+            stale.join("、")
         ))
     }
 }

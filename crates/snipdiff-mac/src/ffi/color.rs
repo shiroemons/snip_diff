@@ -19,6 +19,16 @@ fn srgb(color: Rgba) -> Retained<NSColor> {
     )
 }
 
+/// `appearance` をライトとダークに落としたときにダークか（計測の台本用）。`dynamic_color` と同じ決め方。
+#[cfg(feature = "e2e-driver")]
+pub(crate) fn is_dark(appearance: &NSAppearance) -> bool {
+    // SAFETY: 2 つとも読み取るだけの extern static で、AppKit の読み込み後は常に有効。
+    let (aqua, dark_aqua) = unsafe { (NSAppearanceNameAqua, NSAppearanceNameDarkAqua) };
+    appearance
+        .bestMatchFromAppearancesWithNames(&NSArray::from_slice(&[aqua, dark_aqua]))
+        .is_some_and(|name| *name == *dark_aqua)
+}
+
 /// 外観に追従する色。ライトとダークで同じ値なら、ふつうの色を返す。
 ///
 /// provider は描画のたびに呼ばれるので軽くする。状態を持たず、外観は

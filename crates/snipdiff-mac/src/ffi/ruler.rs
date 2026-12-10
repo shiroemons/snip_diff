@@ -26,7 +26,11 @@ define_class!(
         // SAFETY: シグネチャは NSView の drawRect: と一致している。
         #[unsafe(method(drawRect:))]
         fn draw_rect(&self, dirty: NSRect) {
-            guarded("drawRect:", || gutter::draw(self, dirty));
+            guarded("drawRect:", || {
+                gutter::draw(self, dirty);
+                #[cfg(feature = "e2e-driver")]
+                crate::e2e::record_drawing_appearance(self);
+            });
         }
 
         // 描く矩形を背景の色で塗りつぶすので、後ろのビューを描かせない。

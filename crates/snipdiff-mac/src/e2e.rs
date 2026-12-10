@@ -53,8 +53,8 @@ use dispatch2::{DispatchQueue, DispatchTime};
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_app_kit::{
-    NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSScreen, NSTextInputClient as _,
-    NSWindow, NSWindowOcclusionState,
+    NSAppearance, NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSScreen,
+    NSTextInputClient as _, NSView, NSWindow, NSWindowOcclusionState,
 };
 use objc2_foundation::{
     MainThreadMarker, NSActivityOptions, NSObjectProtocol, NSPoint, NSProcessInfo, NSRange,
@@ -221,6 +221,8 @@ struct Driver {
 
 thread_local! {
     static DRIVER: RefCell<Option<Driver>> = const { RefCell::new(None) };
+    /// 自前で描くビューごとの、最後に描いたときの外観がダークだったか（キーはビューのアドレス）。
+    static DRAWN_DARK: RefCell<std::collections::HashMap<usize, bool>> = RefCell::new(std::collections::HashMap::new());
 }
 
 /// `SNIPDIFF_E2E_HIDDEN` があれば、ウィンドウを透明にしてクリックを素通りさせ、真を返す（呼ぶ側は前面に
@@ -867,6 +869,18 @@ fn post_event_boundary() {
 /// 確かめた結果を 1 か 0 で出す。
 fn report_check(name: &str, passed: bool) {
     metric(name, f64::from(u8::from(passed)));
+}
+
+/// 自前で描くビュー（テキストビュー・行番号のルーラー・概観）が描かれた直後に、描いたときの外観を
+/// 記録する。テーマを切り替えた後に、どのビューも新しい外観で描き直されたかを台本で確かめるため。
+pub(crate) fn record_drawing_appearance(view: &NSView) {
+    let dark = ffi::color::is_dark(&NSAppearance::currentDrawingAppearance());
+    DRAWN_DARK.with_borrow_mut(|drawn| drawn.insert(std::ptr::from_ref(view).addr(), dark));
+}
+
+/// `view` を最後に描いたときの外観がダークだったか。まだ描いていなければ `None`。
+pub(crate) fn drawn_dark(view: &NSView) -> Option<bool> {
+    DRAWN_DARK.with_borrow(|drawn| drawn.get(&std::ptr::from_ref(view).addr()).copied())
 }
 
 /// テキストビュー（入力と差分のどちらも）が描かれた直後に呼ばれる。`drawing` はその `drawRect:` の時間。

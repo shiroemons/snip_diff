@@ -219,7 +219,10 @@ define_class!(
             cfg_select! {
                 feature = "e2e-driver" => {
                     let drawing = started.elapsed();
-                    guarded("drawRect:", || crate::e2e::view_drawn(self, drawing));
+                    guarded("drawRect:", || {
+                        crate::e2e::record_drawing_appearance(self);
+                        crate::e2e::view_drawn(self, drawing);
+                    });
                 }
                 _ => {}
             }
