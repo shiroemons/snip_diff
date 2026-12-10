@@ -260,6 +260,16 @@ pub(crate) fn font_at(string: &NSAttributedString, index: usize) -> Option<Retai
     value.downcast::<NSFont>().ok()
 }
 
+/// 文字列の `index` の文字に付いた属性の並び（計測の台本用）。
+#[cfg(feature = "e2e-driver")]
+pub(crate) fn attributes_at(
+    string: &NSAttributedString,
+    index: usize,
+) -> Retained<NSDictionary<NSAttributedStringKey, AnyObject>> {
+    // SAFETY: 属性が続く範囲は受け取らない（null を渡してよい引数）。`index` は呼び出し側が範囲内にする。
+    unsafe { string.attributesAtIndex_effectiveRange(index, std::ptr::null_mut()) }
+}
+
 /// 属性の並びのフォント。
 pub(crate) fn font_in(
     attributes: &NSDictionary<NSAttributedStringKey, AnyObject>,

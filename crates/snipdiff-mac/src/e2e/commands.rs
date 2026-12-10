@@ -1,5 +1,6 @@
 //! `commands` の台本: 貼り付けて置換・クリア・左右の入れ替えと、その取り消し（設計書 2.2 節、6 章の 7、
-//! 9 章）と、大きな文字列の貼り付けの確認（6 章の 5）・ドロップの型（6 章の 6）。
+//! 9 章）と、大きな文字列の貼り付けの確認（6 章の 5）・ドロップの型（6 章の 6）・書式付きのコピーの貼り付け
+//! （15 章）。
 //!
 //! メニューの項目と同じ `WindowController` の関数を呼び、1 手ごとに実行ループを挟んで、左右の文字列・
 //! コピーの改行コード・差分に送った入力・変換中の文字の有無を確かめる。貼り付けて置換は名前のない
@@ -24,6 +25,11 @@ const MARKED: &str = "にほん";
 /// 大きな文字列として扱う（本物の上限の 10 MB を貼ると、計算と描画で台本が遅くなる）。
 const LARGE: &str = "大きな貼り付け 1\n大きな貼り付け 2\n";
 const LARGE_LIMIT: usize = 16;
+/// ほかのアプリの書式付きのコピー（RTF）。36pt の Times・赤・行間 3 倍で、入力の書式と全部違う。
+const RICH_RTF: &str = "{\\rtf1\\ansi{\\fonttbl\\f0 Times-Roman;}{\\colortbl;\\red255\\green0\\blue0;}\
+     \\f0\\fs72\\cf1\\sl720\\slmult1 rich text\\par}";
+/// 同じコピーの書式なしの文字列。
+const RICH_PLAIN: &str = "rich text\n";
 
 #[derive(Clone, Copy, Debug)]
 enum Action {
@@ -40,6 +46,8 @@ enum Action {
     LargePasteLeft(bool),
     /// 右の全文を選んでから、大きな文字列を ⌘V と同じ道で貼る。値は確認の答え。
     LargeKeyPasteRight(bool),
+    /// 右の全文を選んでから、書式付きのコピー（RTF と書式なしの文字列）を ⌘V と同じ道で貼る。
+    RichKeyPasteRight,
 }
 
 /// 確かめる状態。
@@ -149,7 +157,16 @@ pub(super) fn start() {
         (
             "COMMANDS_LARGE_KEY_PASTE_ACCEPT",
             Action::LargeKeyPasteRight(true),
-            State::new([large.clone(), large], [Eol::Lf, right_eol]),
+            State::new([large.clone(), large.clone()], [Eol::Lf, right_eol]),
+        ),
+        // 書式付きのコピーを貼っても、文字だけが入り、フォント・色・行の高さは入力のまま（設計書 15 章）。
+        (
+            "COMMANDS_RICH_KEY_PASTE",
+            Action::RichKeyPasteRight,
+            State::new(
+                [large, RICH_PLAIN.encode_utf16().collect()],
+                [Eol::Lf, right_eol],
+            ),
         ),
     ];
     // 最初の左の改行コードは LF の想定。CRLF だと、貼り付けで改行コードが変わったかを確かめられない。
@@ -189,6 +206,7 @@ fn run(mut steps: VecDeque<Step>, passed: bool) {
         match step.action {
             Action::PasteLeft => ok &= check_pasted(Side::Original, true),
             Action::KeyPasteRight => ok &= check_pasted(Side::Modified, false),
+            Action::RichKeyPasteRight => ok &= check_plain_attributes(Side::Modified),
             Action::LargePasteLeft(_) | Action::LargeKeyPasteRight(_) => {
                 let asked = crate::large_paste::script::asked();
                 if asked != 1 {
@@ -268,7 +286,35 @@ fn perform(controller: &WindowController, action: Action) {
             ffi::pasteboard::paste_string(view, &NSString::from_str(LARGE));
             crate::large_paste::script::clear();
         }
+        Action::RichKeyPasteRight => {
+            let view = &controller.input_pane(Side::Modified).pane.view;
+            controller.window().makeFirstResponder(Some(view));
+            view.setSelectedRange(NSRange::new(0, view.string().length()));
+            let rtf = NSString::from_str(RICH_RTF);
+            if !ffi::pasteboard::paste_rich_text(view, &rtf, &NSString::from_str(RICH_PLAIN)) {
+                crate::diag::log!("書式付きのコピーを ⌘V と同じ道で貼り付けられなかった");
+            }
+        }
     }
+}
+
+/// `side` の入力の文字に付いた属性が、どの文字でも入力の書式（フォント・色・段落の書式）だけか。
+fn check_plain_attributes(side: Side) -> bool {
+    read(|controller| {
+        let storage = &controller.input_pane(side).pane.storage;
+        let expected = controller.input_attributes();
+        let wrong = (0..storage.length()).find(|&index| {
+            !ffi::appkit::attributes_at(storage, index).isEqualToDictionary(&expected)
+        });
+        if let Some(index) = wrong {
+            crate::diag::log!(
+                "{index} 文字目の書式が入力の書式と違う: {:?}、期待 {expected:?}",
+                ffi::appkit::attributes_at(storage, index)
+            );
+        }
+        storage.length() > 0 && wrong.is_none()
+    })
+    .unwrap_or(false)
 }
 
 /// `side` に貼り付けた文字が入力のフォント（等幅）で入ったか。`caret_at_start` なら、カーソルが先頭に

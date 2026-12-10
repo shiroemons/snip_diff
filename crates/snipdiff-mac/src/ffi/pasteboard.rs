@@ -119,3 +119,21 @@ pub(crate) fn paste_string(view: &objc2_app_kit::NSTextView, text: &NSString) ->
     })
     .unwrap_or(false)
 }
+
+/// ほかのアプリの書式付きのコピーと同じく、RTF と書式なしの文字列を載せた名前のないペーストボードから、
+/// ⌘V と同じ道で `view` の選択範囲に貼り付ける（計測の台本用）。
+#[cfg(feature = "e2e-driver")]
+pub(crate) fn paste_rich_text(
+    view: &objc2_app_kit::NSTextView,
+    rtf: &NSString,
+    plain: &NSString,
+) -> bool {
+    // SAFETY: 読み取るだけの extern static で、AppKit の読み込み後は常に有効。
+    let rtf_type = unsafe { objc2_app_kit::NSPasteboardTypeRTF };
+    // SAFETY: 同上。
+    let string_type = unsafe { NSPasteboardTypeString };
+    with_private_items(&[(rtf_type, rtf), (string_type, plain)], |pasteboard| {
+        view.readSelectionFromPasteboard(pasteboard)
+    })
+    .unwrap_or(false)
+}

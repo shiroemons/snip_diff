@@ -2482,6 +2482,14 @@ impl WindowController {
         self.style().font.clone()
     }
 
+    /// 入力ペインの文字に付ける属性（フォント・色・段落の書式）。
+    pub(crate) fn input_attributes(
+        &self,
+    ) -> Retained<objc2_foundation::NSDictionary<objc2_foundation::NSAttributedStringKey, AnyObject>>
+    {
+        self.style().attributes.clone()
+    }
+
     /// その側のコピーの改行コード（入力ペイン, 差分ペイン）。
     pub(crate) fn copy_eols(&self, side: Side) -> [Eol; 2] {
         [
