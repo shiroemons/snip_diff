@@ -39,8 +39,8 @@ use dispatch2::{DispatchQueue, DispatchTime};
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_app_kit::{
-    NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSTextInputClient as _, NSWindow,
-    NSWindowOcclusionState,
+    NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSScreen, NSTextInputClient as _,
+    NSWindow, NSWindowOcclusionState,
 };
 use objc2_foundation::{
     MainThreadMarker, NSActivityOptions, NSObjectProtocol, NSPoint, NSProcessInfo, NSRange,
@@ -524,8 +524,12 @@ fn finish_cancel() {
     }
 }
 
-/// 計測の条件を出す。アプリが前面にあるか（`APP_ACTIVE`）と、ウィンドウが今の操作スペースに出ていて
-/// 隠れていないか（`WINDOW_ONSCREEN`）。どちらかが 0 の回は、計測のスクリプトが捨てて測り直す。
+/// 計測の条件を出す。アプリが前面にあるか（`APP_ACTIVE`）、ウィンドウが今の操作スペースに出ていて
+/// 隠れていないか（`WINDOW_ONSCREEN`）、メニューバーのある主ディスプレイに出ているか
+/// （`WINDOW_ON_MAIN_DISPLAY`）。どれかが 0 の回は、計測のスクリプトが捨てて測り直す。
+///
+/// 倍率の違うディスプレイに出ると、描画用のメモリ（画素の数に比例）と描画の時間が変わるので、
+/// 主ディスプレイの値だけを比べる。ウィンドウの倍率（`WINDOW_SCALE`）も記録に残す。
 fn report_conditions(mtm: MainThreadMarker) {
     report_check(
         "APP_ACTIVE",
@@ -538,6 +542,13 @@ fn report_conditions(mtm: MainThreadMarker) {
                 .occlusionState()
                 .contains(NSWindowOcclusionState::Visible);
         report_check("WINDOW_ONSCREEN", on_screen);
+        // screens の先頭が、メニューバーのある主ディスプレイ（mainScreen はキーウィンドウのある画面）。
+        let on_main_display = window
+            .screen()
+            .zip(NSScreen::screens(mtm).firstObject())
+            .is_some_and(|(screen, main)| screen == main);
+        report_check("WINDOW_ON_MAIN_DISPLAY", on_main_display);
+        metric("WINDOW_SCALE", window.backingScaleFactor());
     });
 }
 

@@ -284,6 +284,10 @@ step() {
       # 置かれて画面に出ない。台本は WINDOW_ONSCREEN=0 を出し、起動の計測（winwatch）は時間切れになる
       # shellcheck disable=SC2086
       [ -n "$produced" ] && grep -qsE '^WINDOW_ONSCREEN=0|^[0-9]+	timeout	' $produced && reason=offscreen
+      # ディスプレイが複数あると、ウィンドウが倍率の違うディスプレイに開くことがある。描画用のメモリと描画の
+      # 時間が変わるので、メニューバーのある主ディスプレイに出なかった回は測り直す
+      # shellcheck disable=SC2086
+      [ -n "$produced" ] && grep -qs '^WINDOW_ON_MAIN_DISPLAY=0' $produced && reason=otherdisplay
       screen_locked && reason=locked
     else
       # 透明なウィンドウでも、まれに描画用のメモリが乗る（26 ケース中 3 ケースで約 118 MiB）。
