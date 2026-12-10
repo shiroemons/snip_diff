@@ -45,6 +45,10 @@ pub(crate) const LANGUAGES: [Option<Language>; 2] = [None, Some(Language::JavaSc
 pub(crate) const SIDES: [Side; 2] = [Side::Original, Side::Modified];
 /// 改行コードのポップアップの項目の並び。タグはこの添字。
 pub(crate) const EOLS: [Eol; 2] = [Eol::Lf, Eol::Crlf];
+/// 改行コードのポップアップのツールチップの説明（設計書 6 章で決めた文言）。
+pub(crate) const EOL_HELP: &str = "貼り付けのときに改行を LF にそろえ、コピーのときにこの改行コードにします。\
+     貼り付けボタンと『貼り付けて置換』は、貼った文章の改行コードにこの設定を合わせます。\
+     ⌘V は設定を変えません。Unified のコピーは After の設定に従います";
 /// テーマのポップアップの項目の並び。タグはこの添字。
 pub(crate) const THEMES: [Theme; 3] = [Theme::System, Theme::Light, Theme::Dark];
 
@@ -153,8 +157,9 @@ impl InputBar {
             tag,
         );
         let eol = popup(mtm, EOLS.map(eol_title), sel!(selectEol:), tag);
+        // 改行を LF で持ち、コピーで変える仕組みは利用者に見えないので、ツールチップで説明する（設計書 6 章）。
         eol.setToolTip(Some(&NSString::from_str(&format!(
-            "{title} の改行コード（コピーするときの改行）"
+            "{title} の改行コード。{EOL_HELP}"
         ))));
         let mut right = width - PADDING;
         let controls: [&NSControl; 3] = [&clear, &paste, &eol];

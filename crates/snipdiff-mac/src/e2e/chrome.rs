@@ -19,7 +19,7 @@ use snipdiff_core::text::Eol;
 use snipdiff_core::view::Side;
 
 use super::{SETTLE, after, metric, post_event_boundary, report_check, terminate};
-use crate::chrome::{EOLS, LANGUAGES, SIDES, tag_of};
+use crate::chrome::{EOL_HELP, EOLS, LANGUAGES, SIDES, tag_of};
 use crate::ffi;
 use crate::window::{WindowController, with_current};
 
@@ -286,13 +286,26 @@ fn expect_initial_window(controller: &WindowController) -> Result<(), String> {
         toolbar.word_wrap_button(),
     ]
     .map(|button| button.state() == objc2_app_kit::NSControlStateValueOn);
-    if title == "SnipDiff" && pressed == [false, false] {
-        Ok(())
-    } else {
-        Err(format!(
+    if title != "SnipDiff" || pressed != [false, false] {
+        return Err(format!(
             "起動した直後のウィンドウが違う: タイトル {title:?}、空白無視と折り返しのボタン {pressed:?}"
-        ))
+        ));
     }
+    // 改行コードの扱いの説明（設計書 6 章で決めた文言）がツールチップにあるか。
+    for side in SIDES {
+        let tip = controller
+            .input_pane(side)
+            .bar
+            .eol_popup()
+            .toolTip()
+            .map_or_else(String::new, |tip| tip.to_string());
+        if !tip.ends_with(EOL_HELP) {
+            return Err(format!(
+                "{side:?} の改行コードのツールチップが違う: {tip:?}"
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn expect_stats(controller: &WindowController) -> Result<(), String> {
