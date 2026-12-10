@@ -1,5 +1,5 @@
 //! `commands` の台本: 貼り付けて置換・クリア・左右の入れ替えと、その取り消し（設計書 2.2 節、6 章の 7、
-//! 9 章）。
+//! 9 章）と、入力ペインのドロップの型（6 章の 6）。
 //!
 //! メニューの項目と同じ `WindowController` の関数を呼び、1 手ごとに実行ループを挟んで、左右の文字列・
 //! コピーの改行コード・差分に送った入力・変換中の文字の有無を確かめる。貼り付けて置換は名前のない
@@ -257,10 +257,39 @@ fn current_state(controller: &WindowController) -> State {
 fn finish(passed: bool) {
     let settled = read(|controller| !controller.diff_in_flight()).unwrap_or(false);
     report_check("COMMANDS_DIFF_SETTLED", settled);
-    metric("COMMANDS_SCENARIO", f64::from(u8::from(passed && settled)));
+    let drop = read(check_drop).unwrap_or(false);
+    report_check("COMMANDS_DROP_ONLY_TEXT", drop);
+    metric(
+        "COMMANDS_SCENARIO",
+        f64::from(u8::from(passed && settled && drop)),
+    );
     if let Some(mtm) = MainThreadMarker::new() {
         terminate(mtm);
     }
+}
+
+/// 入力ペインがドロップで受け付ける型が文字列だけで、ファイルのドラッグを断ること（設計書 6 章の 6）。
+/// ドラッグそのものは台本から作れないので、ビューに登録された型と、断るときの判定を確かめる。
+fn check_drop(controller: &WindowController) -> bool {
+    let expected = ffi::pasteboard::droppable_types();
+    let registered = [Side::Original, Side::Modified].map(|side| {
+        controller
+            .input_pane(side)
+            .pane
+            .view
+            .registeredDraggedTypes()
+    });
+    let types_ok = registered
+        .iter()
+        .all(|types| types.isEqualToArray(&expected));
+    if !types_ok {
+        crate::diag::log!("入力ペインのドロップの型が文字列だけでない: {registered:?}");
+    }
+    let files_ok = ffi::pasteboard::detects_file_drags();
+    if !files_ok {
+        crate::diag::log!("ファイルのドラッグをファイルと判定できなかった");
+    }
+    types_ok && files_ok
 }
 
 /// メインスレッドのウィンドウから値を読む。

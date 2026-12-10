@@ -1,11 +1,31 @@
 //! ペーストボードの文字列の読み書き。
 
-use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString};
+use objc2::rc::Retained;
+use objc2_app_kit::{
+    NSPasteboard, NSPasteboardType, NSPasteboardTypeFileURL, NSPasteboardTypeString,
+};
 use objc2_foundation::NSArray;
 #[cfg(feature = "e2e-driver")]
 use objc2_foundation::NSString;
 
 use super::appkit;
+
+/// 入力ペインがドロップで受け付ける型（文字列だけ。設計書 6 章の 6）。
+pub(crate) fn droppable_types() -> Retained<NSArray<NSPasteboardType>> {
+    // SAFETY: 読み取るだけの extern static で、AppKit の読み込み後は常に有効。
+    let string_type = unsafe { NSPasteboardTypeString };
+    NSArray::from_slice(&[string_type])
+}
+
+/// ペーストボードにファイルの URL があるか。Finder からファイルをドラッグすると、ファイル名の文字列の
+/// 型も付くことがあるので、文字列の型の有無ではファイルのドロップを断れない。
+pub(crate) fn has_file(pasteboard: &NSPasteboard) -> bool {
+    // SAFETY: 読み取るだけの extern static で、AppKit の読み込み後は常に有効。
+    let file_type = unsafe { NSPasteboardTypeFileURL };
+    pasteboard
+        .availableTypeFromArray(&NSArray::from_slice(&[file_type]))
+        .is_some()
+}
 
 /// ペーストボードに文字列の型があるか。中身は読まないので、メニューの有効・無効の判定に使える。
 pub(crate) fn has_string(pasteboard: &NSPasteboard) -> bool {
@@ -32,12 +52,46 @@ pub(crate) fn with_private_string<R>(
     text: &NSString,
     use_pasteboard: impl FnOnce(&NSPasteboard) -> R,
 ) -> Option<R> {
-    let pasteboard = NSPasteboard::pasteboardWithUniqueName();
     // SAFETY: 読み取るだけの extern static で、AppKit の読み込み後は常に有効。
     let string_type = unsafe { NSPasteboardTypeString };
+    with_private_items(&[(string_type, text)], use_pasteboard)
+}
+
+/// ファイルのドラッグと同じくファイルの URL とファイル名の文字列を載せたペーストボードをファイルと
+/// 判定し、文字列だけのペーストボードはファイルと判定しないか（計測の台本用）。
+#[cfg(feature = "e2e-driver")]
+pub(crate) fn detects_file_drags() -> bool {
+    // SAFETY: 読み取るだけの extern static で、AppKit の読み込み後は常に有効。
+    let string_type = unsafe { NSPasteboardTypeString };
+    // SAFETY: 同上。
+    let file_type = unsafe { NSPasteboardTypeFileURL };
+    let name = objc2_foundation::ns_string!("example.txt");
+    let file = with_private_items(
+        &[
+            (
+                file_type,
+                objc2_foundation::ns_string!("file:///example.txt"),
+            ),
+            (string_type, name),
+        ],
+        has_file,
+    );
+    let text = with_private_items(&[(string_type, name)], has_file);
+    file == Some(true) && text == Some(false)
+}
+
+/// 名前のないペーストボードに、型ごとの文字列を載せて `use_pasteboard` に渡し、終わったら消す。
+/// 載せられなければ `None`（計測の台本用）。
+#[cfg(feature = "e2e-driver")]
+pub(crate) fn with_private_items<R>(
+    items: &[(&NSPasteboardType, &NSString)],
+    use_pasteboard: impl FnOnce(&NSPasteboard) -> R,
+) -> Option<R> {
+    let pasteboard = NSPasteboard::pasteboardWithUniqueName();
     pasteboard.clearContents();
-    let result = pasteboard
-        .setString_forType(text, string_type)
+    let result = items
+        .iter()
+        .all(|(kind, text)| pasteboard.setString_forType(text, kind))
         .then(|| use_pasteboard(&pasteboard));
     // 名前のないペーストボードは、消すまでペーストボードのサーバーに残る。
     // SAFETY: releaseGlobally は引数も戻り値もなく、このペーストボードをサーバーから消すだけ。

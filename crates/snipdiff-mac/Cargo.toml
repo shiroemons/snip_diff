@@ -80,6 +80,8 @@ features = [
     "NSColor",
     "NSColorList",
     "NSControl",
+    # 入力ペインのドロップを文字列だけにする（dragOperationForDraggingInfo:type:。設計書 6 章）。
+    "NSDragging",
     # メニューの修飾キー（⌃⌘V の NSEventModifierFlags）。
     "NSEvent",
     "NSFont",

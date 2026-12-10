@@ -13,18 +13,19 @@
 use std::cell::{Cell, RefCell};
 
 use objc2::rc::Retained;
-use objc2::runtime::AnyObject;
+use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{AnyThread as _, DefinedClass as _, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
-    NSEvent, NSLayoutManager, NSPasteboard, NSPasteboardType, NSPasteboardTypeString, NSResponder,
-    NSText, NSTextContainer, NSTextView, NSTrackingArea, NSTrackingAreaOptions, NSView,
+    NSDragOperation, NSDraggingInfo, NSEvent, NSLayoutManager, NSPasteboard, NSPasteboardType,
+    NSPasteboardTypeString, NSResponder, NSText, NSTextContainer, NSTextView, NSTrackingArea,
+    NSTrackingAreaOptions, NSView,
 };
 use objc2_foundation::{
     MainThreadMarker, NSArray, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize,
 };
 
 use super::diff_layout::DiffLayoutManager;
-use super::guarded;
+use super::{guarded, guarded_or};
 use crate::control_glyphs::ControlStyle;
 use snipdiff_core::text::Eol;
 use snipdiff_core::unicode::{Mark, PaneMarks};
@@ -75,6 +76,34 @@ define_class!(
             guarded("writeSelectionToPasteboard:types:", || {
                 self.write_selection_as_plain_text(pboard)
             })
+        }
+
+        // ドラッグ＆ドロップは文字列だけを受け付ける（設計書 6 章の 6）。書式なしのテキストビューは、
+        // 既定ではファイルのドロップも受け、ファイルのパスを入れる。現行版もファイルを開かせないために
+        // D&D を止めている。選択した文字列のドラッグ（移動）は文字列の型で動く。
+        // SAFETY: シグネチャは NSTextView の acceptableDragTypes と一致している（引数なし、配列を返す）。
+        #[unsafe(method_id(acceptableDragTypes))]
+        fn acceptable_drag_types(&self) -> Retained<NSArray<NSPasteboardType>> {
+            super::pasteboard::droppable_types()
+        }
+
+        // Finder からのファイルのドラッグにはファイル名の文字列の型も付くことがあるので、型を絞るだけ
+        // では断れない。ファイルの URL を含むドラッグは、文字列の型があっても受け付けない。
+        // SAFETY: シグネチャは NSTextView の dragOperationForDraggingInfo:type: と一致している。
+        #[unsafe(method(dragOperationForDraggingInfo:type:))]
+        fn drag_operation(
+            &self,
+            info: &ProtocolObject<dyn NSDraggingInfo>,
+            kind: &NSPasteboardType,
+        ) -> NSDragOperation {
+            // 判定で panic したら、断る側に倒す。
+            if guarded_or("dragOperationForDraggingInfo:type:", true, || {
+                super::pasteboard::has_file(&info.draggingPasteboard())
+            }) {
+                return NSDragOperation::None;
+            }
+            // SAFETY: 親クラスの同じメソッドを、受け取った引数のまま呼ぶ。
+            unsafe { msg_send![super(self), dragOperationForDraggingInfo: info, type: kind] }
         }
 
         // 差分ペインの折りたたみの帯は、テキストにない段（すき間）に描いた絵なので、押したことは

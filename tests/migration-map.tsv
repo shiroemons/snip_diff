@@ -28,8 +28,8 @@ unit	app/renderer/App.test.tsx	App > Keyboard shortcuts > should toggle compact 
 unit	app/renderer/App.test.tsx	App > Keyboard shortcuts > should clear buffers on Cmd+k	scenario	e2e::menus::MENUS_KEY_CLEAR	Cmd+K で左右がクリアされる
 unit	app/renderer/App.test.tsx	App > Keyboard shortcuts > should swap buffers on Cmd+Shift+K	scenario	e2e::menus::MENUS_KEY_SWAP	Cmd+Shift+K で左右が入れ替わる
 unit	app/renderer/App.test.tsx	App > Keyboard shortcuts > should not trigger shortcuts without Cmd key	scenario	e2e::menus::MENUS_KEY_WITHOUT_COMMAND	Cmd なしのキーでは表示が切り替わらない
-unit	app/renderer/App.test.tsx	App > Security: Drag and Drop prevention > should prevent dragover default behavior	scenario		ファイルのドラッグオーバーで既定動作（開く）をしない
-unit	app/renderer/App.test.tsx	App > Security: Drag and Drop prevention > should prevent drop default behavior	scenario		ファイルのドロップでファイルを開かない
+unit	app/renderer/App.test.tsx	App > Security: Drag and Drop prevention > should prevent dragover default behavior	scenario	e2e::commands::COMMANDS_DROP_ONLY_TEXT	ファイルのドラッグオーバーで既定動作（開く）をしない
+unit	app/renderer/App.test.tsx	App > Security: Drag and Drop prevention > should prevent drop default behavior	scenario	e2e::commands::COMMANDS_DROP_ONLY_TEXT	ファイルのドロップでファイルを開かない
 unit	app/renderer/App.test.tsx	App > Security: Drag and Drop prevention > should clean up event listeners on unmount	drop		DOM のリスナー解除の検査で Rust 版に対応物が無い
 unit	app/renderer/App.test.tsx	App > Error handling > should handle window.isMaximized error gracefully	drop		最大化状態の IPC エラー処理（Electron 固有）
 unit	app/renderer/App.test.tsx	App > Error handling > should handle theme.get error gracefully	drop		IPC の取得エラー処理（Electron 固有）
