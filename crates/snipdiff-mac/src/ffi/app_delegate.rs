@@ -5,7 +5,8 @@ use objc2::runtime::AnyObject;
 use objc2::{DefinedClass as _, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSApplication, NSApplicationDelegate, NSControl, NSControlStateValueOff, NSControlStateValueOn,
-    NSMenuItem, NSMenuItemValidation, NSPopUpButton, NSToolbarItem, NSToolbarItemValidation,
+    NSMenuItem, NSMenuItemValidation, NSPopUpButton, NSSegmentedControl, NSToolbarItem,
+    NSToolbarItemValidation,
 };
 use objc2_foundation::{MainThreadMarker, NSNotification, NSObject, NSObjectProtocol};
 use snipdiff_core::view::Direction;
@@ -115,6 +116,20 @@ define_class!(
                 if let Some(tag) = own_tag(sender) {
                     app::select_view_mode(self.ivars(), tag);
                 }
+            });
+        }
+
+        // SAFETY: 上のとおり。
+        /// 差分パネルのヘッダーの Unified / Side by Side。区切りの番号は表示メニューの項目のタグと同じ。
+        #[unsafe(method(selectLayoutSegment:))]
+        fn select_layout_segment(&self, sender: Option<&AnyObject>) {
+            guarded("selectLayoutSegment:", || {
+                let Some(control) =
+                    sender.and_then(AnyObject::downcast_ref::<NSSegmentedControl>)
+                else {
+                    return;
+                };
+                app::select_view_mode(self.ivars(), control.selectedSegment());
             });
         }
 

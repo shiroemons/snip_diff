@@ -1,11 +1,13 @@
 //! バー・ステータスバー・ツールバーの部品のアクションと外観（設計書 9 章）。
 
+use objc2::rc::Retained;
 use objc2::runtime::Sel;
 use objc2_app_kit::{
     NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSApplication, NSControl,
-    NSFontWeight, NSFontWeightRegular, NSProgressIndicator, NSToolbarItem,
+    NSFontWeight, NSFontWeightRegular, NSProgressIndicator, NSSegmentSwitchTracking,
+    NSSegmentedControl, NSToolbarItem, NSWorkspace,
 };
-use objc2_foundation::MainThreadMarker;
+use objc2_foundation::{MainThreadMarker, NSArray, NSString};
 
 /// `control` のアクションを、ターゲットなしで `action` に送るようにする。
 ///
@@ -86,4 +88,33 @@ pub(crate) fn send_action(mtm: MainThreadMarker, control: &NSControl) -> bool {
     // SAFETY: アクションは `send_to_responder_chain` で設定したもので、受け手の形は同じ。送り主は
     // control 自身で、受け手はこの呼び出しの間だけ借りる。
     unsafe { NSApplication::sharedApplication(mtm).sendAction_to_from(action, None, Some(control)) }
+}
+
+/// 1 つだけを選べる分割コントロール。選ぶと、ターゲットなしで `action` を送る（`send_to_responder_chain`
+/// と同じく、アプリのデリゲートが受ける）。
+pub(crate) fn segmented(
+    mtm: MainThreadMarker,
+    labels: &[&str],
+    action: Sel,
+) -> Retained<NSSegmentedControl> {
+    let labels: Vec<_> = labels
+        .iter()
+        .map(|label| NSString::from_str(label))
+        .collect();
+    let labels = NSArray::from_retained_slice(&labels);
+    // SAFETY: ターゲットは None（レスポンダーチェーン）で、`action` はアプリのデリゲートが実装する。
+    unsafe {
+        NSSegmentedControl::segmentedControlWithLabels_trackingMode_target_action(
+            &labels,
+            NSSegmentSwitchTracking::SelectOne,
+            None,
+            Some(action),
+            mtm,
+        )
+    }
+}
+
+/// VoiceOver を使っているか。
+pub(crate) fn voice_over_enabled() -> bool {
+    NSWorkspace::sharedWorkspace().isVoiceOverEnabled()
 }

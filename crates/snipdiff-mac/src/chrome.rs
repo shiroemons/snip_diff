@@ -1,4 +1,4 @@
-//! 入力ペインの上のバー・ステータスバー・ツールバー（設計書 9 章）。
+//! 入力ペインの上のバー・差分パネルのヘッダー・ステータスバー・ツールバー（設計書 9 章）。
 //!
 //! 部品のアクションはターゲットなしで送り、メニューと同じくアプリのデリゲートが受ける。部品の表示は、
 //! ウィンドウが session と差分の結果から写す。
@@ -12,22 +12,25 @@ use objc2_app_kit::{
     NSAutoresizingMaskOptions, NSBezelStyle, NSBox, NSBoxType, NSButton, NSButtonType,
     NSCellImagePosition, NSColor, NSControl, NSControlSize, NSControlStateValueOff,
     NSControlStateValueOn, NSFont, NSImage, NSPopUpButton, NSProgressIndicator,
-    NSProgressIndicatorStyle, NSTextField, NSToolbar, NSToolbarDisplayMode, NSToolbarItem, NSView,
-    NSWindow,
+    NSProgressIndicatorStyle, NSSegmentedControl, NSTextField, NSToolbar, NSToolbarDisplayMode,
+    NSToolbarItem, NSView, NSWindow,
 };
 use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize, NSString};
 use snipdiff_core::compute::DiffStats;
 use snipdiff_core::highlight::Language;
 use snipdiff_core::status::DiffStatus;
 use snipdiff_core::text::Eol;
-use snipdiff_core::view::Side;
+use snipdiff_core::view::{Layout, Side};
 
 use crate::colors;
 use crate::ffi;
 use crate::ffi::toolbar::ToolbarDelegate;
+use crate::window::PanelLayout;
 
 pub(crate) const INPUT_BAR_HEIGHT: f64 = 28.0;
 pub(crate) const STATUS_BAR_HEIGHT: f64 = 24.0;
+/// 差分パネルのヘッダーの高さ。最小化しても、このヘッダーは残す（復元のボタンを押せるように）。
+pub(crate) const DIFF_HEADER_HEIGHT: f64 = INPUT_BAR_HEIGHT;
 /// バーの端と部品の間。
 const PADDING: f64 = 8.0;
 /// 部品どうしの間。
@@ -167,6 +170,109 @@ impl InputBar {
     }
 }
 
+/// 幅が狭いために Unified で出しているときの説明（ステータスバーと、表示の形の切り替えのツールチップ）。
+pub(crate) const NARROW_TEXT: &str = "幅が狭いため Unified で表示中";
+
+/// 表示の形の切り替えの項目の並び（表示メニューの Unified / Side by Side と同じ順）。
+pub(crate) const LAYOUTS: [Layout; 2] = [Layout::Unified, Layout::SideBySide];
+
+/// 差分パネルの上のヘッダー: 見出し（左）、表示の形の切り替え・最小化・最大化（右）。
+#[derive(Debug)]
+pub(crate) struct DiffHeader {
+    pub(crate) view: Retained<NSView>,
+    layout: Retained<NSSegmentedControl>,
+    minimize: Retained<NSButton>,
+    maximize: Retained<NSButton>,
+}
+
+impl DiffHeader {
+    pub(crate) fn new(mtm: MainThreadMarker) -> Self {
+        let view = bar_view(mtm, DIFF_HEADER_HEIGHT);
+        let width = view.frame().size.width;
+
+        let heading = label(mtm, "差分表示");
+        heading.setFont(Some(&NSFont::boldSystemFontOfSize(
+            NSFont::smallSystemFontSize(),
+        )));
+        place_left(&view, &heading, PADDING);
+
+        let layout = ffi::controls::segmented(
+            mtm,
+            &["Unified", "Side by Side"],
+            sel!(selectLayoutSegment:),
+        );
+        layout.setControlSize(NSControlSize::Small);
+        layout.setFont(Some(&NSFont::systemFontOfSize(
+            NSFont::smallSystemFontSize(),
+        )));
+        for (segment, tooltip) in (0..).zip(["Unified (⌘1)", "Side by Side (⌘2)"]) {
+            layout.setToolTip_forSegment(Some(&NSString::from_str(tooltip)), segment);
+        }
+        layout.sizeToFit();
+
+        let minimize = icon_button(mtm, "chevron.down", "", sel!(toggleDiffMinimized:), 0);
+        let maximize = icon_button(
+            mtm,
+            "arrow.up.left.and.arrow.down.right",
+            "",
+            sel!(toggleDiffMaximized:),
+            0,
+        );
+        let mut right = width - PADDING;
+        let controls: [&NSControl; 3] = [&maximize, &minimize, &layout];
+        for control in controls {
+            right = place_right(&view, control, right) - GAP;
+        }
+        let header = Self {
+            view,
+            layout,
+            minimize,
+            maximize,
+        };
+        header.show_layout(Layout::SideBySide, false);
+        header.show_panel(PanelLayout::Split);
+        header
+    }
+
+    /// 実際の表示の形を選んだ状態にする。`narrow` は、幅が狭いために Unified で出しているか。
+    pub(crate) fn show_layout(&self, layout: Layout, narrow: bool) {
+        self.layout.setSelectedSegment(tag_of(&LAYOUTS, &layout));
+        self.layout
+            .setToolTip(narrow.then(|| NSString::from_str(NARROW_TEXT)).as_deref());
+    }
+
+    /// 最小化と最大化のボタンの絵と説明を、今の畳み方に合わせる。
+    pub(crate) fn show_panel(&self, panel: PanelLayout) {
+        let (minimize, minimize_tip) = if panel == PanelLayout::DiffMinimized {
+            ("chevron.up", "パネルを復元")
+        } else {
+            ("chevron.down", "パネルを最小化")
+        };
+        let (maximize, maximize_tip) = if panel == PanelLayout::DiffMaximized {
+            ("arrow.down.right.and.arrow.up.left", "元のサイズに戻す")
+        } else {
+            ("arrow.up.left.and.arrow.down.right", "差分を最大化")
+        };
+        for (button, name, tip) in [
+            (&self.minimize, minimize, minimize_tip),
+            (&self.maximize, maximize, maximize_tip),
+        ] {
+            button.setImage(symbol(name, tip).as_deref());
+            button.setToolTip(Some(&NSString::from_str(tip)));
+        }
+    }
+
+    #[cfg(feature = "e2e-driver")]
+    pub(crate) fn layout_control(&self) -> &NSSegmentedControl {
+        &self.layout
+    }
+
+    #[cfg(feature = "e2e-driver")]
+    pub(crate) fn panel_buttons(&self) -> [&NSButton; 2] {
+        [&self.minimize, &self.maximize]
+    }
+}
+
 /// 差分パネルの下のステータスバー: 統計と状態（左）、言語（右）。
 #[derive(Debug)]
 pub(crate) struct StatusBar {
@@ -300,6 +406,10 @@ impl StatusBar {
             DiffStatus::Simplified => (
                 Some("簡易表示"),
                 Some("大きな入力のため、変更範囲をまとめて表示しています"),
+            ),
+            DiffStatus::Narrow => (
+                Some(NARROW_TEXT),
+                Some("ウィンドウを広げると Side by Side に戻ります"),
             ),
             DiffStatus::UpToDate => (None, None),
         };

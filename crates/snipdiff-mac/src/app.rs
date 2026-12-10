@@ -228,9 +228,13 @@ pub(crate) fn select_view_mode(state: &AppState, tag: isize) {
     }
 }
 
-/// 表示 > Unified / Side by Side の項目に印を付けるか（今の表示の形か）。
+/// 表示 > Unified / Side by Side の項目に印を付けるか（実際に出している表示の形か。幅が狭くて
+/// Unified で出している間は、Side by Side を選んでいても Unified に印を付ける）。
 pub(crate) fn view_mode_checked(state: &AppState, tag: isize) -> bool {
-    let current = state.window.get().map(|window| window.view_mode());
+    let current = state
+        .window
+        .get()
+        .map(|window| window.displayed_view_mode());
     usize::try_from(tag)
         .ok()
         .and_then(|tag| VIEW_MODES.get(tag))

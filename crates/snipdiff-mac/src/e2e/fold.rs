@@ -29,8 +29,8 @@ const FIRST_CHANGE: u32 = 15;
 /// 引き継ぎを確かめるときに、右で書き換える 2 つ目の行。
 const SECOND_CHANGE: u32 = 25;
 /// 表示 > Unified / Side by Side の項目のタグ。
-const UNIFIED_TAG: isize = 0;
-const SIDE_BY_SIDE_TAG: isize = 1;
+pub(super) const UNIFIED_TAG: isize = 0;
+pub(super) const SIDE_BY_SIDE_TAG: isize = 1;
 
 thread_local! {
     /// 最後に帯を押したとき、帯の上と判定されたか。
@@ -367,7 +367,7 @@ fn click_view_mode(tag: isize) -> bool {
 }
 
 /// 表示の形の項目のうち、`tag` だけに印が付いているか。
-fn expect_view_mode_checked(tag: isize) -> Result<(), String> {
+pub(super) fn expect_view_mode_checked(tag: isize) -> Result<(), String> {
     let checked = [UNIFIED_TAG, SIDE_BY_SIDE_TAG].map(|item| {
         let (menu, index) = view_mode_item(item)?;
         menu.update();

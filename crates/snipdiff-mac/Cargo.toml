@@ -63,6 +63,7 @@ features = [
     "objc2-core-foundation",
     "block2",
     # 変更箇所の移動の読み上げ（NSAccessibilityAnnouncementRequestedNotification）。
+    "NSAccessibility",
     "NSAccessibilityConstants",
     "NSAppearance",
     "NSApplication",
@@ -104,6 +105,9 @@ features = [
     # 行番号のガター（設計書 5 章）。
     "NSRulerView",
     "NSScrollView",
+    # 差分パネルのヘッダーの Unified / Side by Side の切り替え（設計書 9 章）。
+    "NSSegmentedCell",
+    "NSSegmentedControl",
     "NSSplitView",
     # 行番号を描く（drawAtPoint:withAttributes:）。
     "NSStringDrawing",
@@ -122,6 +126,9 @@ features = [
     "NSUserInterfaceValidation",
     "NSView",
     "NSWindow",
+    # 画面読み上げの使用中は、幅による Unified への自動切替をしない（Monaco と同じ）。NSWorkspace の
+    # isVoiceOverEnabled は NSAccessibility の機能で宣言されている。
+    "NSWorkspace",
 ]
 
 [lints]

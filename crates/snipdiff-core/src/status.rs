@@ -18,6 +18,9 @@ pub enum DiffStatus {
     /// 表示中の差分は、時間の上限に当たって範囲をまとめた粗い結果。次の編集の結果が届くまで続く
     /// （Monaco と同じく、自動では計算し直さない）。
     Simplified,
+    /// 差分パネルの幅が狭いので、利用者が選んだ Side by Side の代わりに Unified で出している
+    /// （Monaco の useInlineViewWhenSpaceIsLimited）。
+    Narrow,
     UpToDate,
 }
 
@@ -34,6 +37,17 @@ impl DiffStatus {
             Self::Simplified
         } else {
             Self::UpToDate
+        }
+    }
+
+    /// ほかに出す状態がなければ、幅が狭いために Unified で出していることを出す。幅の状態は差分の新しさと
+    /// 関係なく続くので、優先は最も低い。
+    #[must_use]
+    pub fn or_narrow(self, narrow: bool) -> Self {
+        if narrow && self == Self::UpToDate {
+            Self::Narrow
+        } else {
+            self
         }
     }
 }
@@ -70,6 +84,26 @@ mod tests {
         assert_eq!(
             DiffStatus::new(false, Some(UPDATING_AFTER), true),
             DiffStatus::Updating
+        );
+    }
+
+    #[test]
+    fn narrow_shows_only_when_nothing_else_does() {
+        assert_eq!(
+            DiffStatus::new(false, None, false).or_narrow(true),
+            DiffStatus::Narrow
+        );
+        assert_eq!(
+            DiffStatus::new(false, None, false).or_narrow(false),
+            DiffStatus::UpToDate
+        );
+        assert_eq!(
+            DiffStatus::new(false, None, true).or_narrow(true),
+            DiffStatus::Simplified
+        );
+        assert_eq!(
+            DiffStatus::new(true, None, false).or_narrow(true),
+            DiffStatus::Composing
         );
     }
 

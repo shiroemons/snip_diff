@@ -34,7 +34,9 @@ use snipdiff_core::view::{
     UnchangedRegion, announcement, diff_pane, project, step,
 };
 
-use crate::chrome::{INPUT_BAR_HEIGHT, InputBar, SIDES, STATUS_BAR_HEIGHT, StatusBar, Toolbar};
+use crate::chrome::{
+    DIFF_HEADER_HEIGHT, DiffHeader, InputBar, SIDES, STATUS_BAR_HEIGHT, StatusBar, Toolbar,
+};
 use crate::colors::Palette;
 use crate::compute::{self, DiffInput};
 use crate::diff_view::{self, Geometry, PaneRender};
@@ -44,7 +46,7 @@ use crate::ffi::input_delegate::{InputDelegate, InputIvars};
 use crate::ffi::line_layout::InputLayoutDelegate;
 use crate::ffi::notify::BoundsObserver;
 use crate::ffi::ruler::GutterRuler;
-use crate::ffi::split_delegate::SplitDelegate;
+use crate::ffi::split_delegate::{SplitDelegate, SplitRole};
 use crate::ffi::text_view::{EdgeGaps, SnipTextView};
 use crate::gutter::{self, Gutter};
 use crate::highlight::{HighlightWorker, Painter, StyleColors};
@@ -53,6 +55,14 @@ use crate::text_style::TextStyle;
 
 /// 差分パネルの初期の高さ（現行の `usePanelResize` と同じ）。
 pub(crate) const DIFF_PANEL_HEIGHT: f64 = 350.0;
+/// 利用者が区切りをドラッグしたときの差分パネルの高さの下限と、上限の決め方（現行の `usePanelResize` の
+/// minHeight・windowHeightOffset・maxHeightRatio）。上限は（ウィンドウの中身の高さ − OFFSET）× RATIO。
+const DIFF_PANEL_MIN_HEIGHT: f64 = 200.0;
+const DIFF_PANEL_MAX_OFFSET: f64 = 100.0;
+const DIFF_PANEL_MAX_RATIO: f64 = 0.8;
+/// 差分パネルの幅がこれ以下なら、Side by Side を選んでいても Unified で出す（Monaco の
+/// renderSideBySideInlineBreakpoint の既定値）。
+const NARROW_WIDTH: f64 = 900.0;
 
 thread_local! {
     /// メインスレッドのウィンドウ。ワーカーの結果（メインキューで届く）とスクロールの通知（ブロック）は、
@@ -73,6 +83,24 @@ pub(crate) fn fold_band_clicked(view: &NSTextView, point: NSPoint) -> bool {
     let mut handled = false;
     with_current(|controller| handled = controller.fold_band_clicked(view, point));
     handled
+}
+
+/// 分割ビューの大きさが変わった（`SplitDelegate` の splitViewDidResizeSubviews: から）。
+pub(crate) fn panels_resized() {
+    with_current(WindowController::panels_resized);
+}
+
+/// 上下の分割の区切りを利用者が置ける位置の範囲（上からの座標の最小と最大）。差分パネルの高さを、下限と
+/// 上限の間に収める。ウィンドウが低くて上限が下限を下回るときは、下限を優先する（現行の
+/// `Math.max(min, Math.min(max, height))` と同じ）。
+pub(crate) fn divider_range(split_height: f64, thickness: f64, content_height: f64) -> (f64, f64) {
+    let available = split_height - thickness;
+    let max_height = ((content_height - DIFF_PANEL_MAX_OFFSET) * DIFF_PANEL_MAX_RATIO)
+        .max(DIFF_PANEL_MIN_HEIGHT);
+    (
+        (available - max_height).max(0.0),
+        (available - DIFF_PANEL_MIN_HEIGHT).max(0.0),
+    )
 }
 
 /// テキストビュー 1 枚と、それを支える TextKit 1 の部品。
@@ -557,8 +585,13 @@ pub(crate) struct WindowController {
     view_version: Cell<u64>,
     /// 左右を並べる差分パネル（左が 0 番、右が 1 番）。Unified では左を隠す。
     diff_split: Retained<NSSplitView>,
-    /// `diff_split` のデリゲート（分割ビューは弱く持つので、ここで生かしておく）。
-    _diff_split_delegate: Retained<SplitDelegate>,
+    /// 分割ビューのデリゲート（上下の分割と、差分パネルの左右）。分割ビューは弱く持つので、ここで生かしておく。
+    split_delegates: [Retained<SplitDelegate>; 2],
+    /// 差分パネルの上のヘッダー。
+    diff_header: DiffHeader,
+    /// 差分パネルの幅が狭く、Side by Side を選んでいても Unified で出すか（Monaco の
+    /// useInlineViewWhenSpaceIsLimited）。
+    narrow: Cell<bool>,
     /// 変更箇所の移動（次の変更 / 前の変更）の状態。
     navigation: RefCell<Navigation>,
 }
@@ -671,15 +704,26 @@ impl WindowController {
             );
             let original = DiffPane::new(mtm, &style, &palette, &colors, Side::Original);
             let modified = DiffPane::new(mtm, &style, &palette, &colors, Side::Modified);
+            let diff_header = DiffHeader::new(mtm);
             let (content, panels, diff_split) = layout(
                 mtm,
                 &window,
                 [&before, &after],
                 [&original, &modified],
+                &diff_header.view,
                 &status_bar.view,
             );
             window.setContentView(Some(&content));
             window.makeFirstResponder(Some(&before.pane.view));
+            let split_delegates = [
+                (&panels, SplitRole::Panels),
+                (&diff_split, SplitRole::DiffPanes),
+            ]
+            .map(|(split, role)| {
+                let delegate = SplitDelegate::new(mtm, role);
+                split.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+                delegate
+            });
             Self {
                 window,
                 style: RefCell::new(Rc::new(style)),
@@ -713,16 +757,16 @@ impl WindowController {
                 diff_status: DiffStatusInputs::default(),
                 shown: RefCell::new(None),
                 view_version: Cell::new(0),
-                _diff_split_delegate: {
-                    let delegate = SplitDelegate::new(mtm);
-                    diff_split.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
-                    delegate
-                },
+                split_delegates,
+                diff_header,
+                narrow: Cell::new(false),
                 diff_split,
                 navigation: RefCell::default(),
             }
         });
         CURRENT.set(Rc::downgrade(&controller));
+        // 組み立ての間の分割ビューの通知は、ウィンドウを引けずに捨てられているので、ここで一度合わせる。
+        controller.panels_resized();
         controller.show_settings();
         controller.refresh_status();
         Ok(controller)
@@ -800,7 +844,25 @@ impl WindowController {
     /// 射影を左右する設定（表示の形と、折りたたむか）。
     fn view_key(&self) -> (Layout, bool) {
         let session = self.session.borrow();
-        (session.layout(), session.folding())
+        let layout = if self.narrow.get() {
+            Layout::Unified
+        } else {
+            session.layout()
+        };
+        (layout, session.folding())
+    }
+
+    /// 幅が狭いために、利用者が選んだ Side by Side の代わりに Unified で出しているか。
+    fn narrow_shown(&self) -> bool {
+        self.narrow.get() && self.session.borrow().layout() == Layout::SideBySide
+    }
+
+    /// 実際に出している表示の形（表示メニューの印とヘッダーの選択に使う）。
+    pub(crate) fn displayed_view_mode(&self) -> ViewMode {
+        match self.view_key().0 {
+            Layout::Unified => ViewMode::Unified,
+            Layout::SideBySide => ViewMode::SideBySide,
+        }
     }
 
     /// 表示の版を進める。計算中の結果は、届いたときに今の指定で射影し直される。
@@ -928,22 +990,24 @@ impl WindowController {
     /// 差分パネルの畳み方。仕切りの位置から読むので、利用者が仕切りを動かして畳んだときも合う。
     pub(crate) fn panel_layout(&self) -> PanelLayout {
         let subviews = self.panels.subviews();
-        let collapsed = |index| {
+        let height = |index| {
             subviews
                 .iter()
                 .nth(index)
-                .is_some_and(|view| view.frame().size.height < 1.0)
+                .map(|view| view.frame().size.height)
         };
-        if collapsed(1) {
+        // 最小化しても差分パネルのヘッダーは残すので、ヘッダーの高さまで縮んだら畳んだとみなす。
+        if height(1).is_some_and(|height| height < DIFF_HEADER_HEIGHT + 1.0) {
             PanelLayout::DiffMinimized
-        } else if collapsed(0) {
+        } else if height(0).is_some_and(|height| height < 1.0) {
             PanelLayout::DiffMaximized
         } else {
             PanelLayout::Split
         }
     }
 
-    /// 表示 > 差分パネルを最小化（設計書 9 章）。最小化しているなら元の高さに戻す。
+    /// 表示 > 差分パネルを最小化（設計書 9 章）。ヘッダーだけを残して畳む（現行と同じく、ヘッダーの
+    /// ボタンで戻せる）。最小化しているなら元の高さに戻す。
     pub(crate) fn toggle_diff_minimized(&self) {
         if self.panel_layout() == PanelLayout::DiffMinimized {
             self.restore_panels();
@@ -951,8 +1015,7 @@ impl WindowController {
         }
         self.remember_diff_height();
         let thickness = self.panels.dividerThickness();
-        self.panels
-            .setPosition_ofDividerAtIndex(self.panels.frame().size.height - thickness, 0);
+        self.place_panels_divider(self.panels.frame().size.height - thickness - DIFF_HEADER_HEIGHT);
         // 畳んだペインにキーボードの入力を残さない。
         if self.focused_diff().is_some() {
             self.window.makeFirstResponder(Some(&self.before.pane.view));
@@ -966,7 +1029,7 @@ impl WindowController {
             return;
         }
         self.remember_diff_height();
-        self.panels.setPosition_ofDividerAtIndex(0.0, 0);
+        self.place_panels_divider(0.0);
         if self.focused_input().is_some() {
             self.window
                 .makeFirstResponder(Some(&self.modified.pane.view));
@@ -987,8 +1050,14 @@ impl WindowController {
     fn restore_panels(&self) {
         let available = self.panels.frame().size.height - self.panels.dividerThickness();
         let height = self.diff_panel_height.get().min(available);
-        self.panels
-            .setPosition_ofDividerAtIndex(available - height, 0);
+        self.place_panels_divider(available - height);
+    }
+
+    /// 上下の分割の区切りを、上から `position` の位置に置く。最小化・最大化・復元は、利用者のドラッグの
+    /// 範囲の外に置くので、デリゲートの制限を外す。
+    fn place_panels_divider(&self, position: f64) {
+        let [panels, _] = &self.split_delegates;
+        panels.place_divider(&self.panels, position);
     }
 
     /// 表示中の差分に変更があるか（次の変更 / 前の変更を選べるか）。
@@ -1102,6 +1171,36 @@ impl WindowController {
         self.status_bar.show_language(session.language());
         self.toolbar
             .show_ignore_whitespace(session.options().ignore_whitespace);
+        drop(session);
+        // 幅が狭いときに Side by Side を押しても Unified のままなので、選択は実際の表示に戻す。
+        self.diff_header
+            .show_layout(self.view_key().0, self.narrow_shown());
+    }
+
+    /// 分割ビューの大きさが変わった。畳み方のボタンの絵を合わせ、差分パネルの幅で表示の形を決め直す。
+    fn panels_resized(&self) {
+        self.diff_header.show_panel(self.panel_layout());
+        let width = self.diff_split.frame().size.width;
+        // 画面読み上げの使用中は切り替えない（Monaco と同じ）。読み上げの判定は幅が狭いときだけ問い合わせる。
+        let narrow = width <= NARROW_WIDTH && !ffi::controls::voice_over_enabled();
+        if self.narrow.replace(narrow) == narrow {
+            return;
+        }
+        // 版はすぐに進め、計算中の結果が古い表示の形で出ないようにする。分割ビューが大きさを変えている
+        // 途中なので、左のペインを隠す・出す（分割ビューの配置し直し）のは次の実行ループで行う。
+        self.bump_view_version();
+        DispatchQueue::main().exec_async(|| {
+            ffi::guarded("幅による表示の形の切り替え", || {
+                with_current(Self::width_changed);
+            });
+        });
+    }
+
+    /// 幅による表示の形の切り替えを、表示とヘッダーとステータスバーに写す。
+    fn width_changed(&self) {
+        self.reproject_shown();
+        self.show_settings();
+        self.refresh_status();
     }
 
     /// 入力ペインの上のバーで、その側の改行コードを選んだ。取り消せる。
@@ -1119,10 +1218,6 @@ impl WindowController {
     /// 表示の形（Unified / Side by Side）を変える。差分は計算し直さずに射影し直す。
     pub(crate) fn set_view_mode(&self, mode: ViewMode) {
         self.run(Command::SetViewMode(mode), &[]);
-    }
-
-    pub(crate) fn view_mode(&self) -> ViewMode {
-        self.session.borrow().options().view_mode
     }
 
     /// 入力の変換の状態が変わったかもしれない（変換中は差分に送らない）。
@@ -1144,11 +1239,11 @@ impl WindowController {
             .stale_since
             .get()
             .map(|since| since.elapsed());
-        self.status_bar.show_status(DiffStatus::new(
-            composing,
-            stale_for,
-            self.diff_status.simplified.get(),
-        ));
+        let narrow = self.narrow_shown();
+        self.status_bar.show_status(
+            DiffStatus::new(composing, stale_for, self.diff_status.simplified.get())
+                .or_narrow(narrow),
+        );
     }
 
     /// 表示中の差分が今の入力より古くなったかを記録する。古くなったら、`UPDATING_AFTER` の後に
@@ -1805,6 +1900,20 @@ impl WindowController {
         &self.toolbar
     }
 
+    pub(crate) const fn diff_header(&self) -> &DiffHeader {
+        &self.diff_header
+    }
+
+    /// 上の入力と下の差分パネルの分割ビュー。
+    pub(crate) fn panels_split(&self) -> &NSSplitView {
+        &self.panels
+    }
+
+    /// 利用者が選んだ表示の形（幅が狭くて Unified で出している間も、選んだものを返す）。
+    pub(crate) fn view_mode(&self) -> ViewMode {
+        self.session.borrow().options().view_mode
+    }
+
     /// 今の設定での差分の計算の設定（統計を core で数え直して比べるため）。
     pub(crate) fn diff_options(&self) -> snipdiff_core::diff::DiffOptions {
         self.session.borrow().diff_options()
@@ -1950,6 +2059,7 @@ fn layout(
     window: &NSWindow,
     inputs: [&InputPane; 2],
     diffs: [&DiffPane; 2],
+    diff_header: &NSView,
     status_bar: &NSView,
 ) -> (
     Retained<NSView>,
@@ -1969,6 +2079,7 @@ fn layout(
     let inputs = side_by_side(mtm, panels, &before, &after);
     let [original, modified] = diffs.map(|diff| &diff.pane.scroll);
     let diffs = side_by_side(mtm, panels, original, modified);
+    let diff_panel = with_bar(mtm, panels, diff_header, &diffs);
 
     let split = NSSplitView::initWithFrame(NSSplitView::alloc(mtm), panels);
     split.setVertical(false);
@@ -1977,7 +2088,7 @@ fn layout(
         NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable,
     );
     split.addSubview(&inputs);
-    split.addSubview(&diffs);
+    split.addSubview(&diff_panel);
     split.adjustSubviews();
     // NSSplitView は上から測るので、差分パネルが初期の高さになる位置に仕切りを置く。
     let position = panels.size.height - DIFF_PANEL_HEIGHT - split.dividerThickness();
@@ -2000,7 +2111,8 @@ fn layout(
     (root, split, diffs)
 }
 
-/// `bar` を上に、`content` をその下に重ねた 1 枚のビュー。大きさが変わっても、バーの高さは変えない。
+/// `bar` を上に、`content` をその下に重ねた 1 枚のビュー。大きさが変わっても、バーの高さ（作ったときの
+/// 高さ）は変えない。
 fn with_bar(
     mtm: MainThreadMarker,
     bounds: NSRect,
@@ -2009,17 +2121,18 @@ fn with_bar(
 ) -> Retained<NSView> {
     let size = bounds.size;
     let container = NSView::initWithFrame(NSView::alloc(mtm), NSRect::new(NSPoint::ZERO, size));
+    let height = bar.frame().size.height;
     // NSView は下から測るので、上に置くバーは下の余白を伸び縮みさせる。
     bar.setFrame(NSRect::new(
-        NSPoint::new(0.0, size.height - INPUT_BAR_HEIGHT),
-        NSSize::new(size.width, INPUT_BAR_HEIGHT),
+        NSPoint::new(0.0, size.height - height),
+        NSSize::new(size.width, height),
     ));
     bar.setAutoresizingMask(
         NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewMinYMargin,
     );
     content.setFrame(NSRect::new(
         NSPoint::ZERO,
-        NSSize::new(size.width, size.height - INPUT_BAR_HEIGHT),
+        NSSize::new(size.width, size.height - height),
     ));
     content.setAutoresizingMask(
         NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable,
@@ -2083,5 +2196,35 @@ const fn slot(side: Side) -> usize {
     match side {
         Side::Original => 0,
         Side::Modified => 1,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 区切りの位置から差分パネルの高さを求める（上下の分割の高さ 876、区切り 1）。
+    fn heights(content_height: f64) -> (f64, f64) {
+        let available = 875.0;
+        let (min, max) = divider_range(876.0, 1.0, content_height);
+        (available - max, available - min)
+    }
+
+    #[test]
+    fn the_diff_panel_stays_between_200_and_eighty_percent_of_the_rest() {
+        // 中身の高さ 900 なら、上限は (900 − 100) × 0.8 = 640。
+        assert_eq!(heights(900.0), (200.0, 640.0));
+    }
+
+    #[test]
+    fn a_short_window_keeps_the_minimum_height() {
+        // 上限が下限を下回るときは、下限を優先する。
+        assert_eq!(heights(300.0), (200.0, 200.0));
+    }
+
+    #[test]
+    fn the_divider_never_goes_above_the_top() {
+        let (min, max) = divider_range(150.0, 1.0, 300.0);
+        assert_eq!((min, max), (0.0, 0.0));
     }
 }
