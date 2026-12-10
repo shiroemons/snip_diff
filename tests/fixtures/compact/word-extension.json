@@ -1,0 +1,51 @@
+{
+  "description": "Monaco のコメントにある例（文字の差分の結合・単語境界への拡張・空白での整列）",
+  "input": {
+    "original": [
+      "import { Baz, Bar } from \"foo\";",
+      "import { IBar } from \"foo\";",
+      "import { ITransaction, observableValue, transaction } from 'vs/base/common/observable';",
+      "collectBrackets(level + 1, levelPerBracketType);"
+    ],
+    "modified": [
+      "import { Baz, Bar, Foo } from \"foo\";",
+      "import { IArr, IBar } from \"foo\";",
+      "import { ITransaction, observableFromEvent, observableValue, transaction } from 'vs/base/common/observable';",
+      "collectBrackets(level + 1, levelPerBracket + 1, levelPerBracketType);"
+    ]
+  },
+  "results": [
+    {
+      "options": {"ignoreTrimWhitespace":true},
+      "hitTimeout": false,
+      "changes": [
+        {"original":[1,5],"modified":[1,5],"innerChanges":[[1,18,1,18,1,18,1,23],[2,9,2,9,2,9,2,15],[3,23,3,23,3,23,3,44],[4,27,4,27,4,27,4,48]]}
+      ],
+      "decorations": {
+        "original": [],
+        "modified": [
+          [1,18,23,"compact-diff-insert"],
+          [2,9,15,"compact-diff-insert"],
+          [3,23,44,"compact-diff-insert"],
+          [4,27,48,"compact-diff-insert"]
+        ]
+      }
+    },
+    {
+      "options": {"ignoreTrimWhitespace":false},
+      "hitTimeout": false,
+      "changes": [
+        {"original":[1,5],"modified":[1,5],"innerChanges":[[1,18,1,18,1,18,1,23],[2,9,2,9,2,9,2,15],[3,23,3,23,3,23,3,44],[4,27,4,27,4,27,4,48]]}
+      ],
+      "decorations": {
+        "original": [],
+        "modified": [
+          [1,18,23,"compact-diff-insert"],
+          [2,9,15,"compact-diff-insert"],
+          [3,23,44,"compact-diff-insert"],
+          [4,27,48,"compact-diff-insert"]
+        ]
+      }
+    }
+  ]
+}

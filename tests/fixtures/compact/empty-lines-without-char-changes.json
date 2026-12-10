@@ -1,0 +1,74 @@
+{
+  "description": "文字の変更のない変更（行の追加・削除だけ）に空行を含む。空行は行全体を薄く塗る印になる",
+  "input": {
+    "original": [
+      "head",
+      "a",
+      "",
+      "b",
+      "middle",
+      "x",
+      "",
+      "",
+      "y",
+      "tail"
+    ],
+    "modified": [
+      "head",
+      "middle",
+      "p",
+      "",
+      "q",
+      "",
+      "tail"
+    ]
+  },
+  "results": [
+    {
+      "options": {"ignoreTrimWhitespace":true},
+      "hitTimeout": false,
+      "changes": [
+        {"original":[2,5],"modified":[2,2],"innerChanges":[[2,1,5,1,2,1,2,1]]},
+        {"original":[6,7],"modified":[3,4],"innerChanges":[[6,1,6,2,3,1,3,2]]},
+        {"original":[8,8],"modified":[5,6],"innerChanges":[[8,1,8,1,5,1,6,1]]},
+        {"original":[9,10],"modified":[7,7],"innerChanges":[[9,1,10,1,7,1,7,1]]}
+      ],
+      "decorations": {
+        "original": [
+          [2,1,2,"compact-diff-delete"],
+          [3,1,1,"compact-diff-empty-line-delete"],
+          [4,1,2,"compact-diff-delete"],
+          [6,1,2,"compact-diff-delete"],
+          [9,1,2,"compact-diff-delete"]
+        ],
+        "modified": [
+          [3,1,2,"compact-diff-insert"],
+          [5,1,2,"compact-diff-insert"]
+        ]
+      }
+    },
+    {
+      "options": {"ignoreTrimWhitespace":false},
+      "hitTimeout": false,
+      "changes": [
+        {"original":[2,5],"modified":[2,2],"innerChanges":[[2,1,5,1,2,1,2,1]]},
+        {"original":[6,7],"modified":[3,4],"innerChanges":[[6,1,6,2,3,1,3,2]]},
+        {"original":[8,8],"modified":[5,6],"innerChanges":[[8,1,8,1,5,1,6,1]]},
+        {"original":[9,10],"modified":[7,7],"innerChanges":[[9,1,10,1,7,1,7,1]]}
+      ],
+      "decorations": {
+        "original": [
+          [2,1,2,"compact-diff-delete"],
+          [3,1,1,"compact-diff-empty-line-delete"],
+          [4,1,2,"compact-diff-delete"],
+          [6,1,2,"compact-diff-delete"],
+          [9,1,2,"compact-diff-delete"]
+        ],
+        "modified": [
+          [3,1,2,"compact-diff-insert"],
+          [5,1,2,"compact-diff-insert"]
+        ]
+      }
+    }
+  ]
+}

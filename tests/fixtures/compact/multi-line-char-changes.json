@@ -1,0 +1,63 @@
+{
+  "description": "複数行にまたがる文字の変更（途中の空行は範囲から除く）と、行の途中から次の行の途中まで",
+  "input": {
+    "original": [
+      "start",
+      "one two",
+      "",
+      "three four",
+      "end",
+      "foo bar",
+      "baz qux"
+    ],
+    "modified": [
+      "start",
+      "one",
+      "end",
+      "foo baz",
+      "bar qux"
+    ]
+  },
+  "results": [
+    {
+      "options": {"ignoreTrimWhitespace":true},
+      "hitTimeout": false,
+      "changes": [
+        {"original":[2,5],"modified":[2,3],"innerChanges":[[2,4,4,11,2,4,2,4]]},
+        {"original":[6,8],"modified":[4,6],"innerChanges":[[6,7,6,8,4,7,4,8],[7,3,7,4,5,3,5,4]]}
+      ],
+      "decorations": {
+        "original": [
+          [2,4,8,"compact-diff-delete"],
+          [4,1,11,"compact-diff-delete"],
+          [6,7,8,"compact-diff-delete"],
+          [7,3,4,"compact-diff-delete"]
+        ],
+        "modified": [
+          [4,7,8,"compact-diff-insert"],
+          [5,3,4,"compact-diff-insert"]
+        ]
+      }
+    },
+    {
+      "options": {"ignoreTrimWhitespace":false},
+      "hitTimeout": false,
+      "changes": [
+        {"original":[2,5],"modified":[2,3],"innerChanges":[[2,4,4,11,2,4,2,4]]},
+        {"original":[6,8],"modified":[4,6],"innerChanges":[[6,7,6,8,4,7,4,8],[7,3,7,4,5,3,5,4]]}
+      ],
+      "decorations": {
+        "original": [
+          [2,4,8,"compact-diff-delete"],
+          [4,1,11,"compact-diff-delete"],
+          [6,7,8,"compact-diff-delete"],
+          [7,3,4,"compact-diff-delete"]
+        ],
+        "modified": [
+          [4,7,8,"compact-diff-insert"],
+          [5,3,4,"compact-diff-insert"]
+        ]
+      }
+    }
+  ]
+}

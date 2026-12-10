@@ -2,7 +2,7 @@
   "name": "snipdiff-diff-oracle",
   "version": "0.0.0",
   "private": true,
-  "description": "Rust 版の差分エンジンの正解（Monaco の出力）を JSON で出すツール。jsdiff は Compact の移植の正解のために版を固定してある",
+  "description": "Rust 版の差分エンジン・Compact の文字範囲・Unicode の強調範囲の正解（Monaco と jsdiff の出力）を JSON で出すツール",
   "license": "MIT",
   "type": "module",
   "engines": {
@@ -11,6 +11,8 @@
   "scripts": {
     "fixtures": "node oracle.mjs fixtures ../../tests/fixtures/diff",
     "check": "node oracle.mjs check ../../tests/fixtures/diff",
+    "compact-fixtures": "node oracle.mjs compact-fixtures ../../tests/fixtures/compact",
+    "compact-check": "node oracle.mjs compact-check ../../tests/fixtures/compact",
     "unicode-fixtures": "node unicode-oracle.mjs fixtures ../../tests/fixtures/unicode",
     "unicode-check": "node unicode-oracle.mjs check ../../tests/fixtures/unicode"
   },

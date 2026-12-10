@@ -2,13 +2,16 @@
 //
 // 準備: tools/diff-oracle で `npm ci`（monaco-editor@0.54.0 と diff@8.0.2 を package-lock.json で固定）。
 // Electron 版のリポジトリの node_modules には頼らない（Electron 版を消した後も動かすため）。
-// diff（jsdiff）はまだ使っていない。Compact の文字差分を移植するときの正解に使うため、版だけを固定してある。
+// diff（jsdiff）は Compact の文字範囲（crates/snipdiff-core/src/diff/compact.rs）の正解に使う。
 //
 // 使い方（tools/diff-oracle で実行する）:
 //   node oracle.mjs fixtures <dir>  <dir>/lines/*.json（cases.mjs の入力）、algorithms.json、eol.json、js-math.json を作り直す
 //   node oracle.mjs check <dir>     <dir> のフィクスチャが今の Monaco の出力と一致するかを確かめる（違えば終了コード 1）
 //   node oracle.mjs diff            標準入力の {"cases":[{"original","modified","options"}]} の差分を標準出力へ書く
 //                                   （Rust のランダム入力の突き合わせ試験が使う）
+//   node oracle.mjs compact-fixtures <dir>  <dir>/*.json（compact-cases.mjs の入力の Compact の装飾）を作り直す
+//   node oracle.mjs compact-check <dir>     <dir> の Compact のフィクスチャが今の出力と一致するかを確かめる
+//   node oracle.mjs compact         標準入力の {"cases":[...]}（diff と同じ形）の差分と Compact の装飾を標準出力へ書く
 //
 // 差分の設定は現行の差分エディタ（app/renderer/features/diff/components/ComparisonPanel.tsx）と同じにし、
 // 時間切れだけをなくす: maxComputationTimeMs=0、computeMoves=false（showMoves の既定）、
@@ -16,12 +19,18 @@
 import { readFileSync, writeFileSync, mkdirSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import { diffChars } from 'diff';
+import { Position } from 'monaco-editor/esm/vs/editor/common/core/position.js';
+import { Range } from 'monaco-editor/esm/vs/editor/common/core/range.js';
 import { DynamicProgrammingDiffing } from 'monaco-editor/esm/vs/editor/common/diff/defaultLinesDiffComputer/algorithms/dynamicProgrammingDiffing.js';
 import { MyersDiffAlgorithm } from 'monaco-editor/esm/vs/editor/common/diff/defaultLinesDiffComputer/algorithms/myersDiffAlgorithm.js';
 import { DefaultLinesDiffComputer } from 'monaco-editor/esm/vs/editor/common/diff/defaultLinesDiffComputer/defaultLinesDiffComputer.js';
+import { DetailedLineRangeMapping, RangeMapping } from 'monaco-editor/esm/vs/editor/common/diff/rangeMapping.js';
 import { PieceTreeTextBufferBuilder } from 'monaco-editor/esm/vs/editor/common/model/pieceTreeTextBuffer/pieceTreeTextBufferBuilder.js';
+import { TextModel } from 'monaco-editor/esm/vs/editor/common/model/textModel.js';
 import { errorHandler } from 'monaco-editor/esm/vs/base/common/errors.js';
 import { cases, generateLines } from './cases.mjs';
+import { compactCases } from './compact-cases.mjs';
 
 // ---- 差分 ----
 
@@ -33,7 +42,7 @@ errorHandler.unexpectedErrorHandler = (error) => {
   unexpectedErrors.push(String(error));
 };
 
-function computeDiff(original, modified, options) {
+function runMonacoDiff(original, modified, options) {
   unexpectedErrors = [];
   const result = new DefaultLinesDiffComputer().computeDiff(original, modified, {
     ignoreTrimWhitespace: options.ignoreTrimWhitespace,
@@ -41,8 +50,17 @@ function computeDiff(original, modified, options) {
     computeMoves: false,
     extendToSubwords: options.extendToSubwords ?? false,
   });
+  return { result, assertionFailures: unexpectedErrors };
+}
+
+function computeDiff(original, modified, options) {
+  const { result, assertionFailures } = runMonacoDiff(original, modified, options);
+  return diffJson(result, assertionFailures);
+}
+
+function diffJson(result, assertionFailures) {
   return {
-    ...(unexpectedErrors.length > 0 ? { monacoAssertionFailed: unexpectedErrors } : {}),
+    ...(assertionFailures.length > 0 ? { monacoAssertionFailed: assertionFailures } : {}),
     hitTimeout: result.hitTimeout,
     // editorWebWorker.js の getLineChanges と同じ並び（行は 1 始まり、列は UTF-16 の 1 始まり）
     changes: result.changes.map((c) => ({
@@ -172,6 +190,271 @@ function buildAlgorithmsFixture() {
         diffs: result.diffs.map((d) => [d.seq1Range.start, d.seq1Range.endExclusive, d.seq2Range.start, d.seq2Range.endExclusive]),
       };
     }),
+  };
+}
+
+// ---- Compact の文字範囲（設計書 3 章） ----
+
+// 現行の Compact と同じ手順で、差分エディタの 2 つのモデルに付ける装飾を作る:
+// Monaco の差分 → 差分エディタの整え（normalizeDocumentDiff）→ getLineChanges → charChange ごとの diffChars
+// → splitRangeToSingleLine。差分エディタの部品はモジュールの外に出ていないか DOM に依存するので、該当する
+// 関数を写す（写した元は関数ごとに書く）。モデルの位置と範囲の検証は TextModel のコードをそのまま使う。
+
+// 差分エディタのモデル（TextModel）のうち、Compact が呼ぶ getValueInRange・getOffsetAt・getPositionAt・
+// getLineMaxColumn だけを使う。コンストラクタは言語・取り消し・設定のサービスを要るので呼ばず、プロトタイプの
+// メソッドをテキストバッファの上で動かす（範囲の検証とサロゲートペアの扱いは TextModel の実装のまま）。
+// バッファの作り方は setValueResult と同じ（standalone のモデルの defaultEOL は LF）。
+function createModel(lines) {
+  const builder = new PieceTreeTextBufferBuilder();
+  builder.acceptChunk(lines.join('\n'));
+  const { textBuffer } = builder.finish().create(1);
+  const model = Object.create(TextModel.prototype);
+  model._buffer = textBuffer;
+  model._isDisposed = false;
+  model._isTooLargeForHeapOperation = false;
+  // 差分はモデルの行から計算されるので、行が入力と違うと正解にならない（compact-cases.mjs の冒頭を見る）。
+  if (!isDeepStrictEqual(model.getLinesContent(), lines)) {
+    throw new Error('モデルの行が入力と違う（行の中の CR か、1 行目の先頭の U+FEFF を含む）');
+  }
+  return model;
+}
+
+// diffEditorViewModel.js の normalizeDocumentDiff・normalizeRangeMapping（どちらも export されていない）。
+// 行全体どうしの文字の変更を、次の行の 1 列目まで広げる。
+function normalizeChanges(changes, original, modified) {
+  return changes.map(
+    (c) =>
+      new DetailedLineRangeMapping(
+        c.original,
+        c.modified,
+        c.innerChanges ? c.innerChanges.map((i) => normalizeRangeMapping(i, original, modified)) : undefined,
+      ),
+  );
+}
+
+function normalizeRangeMapping(rangeMapping, original, modified) {
+  let originalRange = rangeMapping.originalRange;
+  let modifiedRange = rangeMapping.modifiedRange;
+  if (
+    originalRange.startColumn === 1 &&
+    modifiedRange.startColumn === 1 &&
+    (originalRange.endColumn !== 1 || modifiedRange.endColumn !== 1) &&
+    originalRange.endColumn === original.getLineMaxColumn(originalRange.endLineNumber) &&
+    modifiedRange.endColumn === modified.getLineMaxColumn(modifiedRange.endLineNumber) &&
+    originalRange.endLineNumber < original.getLineCount() &&
+    modifiedRange.endLineNumber < modified.getLineCount()
+  ) {
+    originalRange = originalRange.setEndPosition(originalRange.endLineNumber + 1, 1);
+    modifiedRange = modifiedRange.setEndPosition(modifiedRange.endLineNumber + 1, 1);
+  }
+  return new RangeMapping(originalRange, modifiedRange);
+}
+
+// diffEditorWidget.js の toLineChanges（getLineChanges が返す形。モジュールは DOM に依存する）。
+// 片側の行の範囲が空の変更（行の追加・削除だけ）は、charChanges を持たない。
+function toLineChanges(changes) {
+  return changes.map((m) => {
+    let originalStartLineNumber;
+    let originalEndLineNumber;
+    let modifiedStartLineNumber;
+    let modifiedEndLineNumber;
+    let innerChanges = m.innerChanges;
+    if (m.original.isEmpty) {
+      originalStartLineNumber = m.original.startLineNumber - 1;
+      originalEndLineNumber = 0;
+      innerChanges = undefined;
+    } else {
+      originalStartLineNumber = m.original.startLineNumber;
+      originalEndLineNumber = m.original.endLineNumberExclusive - 1;
+    }
+    if (m.modified.isEmpty) {
+      modifiedStartLineNumber = m.modified.startLineNumber - 1;
+      modifiedEndLineNumber = 0;
+      innerChanges = undefined;
+    } else {
+      modifiedStartLineNumber = m.modified.startLineNumber;
+      modifiedEndLineNumber = m.modified.endLineNumberExclusive - 1;
+    }
+    return {
+      originalStartLineNumber,
+      originalEndLineNumber,
+      modifiedStartLineNumber,
+      modifiedEndLineNumber,
+      charChanges: innerChanges?.map((i) => ({
+        originalStartLineNumber: i.originalRange.startLineNumber,
+        originalStartColumn: i.originalRange.startColumn,
+        originalEndLineNumber: i.originalRange.endLineNumber,
+        originalEndColumn: i.originalRange.endColumn,
+        modifiedStartLineNumber: i.modifiedRange.startLineNumber,
+        modifiedStartColumn: i.modifiedRange.startColumn,
+        modifiedEndLineNumber: i.modifiedRange.endLineNumber,
+        modifiedEndColumn: i.modifiedRange.endColumn,
+      })),
+    };
+  });
+}
+
+// app/renderer/features/diff/utils/diffUtils.ts の getTextFromModel（Electron 版を消した後も動くよう写す）。
+function getTextFromModel(model, startLine, startColumn, endLine, endColumn) {
+  if (!model) return '';
+  if (startLine <= 0 || startColumn <= 0 || endLine <= 0 || endColumn <= 0) {
+    return '';
+  }
+  return model.getValueInRange(new Range(startLine, startColumn, endLine, endColumn));
+}
+
+// 同じく diffUtils.ts の splitRangeToSingleLine。
+function splitRangeToSingleLine(model, range) {
+  if (range.startLineNumber === range.endLineNumber) {
+    if (range.startColumn === range.endColumn) {
+      return [];
+    }
+    return [range];
+  }
+  const ranges = [];
+  for (let line = range.startLineNumber; line <= range.endLineNumber; line += 1) {
+    const startColumn = line === range.startLineNumber ? range.startColumn : 1;
+    const endColumn = line === range.endLineNumber ? range.endColumn : model.getLineMaxColumn(line);
+    if (startColumn === endColumn) continue;
+    ranges.push(new Range(line, startColumn, line, endColumn));
+  }
+  return ranges;
+}
+
+// app/renderer/features/diff/hooks/useCompactMode.ts の updateCompactDecorations のうち、装飾の範囲を決める部分。
+// 装飾は [行, 開始列, 終了列, クラス名]（列は Monaco の 1 始まりの UTF-16 の列）で返す。
+function compactDecorations(lineChanges, originalModel, modifiedModel) {
+  const originalDecorations = [];
+  const modifiedDecorations = [];
+  // createDecorationsCollection はモデルの中に丸めた範囲で装飾を付ける（textModel.js の deltaDecorations）。
+  const push = (decorations, model, range, className) => {
+    const r = model._validateRangeRelaxedNoAllocations(range);
+    if (r.startLineNumber !== r.endLineNumber) {
+      throw new Error('装飾が 1 行に収まっていない');
+    }
+    decorations.push([r.startLineNumber, r.startColumn, r.endColumn, className]);
+  };
+  const pushWholeLines = (decorations, model, start, end, textClass, emptyClass) => {
+    for (let line = start; line <= end; line += 1) {
+      if (line <= 0) continue;
+      const maxColumn = model.getLineMaxColumn(line);
+      if (maxColumn > 1) {
+        push(decorations, model, new Range(line, 1, line, maxColumn), textClass);
+      } else {
+        push(decorations, model, new Range(line, 1, line, 1), emptyClass);
+      }
+    }
+  };
+  // 文字の変更の中の部品 1 つを、変更の開始位置からのオフセットで装飾にする。
+  const pushPart = (decorations, model, startLine, startColumn, offset, length, className) => {
+    const base = model.getOffsetAt(new Position(startLine, startColumn));
+    const startPos = model.getPositionAt(base + offset);
+    const endPos = model.getPositionAt(base + offset + length);
+    const range = new Range(startPos.lineNumber, startPos.column, endPos.lineNumber, endPos.column);
+    for (const r of splitRangeToSingleLine(model, range)) {
+      push(decorations, model, r, className);
+    }
+  };
+
+  for (const lineChange of lineChanges) {
+    if (!lineChange) {
+      continue;
+    }
+    if (!lineChange.charChanges || lineChange.charChanges.length === 0) {
+      pushWholeLines(
+        originalDecorations,
+        originalModel,
+        lineChange.originalStartLineNumber,
+        lineChange.originalEndLineNumber,
+        'compact-diff-delete',
+        'compact-diff-empty-line-delete',
+      );
+      pushWholeLines(
+        modifiedDecorations,
+        modifiedModel,
+        lineChange.modifiedStartLineNumber,
+        lineChange.modifiedEndLineNumber,
+        'compact-diff-insert',
+        'compact-diff-empty-line-insert',
+      );
+      continue;
+    }
+    for (const charChange of lineChange.charChanges) {
+      const originalText = getTextFromModel(
+        originalModel,
+        charChange.originalStartLineNumber,
+        charChange.originalStartColumn,
+        charChange.originalEndLineNumber,
+        charChange.originalEndColumn,
+      );
+      const modifiedText = getTextFromModel(
+        modifiedModel,
+        charChange.modifiedStartLineNumber,
+        charChange.modifiedStartColumn,
+        charChange.modifiedEndLineNumber,
+        charChange.modifiedEndColumn,
+      );
+      const charDiffs = diffChars(originalText, modifiedText);
+      let originalOffset = 0;
+      let modifiedOffset = 0;
+      for (const part of charDiffs) {
+        if (part.removed) {
+          pushPart(
+            originalDecorations,
+            originalModel,
+            charChange.originalStartLineNumber,
+            charChange.originalStartColumn,
+            originalOffset,
+            part.value.length,
+            'compact-diff-delete',
+          );
+        }
+        if (part.added) {
+          pushPart(
+            modifiedDecorations,
+            modifiedModel,
+            charChange.modifiedStartLineNumber,
+            charChange.modifiedStartColumn,
+            modifiedOffset,
+            part.value.length,
+            'compact-diff-insert',
+          );
+        }
+        if (!part.added) {
+          originalOffset += part.value.length;
+        }
+        if (!part.removed) {
+          modifiedOffset += part.value.length;
+        }
+      }
+    }
+  }
+  return { original: originalDecorations, modified: modifiedDecorations };
+}
+
+// 差分エディタの設定は現行と同じで、時間切れだけをなくす（computeDiff と同じ）。部分語への拡張は差分エディタが
+// 渡さないので使わない。差分の結果（changes）は整える前の Monaco の出力で、Rust の差分の移植の確認にも使う。
+function computeCompact(original, modified, options) {
+  const originalModel = createModel(original);
+  const modifiedModel = createModel(modified);
+  const { result, assertionFailures } = runMonacoDiff(original, modified, {
+    ignoreTrimWhitespace: options.ignoreTrimWhitespace,
+  });
+  const changes = normalizeChanges(result.changes, originalModel, modifiedModel);
+  return {
+    ...diffJson(result, assertionFailures),
+    decorations: compactDecorations(toLineChanges(changes), originalModel, modifiedModel),
+  };
+}
+
+function buildCompactFixture(c) {
+  const { original, modified } = resolveInput(c);
+  return {
+    description: c.description,
+    input: c.generator
+      ? { generator: c.generator }
+      : { original: original.map(encodeLine), modified: modified.map(encodeLine) },
+    results: c.options.map((options) => ({ options, ...computeCompact(original, modified, options) })),
   };
 }
 
@@ -340,8 +623,30 @@ function commandFixtures(dir) {
 }
 
 function commandCheck(dir) {
+  checkFixtures(dir, allFixtures());
+}
+
+function compactFixtures() {
+  return new Map(compactCases.map((c) => [`${c.name}.json`, buildCompactFixture(c)]));
+}
+
+function commandCompactFixtures(dir) {
+  mkdirSync(dir, { recursive: true });
+  const fixtures = compactFixtures();
+  for (const name of readdirSync(dir)) {
+    if (!fixtures.has(name)) {
+      process.stderr.write(`compact-cases.mjs にないフィクスチャが残っている: ${name}\n`);
+    }
+  }
+  for (const [path, value] of fixtures) {
+    writeJson(join(dir, path), value);
+  }
+  process.stderr.write(`${fixtures.size} 個の Compact のフィクスチャを書いた\n`);
+}
+
+function checkFixtures(dir, fixtures) {
   let failed = 0;
-  for (const [path, value] of allFixtures()) {
+  for (const [path, value] of fixtures) {
     let actual;
     try {
       actual = JSON.parse(readFileSync(join(dir, path), 'utf8'));
@@ -351,7 +656,7 @@ function commandCheck(dir) {
       continue;
     }
     if (!isDeepStrictEqual(actual, JSON.parse(JSON.stringify(value)))) {
-      process.stderr.write(`${path}: Monaco の今の出力と違う。node oracle.mjs fixtures で作り直す\n`);
+      process.stderr.write(`${path}: Monaco の今の出力と違う。fixtures か compact-fixtures で作り直す\n`);
       failed++;
     }
   }
@@ -366,11 +671,11 @@ function commandCheck(dir) {
 // （どの入力で投げたかを Rust の側で表示できるように）。
 // 行の配列は 1 行以上にすること。エディタのモデルは空の文書も [""] で渡すので、[] は Monaco が想定しない入力で、
 // toRangeMapping2 が BugIndicatingError を投げることがある。
-function commandDiff() {
+function commandDiff(compute) {
   const input = JSON.parse(readFileSync(0, 'utf8'));
   const results = input.cases.map((c) => {
     try {
-      return computeDiff(c.original.map(decodeLine), c.modified.map(decodeLine), c.options);
+      return compute(c.original.map(decodeLine), c.modified.map(decodeLine), c.options);
     } catch (error) {
       return { error: String(error) };
     }
@@ -387,9 +692,20 @@ switch (command) {
     commandCheck(dir);
     break;
   case 'diff':
-    commandDiff();
+    commandDiff(computeDiff);
+    break;
+  case 'compact-fixtures':
+    commandCompactFixtures(dir);
+    break;
+  case 'compact-check':
+    checkFixtures(dir, compactFixtures());
+    break;
+  case 'compact':
+    commandDiff(computeCompact);
     break;
   default:
-    process.stderr.write('使い方: node oracle.mjs fixtures <dir> | check <dir> | diff\n');
+    process.stderr.write(
+      '使い方: node oracle.mjs fixtures <dir> | check <dir> | diff | compact-fixtures <dir> | compact-check <dir> | compact\n',
+    );
     process.exitCode = 2;
 }

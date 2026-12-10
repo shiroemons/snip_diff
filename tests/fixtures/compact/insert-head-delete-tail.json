@@ -1,0 +1,51 @@
+{
+  "description": "先頭への挿入と末尾の削除",
+  "input": {
+    "original": [
+      "b",
+      "c",
+      "d",
+      "e"
+    ],
+    "modified": [
+      "a",
+      "b",
+      "c",
+      "d"
+    ]
+  },
+  "results": [
+    {
+      "options": {"ignoreTrimWhitespace":true},
+      "hitTimeout": false,
+      "changes": [
+        {"original":[1,1],"modified":[1,2],"innerChanges":[[1,1,1,1,1,1,2,1]]},
+        {"original":[4,5],"modified":[5,5],"innerChanges":[[3,2,4,2,4,2,4,2]]}
+      ],
+      "decorations": {
+        "original": [
+          [4,1,2,"compact-diff-delete"]
+        ],
+        "modified": [
+          [1,1,2,"compact-diff-insert"]
+        ]
+      }
+    },
+    {
+      "options": {"ignoreTrimWhitespace":false},
+      "hitTimeout": false,
+      "changes": [
+        {"original":[1,1],"modified":[1,2],"innerChanges":[[1,1,1,1,1,1,2,1]]},
+        {"original":[4,5],"modified":[5,5],"innerChanges":[[3,2,4,2,4,2,4,2]]}
+      ],
+      "decorations": {
+        "original": [
+          [4,1,2,"compact-diff-delete"]
+        ],
+        "modified": [
+          [1,1,2,"compact-diff-insert"]
+        ]
+      }
+    }
+  ]
+}

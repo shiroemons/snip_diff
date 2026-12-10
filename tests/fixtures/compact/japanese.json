@@ -1,0 +1,71 @@
+{
+  "description": "日本語の行の中の置換・追加",
+  "input": {
+    "original": [
+      "今日は良い天気です。",
+      "明日は雨が降るでしょう。",
+      "東京都千代田区丸の内一丁目",
+      "ひらがなとカタカナと漢字",
+      "全角スペース\u3000の前後"
+    ],
+    "modified": [
+      "今日は悪い天気でした。",
+      "明日は雨が降るでしょう。",
+      "東京都中央区銀座一丁目",
+      "ひらがなとカタカナと漢字と英字abc",
+      "全角スペース の前後"
+    ]
+  },
+  "results": [
+    {
+      "options": {"ignoreTrimWhitespace":true},
+      "hitTimeout": false,
+      "changes": [
+        {"original":[1,2],"modified":[1,2],"innerChanges":[[1,4,1,5,1,4,1,5],[1,9,1,10,1,9,1,11]]},
+        {"original":[3,6],"modified":[3,6],"innerChanges":[[3,4,3,11,3,4,3,9],[4,13,4,13,4,13,4,19],[5,7,5,8,5,7,5,8]]}
+      ],
+      "decorations": {
+        "original": [
+          [1,4,5,"compact-diff-delete"],
+          [1,9,10,"compact-diff-delete"],
+          [3,4,7,"compact-diff-delete"],
+          [3,8,11,"compact-diff-delete"],
+          [5,7,8,"compact-diff-delete"]
+        ],
+        "modified": [
+          [1,4,5,"compact-diff-insert"],
+          [1,9,11,"compact-diff-insert"],
+          [3,4,6,"compact-diff-insert"],
+          [3,7,9,"compact-diff-insert"],
+          [4,13,19,"compact-diff-insert"],
+          [5,7,8,"compact-diff-insert"]
+        ]
+      }
+    },
+    {
+      "options": {"ignoreTrimWhitespace":false},
+      "hitTimeout": false,
+      "changes": [
+        {"original":[1,2],"modified":[1,2],"innerChanges":[[1,4,1,5,1,4,1,5],[1,9,1,10,1,9,1,11]]},
+        {"original":[3,6],"modified":[3,6],"innerChanges":[[3,4,3,11,3,4,3,9],[4,13,4,13,4,13,4,19],[5,7,5,8,5,7,5,8]]}
+      ],
+      "decorations": {
+        "original": [
+          [1,4,5,"compact-diff-delete"],
+          [1,9,10,"compact-diff-delete"],
+          [3,4,7,"compact-diff-delete"],
+          [3,8,11,"compact-diff-delete"],
+          [5,7,8,"compact-diff-delete"]
+        ],
+        "modified": [
+          [1,4,5,"compact-diff-insert"],
+          [1,9,11,"compact-diff-insert"],
+          [3,4,6,"compact-diff-insert"],
+          [3,7,9,"compact-diff-insert"],
+          [4,13,19,"compact-diff-insert"],
+          [5,7,8,"compact-diff-insert"]
+        ]
+      }
+    }
+  ]
+}

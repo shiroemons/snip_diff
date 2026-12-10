@@ -1,0 +1,57 @@
+{
+  "description": "行の中の空白の変更（空白無視でも変更として残る）",
+  "input": {
+    "original": [
+      "a b c",
+      "foo(bar,baz)",
+      "x  =  y",
+      "\ta\tb"
+    ],
+    "modified": [
+      "a  b c",
+      "foo(bar, baz)",
+      "x = y",
+      "\ta b"
+    ]
+  },
+  "results": [
+    {
+      "options": {"ignoreTrimWhitespace":true},
+      "hitTimeout": false,
+      "changes": [
+        {"original":[1,5],"modified":[1,5],"innerChanges":[[1,2,1,2,1,2,1,3],[2,9,2,9,2,9,2,10],[3,3,3,6,3,3,3,4],[4,3,4,4,4,3,4,4]]}
+      ],
+      "decorations": {
+        "original": [
+          [3,3,4,"compact-diff-delete"],
+          [3,5,6,"compact-diff-delete"],
+          [4,3,4,"compact-diff-delete"]
+        ],
+        "modified": [
+          [1,2,3,"compact-diff-insert"],
+          [2,9,10,"compact-diff-insert"],
+          [4,3,4,"compact-diff-insert"]
+        ]
+      }
+    },
+    {
+      "options": {"ignoreTrimWhitespace":false},
+      "hitTimeout": false,
+      "changes": [
+        {"original":[1,5],"modified":[1,5],"innerChanges":[[1,2,1,2,1,2,1,3],[2,9,2,9,2,9,2,10],[3,3,3,6,3,3,3,4],[4,3,4,4,4,3,4,4]]}
+      ],
+      "decorations": {
+        "original": [
+          [3,3,4,"compact-diff-delete"],
+          [3,5,6,"compact-diff-delete"],
+          [4,3,4,"compact-diff-delete"]
+        ],
+        "modified": [
+          [1,2,3,"compact-diff-insert"],
+          [2,9,10,"compact-diff-insert"],
+          [4,3,4,"compact-diff-insert"]
+        ]
+      }
+    }
+  ]
+}

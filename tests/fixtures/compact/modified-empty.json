@@ -1,0 +1,42 @@
+{
+  "description": "左に行があり右が空",
+  "input": {
+    "original": [
+      "removed 1",
+      "removed 2"
+    ],
+    "modified": [
+      ""
+    ]
+  },
+  "results": [
+    {
+      "options": {"ignoreTrimWhitespace":true},
+      "hitTimeout": false,
+      "changes": [
+        {"original":[1,3],"modified":[1,2],"innerChanges":[[1,1,2,10,1,1,1,1]]}
+      ],
+      "decorations": {
+        "original": [
+          [1,1,10,"compact-diff-delete"],
+          [2,1,10,"compact-diff-delete"]
+        ],
+        "modified": []
+      }
+    },
+    {
+      "options": {"ignoreTrimWhitespace":false},
+      "hitTimeout": false,
+      "changes": [
+        {"original":[1,3],"modified":[1,2],"innerChanges":[[1,1,2,10,1,1,1,1]]}
+      ],
+      "decorations": {
+        "original": [
+          [1,1,10,"compact-diff-delete"],
+          [2,1,10,"compact-diff-delete"]
+        ],
+        "modified": []
+      }
+    }
+  ]
+}
