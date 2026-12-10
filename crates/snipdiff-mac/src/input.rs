@@ -1,8 +1,11 @@
 //! 入力ペインの編集の扱い（設計書 6 章の 1・7）。
 
 use objc2::rc::Retained;
+use objc2::runtime::Sel;
+use objc2::sel;
 use objc2_app_kit::{NSTextInputClient as _, NSTextStorage, NSTextView};
 use objc2_foundation::{NSArray, NSAttributedString, NSRange, NSString, NSValue};
+use snipdiff_core::edit;
 use snipdiff_core::text::{self, LF};
 
 use crate::eol;
@@ -43,25 +46,132 @@ pub(crate) fn should_change_text(
             eol::normalize_insertion(units, next == [LF]).into_owned()
         })
         .collect();
-    replace_with_normalized(view, ivars, ranges, &affected, &normalized);
+    // 自分で置き換えると選択が挿入した文字列の後ろに移らないので、末尾に置く。
+    if replace_ranges(view, ivars, &affected, &normalized, "ペースト")
+        && let Some(caret) = caret_after(&affected, &normalized)
+    {
+        select(view, NSRange::new(caret, 0));
+    }
     false
 }
 
-/// 正規化した文字列で置き換える。取り消しは 1 回で戻る単位にし、操作名は「ペースト」にする。
+/// 入力ペインのキーの操作のうち、字下げを扱うもの（設計書 10 章）を core の `edit` で行う。扱ったら
+/// `true` を返し、AppKit の既定の動作を止める。
+pub(crate) fn do_command(view: &NSTextView, ivars: &InputIvars, command: Sel) -> bool {
+    let key = if command == sel!(insertTab:) {
+        Key::Tab
+    } else if command == sel!(insertBacktab:) {
+        Key::Backtab
+    } else if command == sel!(insertNewline:) {
+        Key::Newline
+    } else if command == sel!(deleteBackward:) {
+        Key::DeleteBackward
+    } else {
+        return false;
+    };
+    // 変換中のキーはインプットメソッドが扱う。複数の選択範囲（⌘ を押しながら選んだもの）には Monaco の
+    // 1 つのカーソルの規則が当てはまらないので、既定の動作に任せる。
+    if view.hasMarkedText() {
+        return false;
+    }
+    let [selection] = ffi::appkit::selected_ranges(view)[..] else {
+        return false;
+    };
+    let Some(controller) = ivars.controller.upgrade() else {
+        return false;
+    };
+    let indent = controller.indent_options();
+    let text = ffi::appkit::copy_utf16(&ivars.storage.string());
+    let range = selection.location..selection.end();
+    let edit = match key {
+        Key::Tab => edit::tab(&text, range, indent),
+        Key::Backtab => edit::outdent(&text, range, indent),
+        Key::Newline => edit::newline(&text, range, indent),
+        Key::DeleteBackward => {
+            // 字下げの外の削除は既定の動作に任せる（自動の空白の印は、その編集で消える）。
+            let Some(edit) = range
+                .is_empty()
+                .then(|| edit::delete_backward(&text, range.start, indent))
+                .flatten()
+            else {
+                return false;
+            };
+            edit
+        }
+    };
+    let edit = match ivars.auto_whitespace.take() {
+        Some(line) => edit::trim_auto_whitespace(&text, edit, line),
+        None => edit,
+    };
+    if !edit.replacements.is_empty() {
+        let affected: Vec<NSRange> = edit
+            .replacements
+            .iter()
+            .map(|replacement| ns_range(&replacement.range))
+            .collect();
+        let texts: Vec<Vec<u16>> = edit
+            .replacements
+            .into_iter()
+            .map(|replacement| replacement.text)
+            .collect();
+        if !replace_ranges(view, ivars, &affected, &texts, key.action_name()) {
+            return true;
+        }
+    }
+    select(view, ns_range(&edit.selection));
+    // 置き換えで印は消えるので、置き換えの後に今回の印を付ける。
+    ivars.auto_whitespace.set(edit.auto_whitespace);
+    true
+}
+
+/// `do_command` が扱うキーの操作。
+#[derive(Clone, Copy)]
+enum Key {
+    Tab,
+    Backtab,
+    Newline,
+    DeleteBackward,
+}
+
+impl Key {
+    /// 取り消しのメニューに出す操作名。Enter と Backspace は AppKit の打鍵と同じ「入力」にする。
+    const fn action_name(self) -> &'static str {
+        match self {
+            Self::Tab => "インデント",
+            Self::Backtab => "インデント解除",
+            Self::Newline | Self::DeleteBackward => "入力",
+        }
+    }
+}
+
+const fn ns_range(range: &std::ops::Range<usize>) -> NSRange {
+    NSRange::new(range.start, range.end - range.start)
+}
+
+fn select(view: &NSTextView, range: NSRange) {
+    view.setSelectedRange(range);
+    view.scrollRangeToVisible(range);
+}
+
+/// `affected`（昇順で重ならない）の各範囲を `texts` で置き換える。取り消しは 1 回で戻る単位にし、操作名を
+/// `action` にする。置き換えたら `true`。
 ///
 /// 文字は入力の書式（`typing_attributes`）を付けて入れる。`replaceCharactersInRange:withString:` は前後の
 /// 文字の属性を引き継ぐので、空のペインに入れると属性がなく、既定のフォント（12pt）になる。
-fn replace_with_normalized(
+fn replace_ranges(
     view: &NSTextView,
     ivars: &InputIvars,
-    ranges: &NSArray<NSValue>,
     affected: &[NSRange],
-    normalized: &[Vec<u16>],
-) {
-    let replacements: Vec<Retained<NSAttributedString>> = normalized
-        .iter()
-        .map(|units| ffi::appkit::attributed_string(units, &ivars.typing_attributes.borrow()))
-        .collect();
+    texts: &[Vec<u16>],
+    action: &str,
+) -> bool {
+    let replacements: Vec<Retained<NSAttributedString>> = {
+        let attributes = ivars.typing_attributes.borrow();
+        texts
+            .iter()
+            .map(|units| ffi::appkit::attributed_string(units, &attributes))
+            .collect()
+    };
     let strings: Vec<Retained<NSString>> = replacements
         .iter()
         .map(|replacement| replacement.string())
@@ -70,12 +180,15 @@ fn replace_with_normalized(
     // 取り消しの登録は shouldChangeTextInRanges が行う。ここでデリゲートがもう一度呼ばれるが、
     // CR はもうないのでそのまま通る。
     let replacement_strings = NSArray::from_retained_slice(&strings);
-    if !view.shouldChangeTextInRanges_replacementStrings(ranges, Some(&replacement_strings)) {
-        return;
+    if !view.shouldChangeTextInRanges_replacementStrings(
+        &ffi::appkit::values_from_ranges(affected),
+        Some(&replacement_strings),
+    ) {
+        return false;
     }
     let storage = &ivars.storage;
     storage.beginEditing();
-    // 後ろから置き換えると、前の範囲の位置がずれない（AppKit が渡す範囲は昇順で重ならない）。
+    // 後ろから置き換えると、前の範囲の位置がずれない。
     for (range, replacement) in affected.iter().zip(&replacements).rev() {
         storage.replaceCharactersInRange_withAttributedString(*range, replacement);
     }
@@ -83,14 +196,9 @@ fn replace_with_normalized(
     view.didChangeText();
     view.breakUndoCoalescing();
     if let Some(undo) = view.undoManager() {
-        undo.setActionName(&NSString::from_str("ペースト"));
+        undo.setActionName(&NSString::from_str(action));
     }
-    // 自分で置き換えると選択が挿入した文字列の後ろに移らないので、末尾に置く。
-    if let Some(caret) = caret_after(affected, normalized) {
-        let at = NSRange::new(caret, 0);
-        view.setSelectedRange(at);
-        view.scrollRangeToVisible(at);
-    }
+    true
 }
 
 /// 全文を置き換える（貼り付けて置換・クリア・入替）。取り消しは 1 回で戻る単位にし、カーソルは先頭に

@@ -20,6 +20,7 @@ use objc2_app_kit::{
 use objc2_foundation::{MainThreadMarker, NSPoint, NSRange, NSRect, NSSize, NSString};
 use snipdiff_core::compute::{ComputedDiff, DiffResult, StageTimings, ViewSpec, reproject};
 use snipdiff_core::diff::{CompactRanges, DiffOptions, LinesDiff};
+use snipdiff_core::edit::IndentOptions;
 use snipdiff_core::engine::{Delivery, Engine, Generation};
 use snipdiff_core::highlight::{
     EditWindow, HighlightRequest, HighlightResult, Language, PaneStyles, ProjectedSources,
@@ -1011,6 +1012,16 @@ impl WindowController {
         self.syncing.set(syncing);
         self.sync_scroll(Side::Original);
         self.refresh_overview_scale();
+    }
+
+    /// 入力ペインの字下げの設定（タブ幅と、字下げに空白を使うか）。
+    pub(crate) fn indent_options(&self) -> IndentOptions {
+        let session = self.session.borrow();
+        let options = session.options();
+        IndentOptions {
+            tab_size: options.tab_size,
+            insert_spaces: options.insert_spaces,
+        }
     }
 
     /// 文字を大きく / 小さくできるか（表示メニューの項目を選べるか）。

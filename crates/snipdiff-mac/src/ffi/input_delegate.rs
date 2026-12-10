@@ -6,7 +6,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Weak;
 
 use objc2::rc::Retained;
-use objc2::runtime::AnyObject;
+use objc2::runtime::{AnyObject, Sel};
 use objc2::{DefinedClass as _, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSTextDelegate, NSTextInputClient as _, NSTextStorage, NSTextStorageDelegate,
@@ -37,6 +37,9 @@ pub(crate) struct InputIvars {
     /// まだ送っていない編集があるか。同じ操作の中の編集をまとめ、操作の終わり（textDidChange:）か
     /// 次のランループのどちらか先の方で 1 回だけ送るための印。
     flush_scheduled: Cell<bool>,
+    /// 直前の字下げの編集で自動で入れた、空白だけの行の先頭（core の `Edit::auto_whitespace`）。次の
+    /// 字下げの編集と一緒に空にする。ほかの編集が入れば位置が古くなるので消す。
+    pub(crate) auto_whitespace: Cell<Option<usize>>,
 }
 
 impl InputIvars {
@@ -54,6 +57,7 @@ impl InputIvars {
             typing_attributes: RefCell::new(typing_attributes),
             controller,
             flush_scheduled: Cell::new(false),
+            auto_whitespace: Cell::new(None),
         }
     }
 }
@@ -107,6 +111,14 @@ define_class!(
             )
         }
 
+        #[unsafe(method(textView:doCommandBySelector:))]
+        fn do_command_by_selector(&self, view: &NSTextView, command: Sel) -> bool {
+            // panic したときは AppKit の既定の動作に任せる。
+            guarded_or("textView:doCommandBySelector:", false, || {
+                input::do_command(view, self.ivars(), command)
+            })
+        }
+
         #[unsafe(method_id(textView:shouldChangeTypingAttributes:toAttributes:))]
         fn should_change_typing_attributes(
             &self,
@@ -148,6 +160,7 @@ define_class!(
         ) {
             // 属性だけの変更は無視し、再計算の繰り返しを防ぐ。
             if mask.contains(NSTextStorageEditActions::EditedCharacters) {
+                self.ivars().auto_whitespace.set(None);
                 guarded("textStorage:didProcessEditing:range:changeInLength:", || {
                     input::storage_edited(self.ivars(), range, delta);
                 });

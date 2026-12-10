@@ -220,6 +220,16 @@ pub(crate) fn ranges_from_values(values: &NSArray<NSValue>) -> Vec<NSRange> {
         .collect()
 }
 
+/// `NSRange` の列を `NSValue` の配列にする（`shouldChangeTextInRanges:replacementStrings:` に渡す形）。
+pub(crate) fn values_from_ranges(ranges: &[NSRange]) -> Retained<NSArray<NSValue>> {
+    let values: Vec<Retained<NSValue>> = ranges
+        .iter()
+        // SAFETY: valueWithRange: は渡した NSRange を値として包むだけで、引数に前提はない。
+        .map(|&range| unsafe { NSValue::valueWithRange(range) })
+        .collect();
+    NSArray::from_retained_slice(&values)
+}
+
 /// テキストビューの選択範囲（複数のことがある）。
 pub(crate) fn selected_ranges(view: &NSTextView) -> Vec<NSRange> {
     ranges_from_values(&view.selectedRanges())
