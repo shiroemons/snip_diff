@@ -243,11 +243,12 @@ fn expect_eols(controller: &WindowController, expected: [Eol; 2]) -> Result<(), 
 }
 
 fn expect_ignore_whitespace(controller: &WindowController, on: bool) -> Result<(), String> {
+    let [filled, _] = controller.toolbar().toggles_filled();
     let button_on = controller.toolbar().ignore_whitespace_button().state()
         == objc2_app_kit::NSControlStateValueOn;
-    if controller.ignore_whitespace() != on || button_on != on {
+    if controller.ignore_whitespace() != on || button_on != on || filled != on {
         return Err(format!(
-            "空白無視が違う: 期待 {on}、session {}、ボタン {button_on}",
+            "空白無視が違う: 期待 {on}、session {}、ボタン {button_on}、塗りつぶしの画像 {filled}",
             controller.ignore_whitespace()
         ));
     }

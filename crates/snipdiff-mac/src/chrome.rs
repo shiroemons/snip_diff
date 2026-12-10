@@ -576,8 +576,79 @@ pub(crate) struct Toolbar {
     /// `NSToolbar` のデリゲートは弱参照なので、ウィンドウと一緒に持ち続ける。
     _delegate: Retained<ToolbarDelegate>,
     theme: Retained<NSPopUpButton>,
-    ignore_whitespace: Retained<NSButton>,
-    word_wrap: Retained<NSButton>,
+    ignore_whitespace: ToggleButton,
+    word_wrap: ToggleButton,
+}
+
+/// ツールバーのトグルの SF Symbol。オンの間は塗りつぶしの版にする（設計書 9 章）。塗りつぶしの版がある
+/// 記号から選ぶ（空白の `space` と改行の `arrow.turn.down.left` にはない）。どちらも macOS 11 からある。
+#[derive(Clone, Copy, Debug)]
+struct ToggleSymbol {
+    off: &'static str,
+    on: &'static str,
+    /// アクセシビリティの名前。
+    description: &'static str,
+}
+
+const IGNORE_WHITESPACE_SYMBOL: ToggleSymbol = ToggleSymbol {
+    off: "arrow.left.and.right.square",
+    on: "arrow.left.and.right.square.fill",
+    description: "空白の違いを無視",
+};
+
+// SF Symbols に折り返しの記号はないので、行の終わりで折り返す矢印を使う。
+const WORD_WRAP_SYMBOL: ToggleSymbol = ToggleSymbol {
+    off: "arrow.uturn.down.circle",
+    on: "arrow.uturn.down.circle.fill",
+    description: "折り返し",
+};
+
+/// オンとオフで画像を替えるトグル。オンの間は押した状態でも示す。
+#[derive(Debug)]
+struct ToggleButton {
+    button: Retained<NSButton>,
+    off: Option<Retained<NSImage>>,
+    on: Option<Retained<NSImage>>,
+}
+
+impl ToggleButton {
+    fn new(mtm: MainThreadMarker, symbols: ToggleSymbol, tooltip: &str, action: Sel) -> Self {
+        let button = NSButton::initWithFrame(
+            NSButton::alloc(mtm),
+            NSRect::new(NSPoint::ZERO, NSSize::new(32.0, 24.0)),
+        );
+        button.setButtonType(NSButtonType::PushOnPushOff);
+        button.setBezelStyle(NSBezelStyle::Toolbar);
+        button.setImagePosition(NSCellImagePosition::ImageOnly);
+        button.setToolTip(Some(&NSString::from_str(tooltip)));
+        ffi::controls::send_to_responder_chain(&button, action);
+        let toggle = Self {
+            button,
+            off: symbol(symbols.off, symbols.description),
+            on: symbol(symbols.on, symbols.description),
+        };
+        toggle.show(false);
+        toggle
+    }
+
+    fn show(&self, on: bool) {
+        let (state, image) = if on {
+            (NSControlStateValueOn, &self.on)
+        } else {
+            (NSControlStateValueOff, &self.off)
+        };
+        self.button.setState(state);
+        self.button.setImage(image.as_deref());
+    }
+
+    /// 今の画像がオンの（塗りつぶしの）画像か（計測の台本用）。
+    #[cfg(feature = "e2e-driver")]
+    fn shows_filled(&self) -> bool {
+        let shown = self.button.image();
+        shown.is_some()
+            && shown.as_deref().map(std::ptr::from_ref)
+                == self.on.as_deref().map(std::ptr::from_ref)
+    }
 }
 
 impl Toolbar {
@@ -587,26 +658,23 @@ impl Toolbar {
         let theme_item = toolbar_item(mtm, "theme", "テーマ");
         theme_item.setView(Some(&theme));
 
-        let ignore_whitespace = toggle_button(
+        let ignore_whitespace = ToggleButton::new(
             mtm,
-            "space",
-            "空白の違いを無視",
+            IGNORE_WHITESPACE_SYMBOL,
             "行頭と行末の空白の違いを無視",
             sel!(toggleIgnoreWhitespace:),
         );
         let ignore_item = toolbar_item(mtm, "ignoreWhitespace", "空白無視");
-        ignore_item.setView(Some(&ignore_whitespace));
+        ignore_item.setView(Some(&ignore_whitespace.button));
 
-        // SF Symbols に折り返しの記号はないので、改行の矢印を使う。
-        let word_wrap = toggle_button(
+        let word_wrap = ToggleButton::new(
             mtm,
-            "arrow.turn.down.left",
-            "折り返し",
+            WORD_WRAP_SYMBOL,
             "入力の長い行を折り返す",
             sel!(toggleWordWrap:),
         );
         let wrap_item = toolbar_item(mtm, "wordWrap", "折り返し");
-        wrap_item.setView(Some(&word_wrap));
+        wrap_item.setView(Some(&word_wrap.button));
 
         let swap_item = toolbar_item(mtm, "swap", "入れ替え");
         swap_item.setImage(symbol("arrow.left.arrow.right", "左右を入れ替え").as_deref());
@@ -656,51 +724,28 @@ impl Toolbar {
     }
 
     pub(crate) fn show_ignore_whitespace(&self, on: bool) {
-        show_toggle(&self.ignore_whitespace, on);
+        self.ignore_whitespace.show(on);
     }
 
     pub(crate) fn show_word_wrap(&self, on: bool) {
-        show_toggle(&self.word_wrap, on);
+        self.word_wrap.show(on);
     }
 
     #[cfg(feature = "e2e-driver")]
     pub(crate) fn ignore_whitespace_button(&self) -> &NSButton {
-        &self.ignore_whitespace
+        &self.ignore_whitespace.button
     }
 
     #[cfg(feature = "e2e-driver")]
     pub(crate) fn word_wrap_button(&self) -> &NSButton {
-        &self.word_wrap
+        &self.word_wrap.button
     }
-}
 
-/// ツールバーのトグル（オンの間は押した状態で示す）。`description` はアクセシビリティの名前。
-fn toggle_button(
-    mtm: MainThreadMarker,
-    symbol_name: &str,
-    description: &str,
-    tooltip: &str,
-    action: Sel,
-) -> Retained<NSButton> {
-    let button = NSButton::initWithFrame(
-        NSButton::alloc(mtm),
-        NSRect::new(NSPoint::ZERO, NSSize::new(32.0, 24.0)),
-    );
-    button.setButtonType(NSButtonType::PushOnPushOff);
-    button.setBezelStyle(NSBezelStyle::Toolbar);
-    button.setImage(symbol(symbol_name, description).as_deref());
-    button.setImagePosition(NSCellImagePosition::ImageOnly);
-    button.setToolTip(Some(&NSString::from_str(tooltip)));
-    ffi::controls::send_to_responder_chain(&button, action);
-    button
-}
-
-fn show_toggle(button: &NSButton, on: bool) {
-    button.setState(if on {
-        NSControlStateValueOn
-    } else {
-        NSControlStateValueOff
-    });
+    /// 空白無視と折り返しのボタンが、塗りつぶしの画像を出しているか。
+    #[cfg(feature = "e2e-driver")]
+    pub(crate) fn toggles_filled(&self) -> [bool; 2] {
+        [&self.ignore_whitespace, &self.word_wrap].map(ToggleButton::shows_filled)
+    }
 }
 
 /// 横に伸びるバーの土台。幅は仮の値で、ウィンドウに置いたときに自動で伸び縮みする。

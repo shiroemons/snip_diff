@@ -486,13 +486,14 @@ fn expect_find_bar(controller: &WindowController, side: Side, diff: bool) -> Res
 fn expect_wrap(controller: &WindowController, on: bool) -> Result<(), String> {
     let option = controller.session_options().word_wrap;
     let button = controller.toolbar().word_wrap_button().state() == NSControlStateValueOn;
+    let [_, filled] = controller.toolbar().toggles_filled();
     let input = controller.input_pane(Side::Original);
     let pane = &input.pane;
     let tracks = input.wraps();
     let scroller = pane.scroll.hasHorizontalScroller();
-    if option != on || button != on || tracks != on || scroller == on {
+    if option != on || button != on || filled != on || tracks != on || scroller == on {
         return Err(format!(
-            "折り返しの状態が違う: 設定 {option}、ボタン {button}、幅の追従 {tracks}、横のスクローラー {scroller}"
+            "折り返しの状態が違う: 設定 {option}、ボタン {button}、塗りつぶしの画像 {filled}、幅の追従 {tracks}、横のスクローラー {scroller}"
         ));
     }
     let rows = input.gutter.visible_rows();
