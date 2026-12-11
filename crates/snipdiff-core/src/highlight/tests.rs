@@ -189,6 +189,59 @@ fn line_start(text: &str, line: u32) -> usize {
 }
 
 #[test]
+fn 言語の一覧は現行と同じ_id_と名前と順で_どの言語にも構文がある() {
+    // 現行の言語の一覧（app/shared/constants.ts の SUPPORTED_LANGUAGES）から Plain Text を除いたもの。
+    let current = [
+        ("javascript", "JavaScript"),
+        ("typescript", "TypeScript"),
+        ("python", "Python"),
+        ("java", "Java"),
+        ("csharp", "C#"),
+        ("cpp", "C++"),
+        ("c", "C"),
+        ("go", "Go"),
+        ("rust", "Rust"),
+        ("php", "PHP"),
+        ("ruby", "Ruby"),
+        ("swift", "Swift"),
+        ("kotlin", "Kotlin"),
+        ("html", "HTML"),
+        ("css", "CSS"),
+        ("scss", "SCSS"),
+        ("json", "JSON"),
+        ("xml", "XML"),
+        ("yaml", "YAML"),
+        ("markdown", "Markdown"),
+        ("sql", "SQL"),
+        ("shell", "Shell"),
+    ];
+    let languages: Vec<_> = Language::ALL
+        .into_iter()
+        .map(|language| (language.id(), language.display_name()))
+        .collect();
+    assert_eq!(languages, current, "現行と同じ ID・名前・順");
+    for language in Language::ALL {
+        assert!(
+            FIXTURE
+                .syntaxes
+                .find_syntax_by_name(language.syntax_name())
+                .is_some(),
+            "{language:?} の構文がダンプにある"
+        );
+        assert_eq!(
+            Language::from_id(language.id()),
+            Some(language),
+            "ID から引ける"
+        );
+    }
+    assert_eq!(
+        Language::from_id("plaintext"),
+        None,
+        "Plain Text は言語なし"
+    );
+}
+
+#[test]
 fn テーマの規則はすべて読める() {
     assert_eq!(
         FIXTURE.themes.light_rules(),
@@ -1143,46 +1196,101 @@ fn ハイライトのスレッドのスタックで_構文の読み込みと正�
     // アプリは構文の読み込み・正規表現のコンパイル・解析を、どれも 512 KiB のスタックの GCD の
     // スレッドで行う。正規表現のコンパイルは入れ子の深さだけ再帰するので、構文の正規表現をすべて
     // コンパイルして確かめる。あふれたらテストのプロセスごと落ちる。
-    let worker = thread::Builder::new()
-        .stack_size(WORKER_STACK_SIZE)
-        .spawn(|| {
-            let syntaxes = load_syntaxes();
-            for language in Language::ALL {
-                let builder = syntaxes.clone().into_builder();
-                let definition = builder
-                    .syntaxes()
-                    .iter()
-                    .find(|definition| definition.name == language.syntax_name())
-                    .expect("言語の構文がある");
-                // 後方参照（`\1` など）を含む終わりの正規表現は、解析のときに始まりの一致で
-                // 置き換えてからコンパイルするので、ここでは失敗してよい。数えるのは成功した数。
-                let compiled = definition
-                    .contexts
-                    .values()
-                    .flat_map(|context| &context.patterns)
-                    .filter_map(|pattern| match pattern {
-                        Pattern::Match(pattern) => Some(pattern.regex.regex_str()),
-                        Pattern::Include(_) => None,
+    // 言語の構文は、Markdown のコードブロックや HTML の script のように、ほかの構文を埋め込む。
+    // どの構文の正規表現もコンパイルしうるので、ダンプの全構文の正規表現（約 2.2 万個）を対象にする。1 本のスレッドでは
+    // 6 秒ほどかかるので、同じ大きさのスタックのスレッドに分ける。
+    let sources: Vec<String> = on_worker_stack(|| {
+        let builder = load_syntaxes().into_builder();
+        builder
+            .syntaxes()
+            .iter()
+            .flat_map(|definition| definition.contexts.values())
+            .flat_map(|context| &context.patterns)
+            .filter_map(|pattern| match pattern {
+                Pattern::Match(pattern) => Some(pattern.regex.regex_str().to_owned()),
+                Pattern::Include(_) => None,
+            })
+            .collect()
+    });
+    let threads = thread::available_parallelism().map_or(4, usize::from);
+    let failed: Vec<String> = thread::scope(|scope| {
+        // 重い正規表現は同じ構文に固まっているので、連続した区間ではなく、飛び飛びに分ける。
+        let sources = &sources;
+        #[expect(
+            clippy::needless_collect,
+            reason = "全部のスレッドを起動してから待つ。集めずにつなぐと、1 本ずつ起動して待つことになる"
+        )]
+        let workers: Vec<_> = (0..threads)
+            .map(|first| {
+                thread::Builder::new()
+                    .stack_size(WORKER_STACK_SIZE)
+                    .spawn_scoped(scope, move || {
+                        sources
+                            .iter()
+                            .skip(first)
+                            .step_by(threads)
+                            .filter(|regex| Regex::try_compile(regex).is_some())
+                            .cloned()
+                            .collect::<Vec<_>>()
                     })
-                    .filter(|regex| Regex::try_compile(regex).is_none())
-                    .count();
-                assert!(
-                    compiled > 100,
-                    "{language:?} の正規表現をコンパイルした: {compiled}"
-                );
-            }
-            // 並行の右側のスレッドも同じ大きさで作られ、構文の複製の正規表現をそこでコンパイルする。
-            let mut session = Session::new(ScopedThreads).with_split_min_backlog(TEST_SPLIT_MIN);
+                    .expect("スレッドを作れる")
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|worker| worker.join().expect("コンパイルのスレッドが panic しない"))
+            .collect()
+    });
+    // 後方参照（`\1` など）を含む終わりの正規表現は、解析のときに始まりの一致で置き換えてから
+    // コンパイルするので、ここでは失敗してよい。
+    let unexpected: Vec<&String> = failed
+        .iter()
+        .filter(|regex| !(1..=9).any(|n| regex.contains(&format!("\\{n}"))))
+        .collect();
+    assert!(
+        sources.len() > 10_000 && unexpected.is_empty(),
+        "{} 個のうち、後方参照なしで失敗した正規表現: {unexpected:?}",
+        sources.len()
+    );
+
+    on_worker_stack(|| {
+        // 言語ごとに、構文を選んで数行を解析する。
+        let text = "fn main() { let x = \"a\"; } // c\n<div class=\"a\">b</div>\n# h\n- a: 1\n";
+        for language in Language::ALL {
+            let mut session = Session::new(ScopedThreads);
             session
                 .run(
-                    full_request(&sample(40), &other_sample(400)),
+                    HighlightRequest {
+                        language: Some(language),
+                        ..full_request(text, text)
+                    },
                     &InfiniteTimeout,
                     &mut |_| {},
                 )
                 .expect("取り消さない");
-        })
-        .expect("スレッドを作れる");
-    worker.join().expect("解析のスレッドが panic しない");
+        }
+        // 並行の右側のスレッドも同じ大きさで作られ、構文の複製の正規表現をそこでコンパイルする。
+        let mut session = Session::new(ScopedThreads).with_split_min_backlog(TEST_SPLIT_MIN);
+        session
+            .run(
+                full_request(&sample(40), &other_sample(400)),
+                &InfiniteTimeout,
+                &mut |_| {},
+            )
+            .expect("取り消さない");
+    });
+}
+
+/// `work` を、ハイライトのスレッドと同じ大きさのスタックのスレッドで動かす。
+fn on_worker_stack<R: Send>(work: impl FnOnce() -> R + Send) -> R {
+    thread::scope(|scope| {
+        thread::Builder::new()
+            .stack_size(WORKER_STACK_SIZE)
+            .spawn_scoped(scope, work)
+            .expect("スレッドを作れる")
+            .join()
+            .expect("解析のスレッドが panic しない")
+    })
 }
 
 #[test]

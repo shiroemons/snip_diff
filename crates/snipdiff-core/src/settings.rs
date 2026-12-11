@@ -38,33 +38,8 @@ pub const BACKUP_FILE_NAME: &str = "config.json.bak";
 pub const MAX_FILE_BYTES: u64 = 1024 * 1024;
 /// タブ幅の選択肢（現行の設定画面と同じ）。
 pub const TAB_SIZES: [u8; 3] = [2, 4, 8];
-/// `defaultLanguage` に書ける ID（現行の `LANGUAGES`。app/shared/constants.ts）。ハイライトできない言語も
-/// 設定の値としては受け付け、Electron 版に戻したときに選び直さなくて済むようにする。
-pub const LANGUAGE_IDS: [&str; 23] = [
-    "plaintext",
-    "javascript",
-    "typescript",
-    "python",
-    "java",
-    "csharp",
-    "cpp",
-    "c",
-    "go",
-    "rust",
-    "php",
-    "ruby",
-    "swift",
-    "kotlin",
-    "html",
-    "css",
-    "scss",
-    "json",
-    "xml",
-    "yaml",
-    "markdown",
-    "sql",
-    "shell",
-];
+/// `defaultLanguage` で Plain Text を表す ID（現行と同じ）。ほかの言語の ID は [`Language::id`]。
+const PLAIN_TEXT_ID: &str = "plaintext";
 
 /// 外観（設定の `theme`）。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -98,8 +73,8 @@ pub struct Settings {
     pub theme: Theme,
     /// `defaultOptions`。
     pub options: Options,
-    /// `defaultLanguage`。[`LANGUAGE_IDS`] のどれか。
-    pub default_language: &'static str,
+    /// `defaultLanguage`。`None` は Plain Text。
+    pub default_language: Option<Language>,
     pub default_eol: DefaultEol,
     pub auto_update: bool,
     pub dev_mode: bool,
@@ -114,7 +89,7 @@ impl Default for Settings {
         Self {
             theme: Theme::Auto,
             options: Options::default(),
-            default_language: "plaintext",
+            default_language: None,
             default_eol: DefaultEol::Auto,
             auto_update: true,
             dev_mode: false,
@@ -140,7 +115,7 @@ impl Settings {
     pub fn session_defaults(&self) -> Defaults {
         Defaults {
             options: self.options,
-            language: Language::from_id(self.default_language),
+            language: self.default_language,
             eol: self.default_eol,
         }
     }
@@ -186,7 +161,12 @@ impl Settings {
             "defaultOptions".to_owned(),
             Value::Object(self.options_json()),
         );
-        root.insert("defaultLanguage".to_owned(), self.default_language.into());
+        root.insert(
+            "defaultLanguage".to_owned(),
+            self.default_language
+                .map_or(PLAIN_TEXT_ID, Language::id)
+                .into(),
+        );
         root.insert("defaultEOL".to_owned(), eol_id(self.default_eol).into());
         hold(&mut root, "shortcuts", || Value::Object(Map::new()));
         hold(&mut root, "clipboardHistorySize", || 50.into());
@@ -345,7 +325,11 @@ impl Reader {
         }
         if let Some(language) = self.read(&root, "", "defaultLanguage", |value| {
             let id = value.as_str()?;
-            LANGUAGE_IDS.into_iter().find(|known| *known == id)
+            if id == PLAIN_TEXT_ID {
+                Some(None)
+            } else {
+                Language::from_id(id).map(Some)
+            }
         }) {
             settings.default_language = language;
         }
@@ -877,36 +861,64 @@ mod tests {
             !settings.options.unicode_highlight.invisible_characters,
             "正しい項目は読む"
         );
-        assert_eq!(
-            settings.default_language, "plaintext",
-            "知らない言語は既定値"
-        );
+        assert_eq!(settings.default_language, None, "知らない言語は既定値");
         assert_eq!(settings.default_eol, DefaultEol::Lf, "正しい項目は読む");
         assert!(settings.auto_update, "不正な項目は既定値");
         assert_eq!(read_config(&dir), contents, "読むだけでは書き換えない");
     }
 
     #[test]
-    fn keeps_a_language_that_cannot_be_highlighted_yet() {
+    fn reads_and_writes_every_language_of_the_current_app() {
+        // 現行の言語の一覧（app/shared/constants.ts の SUPPORTED_LANGUAGES）の ID。
+        let current_ids = [
+            "plaintext",
+            "javascript",
+            "typescript",
+            "python",
+            "java",
+            "csharp",
+            "cpp",
+            "c",
+            "go",
+            "rust",
+            "php",
+            "ruby",
+            "swift",
+            "kotlin",
+            "html",
+            "css",
+            "scss",
+            "json",
+            "xml",
+            "yaml",
+            "markdown",
+            "sql",
+            "shell",
+        ];
         let dir = TempDir::new("settings-language");
-        write_config(&dir, br#"{"defaultLanguage": "python"}"#);
-        let (settings, _) = load(dir.path());
-        assert_eq!(
-            settings.session_defaults().language,
-            None,
-            "まだハイライトできない言語は Plain Text で開く"
-        );
-        let written: Map<String, Value> =
-            serde_json::from_str(&settings.to_json()).expect("書いた JSON を読める");
-        assert_eq!(written["defaultLanguage"], "python", "設定の値は変えない");
-
-        write_config(&dir, br#"{"defaultLanguage": "javascript"}"#);
-        let (settings, _) = load(dir.path());
-        assert_eq!(
-            settings.session_defaults().language,
-            Some(Language::JavaScript),
-            "ハイライトできる言語は、その言語で開く"
-        );
+        for id in current_ids {
+            write_config(&dir, format!(r#"{{"defaultLanguage": "{id}"}}"#).as_bytes());
+            let (settings, status) = load(dir.path());
+            assert_matches!(
+                status,
+                LoadStatus::Read { invalid_keys } if invalid_keys.is_empty(),
+                "{id} は正しい値"
+            );
+            let expected = (id != "plaintext").then(|| {
+                Language::ALL
+                    .into_iter()
+                    .find(|language| language.id() == id)
+                    .expect("現行の言語はハイライトできる")
+            });
+            assert_eq!(
+                settings.session_defaults().language,
+                expected,
+                "{id} で開く"
+            );
+            let written: Map<String, Value> =
+                serde_json::from_str(&settings.to_json()).expect("書いた JSON を読める");
+            assert_eq!(written["defaultLanguage"], id, "読んだ ID のまま書く");
+        }
     }
 
     #[test]
@@ -1060,7 +1072,7 @@ mod tests {
             "デフォルトタブは defaultOptions を戻す"
         );
         assert_eq!(
-            settings.default_language, "plaintext",
+            settings.default_language, None,
             "デフォルトタブは defaultLanguage を戻す"
         );
         assert_eq!(

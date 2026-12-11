@@ -40,30 +40,70 @@ pub use theme::Rgb;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Language {
     JavaScript,
+    TypeScript,
+    Python,
+    Java,
+    CSharp,
+    Cpp,
+    C,
+    Go,
+    Rust,
+    Php,
+    Ruby,
+    Swift,
+    Kotlin,
+    Html,
+    Css,
+    Scss,
+    Json,
+    Xml,
+    Yaml,
+    Markdown,
+    Sql,
+    Shell,
 }
 
 impl Language {
-    /// すべての言語。言語を足したらここにも足す（ハイライトのスレッドのスタックで足りるかを、
-    /// この一覧の言語ごとにテストで確かめる）。
-    pub const ALL: [Self; 1] = [Self::JavaScript];
+    /// すべての言語。並びは現行の言語の一覧（Plain Text を除く）と同じで、メニューとステータスバーに
+    /// この順で並べる。
+    pub const ALL: [Self; 22] = [
+        Self::JavaScript,
+        Self::TypeScript,
+        Self::Python,
+        Self::Java,
+        Self::CSharp,
+        Self::Cpp,
+        Self::C,
+        Self::Go,
+        Self::Rust,
+        Self::Php,
+        Self::Ruby,
+        Self::Swift,
+        Self::Kotlin,
+        Self::Html,
+        Self::Css,
+        Self::Scss,
+        Self::Json,
+        Self::Xml,
+        Self::Yaml,
+        Self::Markdown,
+        Self::Sql,
+        Self::Shell,
+    ];
 
-    /// 画面に出す名前。
+    /// 画面に出す名前（現行と同じ）。
     #[must_use]
     pub const fn display_name(self) -> &'static str {
-        match self {
-            Self::JavaScript => "JavaScript",
-        }
+        self.names().display
     }
 
-    /// 設定ファイルの `defaultLanguage` に書く ID（Monaco の言語 ID。現行の `LANGUAGES` と同じ）。
+    /// 設定ファイルの `defaultLanguage` に書く ID（Monaco の言語 ID。現行と同じ）。
     #[must_use]
     pub const fn id(self) -> &'static str {
-        match self {
-            Self::JavaScript => "javascript",
-        }
+        self.names().id
     }
 
-    /// ID から言語を引く。`plaintext` と、まだハイライトできない言語は `None`。
+    /// ID から言語を引く。`plaintext` と知らない ID は `None`。
     #[must_use]
     pub fn from_id(id: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|language| language.id() == id)
@@ -71,8 +111,46 @@ impl Language {
 
     /// two-face の構文の名前。
     const fn syntax_name(self) -> &'static str {
-        match self {
-            Self::JavaScript => "JavaScript",
+        self.names().syntax
+    }
+
+    const fn names(self) -> Names {
+        let (id, display, syntax) = match self {
+            Self::JavaScript => ("javascript", "JavaScript", "JavaScript"),
+            Self::TypeScript => ("typescript", "TypeScript", "TypeScript"),
+            Self::Python => ("python", "Python", "Python"),
+            Self::Java => ("java", "Java", "Java"),
+            Self::CSharp => ("csharp", "C#", "C#"),
+            Self::Cpp => ("cpp", "C++", "C++"),
+            Self::C => ("c", "C", "C"),
+            Self::Go => ("go", "Go", "Go"),
+            Self::Rust => ("rust", "Rust", "Rust"),
+            // `PHP` の構文は HTML の中の `<?php … ?>` を PHP として読む。Monaco の php と同じ読み方。
+            Self::Php => ("php", "PHP", "PHP"),
+            Self::Ruby => ("ruby", "Ruby", "Ruby"),
+            Self::Swift => ("swift", "Swift", "Swift"),
+            Self::Kotlin => ("kotlin", "Kotlin", "Kotlin"),
+            Self::Html => ("html", "HTML", "HTML"),
+            Self::Css => ("css", "CSS", "CSS"),
+            Self::Scss => ("scss", "SCSS", "SCSS"),
+            Self::Json => ("json", "JSON", "JSON"),
+            Self::Xml => ("xml", "XML", "XML"),
+            Self::Yaml => ("yaml", "YAML", "YAML"),
+            Self::Markdown => ("markdown", "Markdown", "Markdown"),
+            Self::Sql => ("sql", "SQL", "SQL"),
+            Self::Shell => ("shell", "Shell", "Bourne Again Shell (bash)"),
+        };
+        Names {
+            id,
+            display,
+            syntax,
         }
     }
+}
+
+/// 言語の ID・画面に出す名前・two-face の構文の名前。
+struct Names {
+    id: &'static str,
+    display: &'static str,
+    syntax: &'static str,
 }

@@ -39,8 +39,17 @@ const GAP: f64 = 6.0;
 /// アイコンだけのボタンの大きさ。
 const ICON_BUTTON: NSSize = NSSize::new(24.0, 22.0);
 
-/// 表示 > 言語 のメニューとステータスバーに並べる言語。`None` は Plain Text（既定）。タグはこの添字。
-pub(crate) const LANGUAGES: [Option<Language>; 2] = [None, Some(Language::JavaScript)];
+/// 表示 > 言語 のメニューとステータスバーに並べる言語。`None` は Plain Text（既定）で、その後に
+/// `Language::ALL` の順で並べる（現行の言語の一覧と同じ順）。タグはこの添字。
+pub(crate) const LANGUAGES: [Option<Language>; Language::ALL.len() + 1] = {
+    let mut languages = [None; Language::ALL.len() + 1];
+    let mut index = 0;
+    while index < Language::ALL.len() {
+        languages[index + 1] = Some(Language::ALL[index]);
+        index += 1;
+    }
+    languages
+};
 /// 入力ペインの上のバーと、編集メニューの Before / After の項目のタグの並び。
 pub(crate) const SIDES: [Side; 2] = [Side::Original, Side::Modified];
 /// 改行コードのポップアップの項目の並び。タグはこの添字。

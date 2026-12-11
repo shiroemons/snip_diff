@@ -60,7 +60,7 @@ unit	app/renderer/components/Footer.test.tsx	Footer > EOL selection > should cha
 unit	app/renderer/components/Footer.test.tsx	Footer > Language selection > should display current language	scenario	e2e::chrome::CHROME_LANGUAGE_POPUP	言語切替後、現在の言語が表示に反映される
 unit	app/renderer/components/Footer.test.tsx	Footer > Language selection > should default to plaintext	core	snipdiff_core::session::tests::a_new_session_with_the_initial_defaults_is_plain_text_and_lf	session: 言語の既定値は plaintext
 unit	app/renderer/components/Footer.test.tsx	Footer > Language selection > should change language when selected	core	snipdiff_core::session::tests::changing_the_language_rehighlights_and_choosing_it_again_does_nothing	session: 言語変更が左右の両方に適用される
-unit	app/renderer/components/Footer.test.tsx	Footer > Language selection > should have all supported languages	core		constants: 言語一覧に主要言語（js/ts/python/go/rust）を含む
+unit	app/renderer/components/Footer.test.tsx	Footer > Language selection > should have all supported languages	core	snipdiff_core::highlight::tests::言語の一覧は現行と同じ_id_と名前と順で_どの言語にも構文がある	highlight: 言語の一覧が現行と同じ（22 言語と Plain Text）
 unit	app/renderer/components/Footer.test.tsx	Footer > Render whitespace selection > should display current renderWhitespace value	scenario		空白表示モードの現在値が表示に反映される
 unit	app/renderer/components/Footer.test.tsx	Footer > Render whitespace selection > should default to all	core	snipdiff_core::session::tests::the_initial_options_match_the_current_app	session: 空白表示モードの既定値は all
 unit	app/renderer/components/Footer.test.tsx	Footer > Render whitespace selection > should change renderWhitespace when selected	core	snipdiff_core::session::tests::the_whitespace_mode_redraws	session: 空白表示モードの変更が設定に反映される
