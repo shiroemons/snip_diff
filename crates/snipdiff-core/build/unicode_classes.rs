@@ -30,29 +30,110 @@ const CLASSES: [(&str, &str); 11] = [
 ];
 
 /// `source` の中の、表にある文字種を置き換える。置き換えるものがなければ `None`。
+///
+/// 大文字小文字を区別しない範囲（`(?i)` の後や `(?i:...)` の中）の文字種は置き換えない。regex-syntax は
+/// 大文字小文字の対応を、文字クラスの範囲の文字を 1 つずつたどって集める。置き換え先の
+/// `\x{80}-\x{10FFFF}` は約 110 万文字あり、1 回たどるごとに約 6ms かかる。PHP のクラス名などの正規表現は、
+/// 元の `\p{L}` なら 0.75ms でコンパイルできるが、置き換えると 24ms かかり、表示範囲に色が付くまでが
+/// 100ms を超えた（設計書 7 章）。
+///
+/// 範囲は、グループの括弧とインラインの印を文字クラスと `(?x)` の注釈の外で数えて追う。読み違えても、
+/// 文字種を置き換えるか残すかが変わるだけで、どちらも正しい正規表現になる。
 pub(crate) fn approximate(source: &str) -> Option<String> {
     let mut out = String::with_capacity(source.len());
-    let mut rest = source;
+    let mut flags = Flags::default();
+    // 開いているグループの、外側の印。閉じたら戻す。
+    let mut groups = Vec::new();
+    let mut class_depth = 0_usize;
     let mut changed = false;
-    while let Some(at) = rest.find('\\') {
-        let (before, escape) = rest.split_at(at);
-        out.push_str(before);
-        if let Some((class, len)) = replacement(escape) {
-            out.push_str(class);
-            rest = &escape[len..];
-            changed = true;
-        } else {
-            // `\` と次の 1 文字をそのまま写す。`\\p{L}`（`\` の文字と `p{L}`）を文字種と読まないため。
-            let len = escape[1..]
-                .chars()
-                .next()
-                .map_or(1, |next| 1 + next.len_utf8());
-            out.push_str(&escape[..len]);
-            rest = &escape[len..];
+    let mut rest = source;
+    while let Some(next) = rest.chars().next() {
+        let len = match next {
+            '\\' => {
+                if let Some((class, len)) = replacement(rest).filter(|_| !flags.case_insensitive) {
+                    out.push_str(class);
+                    rest = &rest[len..];
+                    changed = true;
+                    continue;
+                }
+                // `\` と次の 1 文字をそのまま写す。`\\p{L}`（`\` の文字と `p{L}`）を文字種と読まないため。
+                1 + rest[1..].chars().next().map_or(0, char::len_utf8)
+            }
+            '[' => {
+                class_depth += 1;
+                1 + leading_literals(&rest[1..])
+            }
+            ']' if class_depth > 0 => {
+                class_depth -= 1;
+                1
+            }
+            _ if class_depth > 0 => next.len_utf8(),
+            '#' if flags.extended => rest.find('\n').unwrap_or(rest.len()),
+            '(' => match inline_flags(&rest[1..], flags) {
+                // `(?i)` は、今のグループの終わりまで印を変える。
+                Some((len, changed_flags, false)) => {
+                    flags = changed_flags;
+                    1 + len
+                }
+                // `(?i:` は、そのグループの中だけ印を変える。
+                Some((len, changed_flags, true)) => {
+                    groups.push(flags);
+                    flags = changed_flags;
+                    1 + len
+                }
+                None => {
+                    groups.push(flags);
+                    1
+                }
+            },
+            ')' => {
+                if let Some(outer) = groups.pop() {
+                    flags = outer;
+                }
+                1
+            }
+            _ => next.len_utf8(),
+        };
+        out.push_str(&rest[..len]);
+        rest = &rest[len..];
+    }
+    changed.then_some(out)
+}
+
+/// インラインの印のうち、置き換えに関わるもの。
+#[derive(Clone, Copy, Default)]
+struct Flags {
+    /// 大文字小文字を区別しない（`i`）。
+    case_insensitive: bool,
+    /// 空白を無視し、`#` から行末までを注釈にする（`x`）。
+    extended: bool,
+}
+
+/// `(` の直後の `rest` がインラインの印（`?i)`・`?x-i:` など）なら、印の長さ、変えた後の印、グループを
+/// 開くか（`:` で終わるか）。`(?:`・`(?=`・`(?<name>` などの印でないものは `None`。
+fn inline_flags(rest: &str, mut flags: Flags) -> Option<(usize, Flags, bool)> {
+    let body = rest.strip_prefix('?')?;
+    let end = body.find([')', ':'])?;
+    let (letters, terminator) = (&body[..end], &body[end..=end]);
+    if letters.is_empty() || !letters.chars().all(|c| c.is_ascii_alphabetic() || c == '-') {
+        return None;
+    }
+    let mut on = true;
+    for letter in letters.chars() {
+        match letter {
+            '-' => on = false,
+            'i' => flags.case_insensitive = on,
+            'x' => flags.extended = on,
+            _ => {}
         }
     }
-    out.push_str(rest);
-    changed.then_some(out)
+    Some(("?".len() + letters.len() + 1, flags, terminator == ":"))
+}
+
+/// 文字クラスの `[` の直後の `rest` で、否定の `^` と、文字として読む先頭の `]` の長さ。
+fn leading_literals(rest: &str) -> usize {
+    let negation = usize::from(rest.starts_with('^'));
+    negation + usize::from(rest[negation..].starts_with(']'))
 }
 
 /// `escape`（`\` で始まる）が表にある文字種なら、置き換え先と、置き換える長さ（バイト）。
@@ -96,6 +177,45 @@ mod tests {
             r"\p{Lt}",
         ] {
             assert_eq!(approximate(source), None, "{source}");
+        }
+    }
+
+    #[test]
+    fn 大文字小文字を区別しない範囲の文字種は残す() {
+        for source in [
+            // two-face の PHP の構文の形。
+            r"(?i)^\s*(trait)\s+(\b[\p{L}_][\p{L}\p{N}_]*\b)\s*",
+            r"(?xi)\b[\p{L}_]+",
+            r"(?i:a|\p{Nd})",
+            r"(?:(?i)a|\p{Nd})",
+        ] {
+            assert_eq!(approximate(source), None, "{source}");
+        }
+    }
+
+    #[test]
+    fn 大文字小文字を区別しない範囲の外の文字種は置き換える() {
+        for (source, expected) in [
+            // two-face の CSS の構文の形（`@counter-style` の名前）。
+            (
+                r"(?:(?i:\b(decimal|none)\b)|([\p{N}&&[[:^ascii:]]]+))",
+                r"(?:(?i:\b(decimal|none)\b)|([[0-9]&&[[:^ascii:]]]+))",
+            ),
+            (r"((?i)a)\p{Nd}", "((?i)a)[0-9]"),
+            (r"(?i)a(?-i:\p{Nd})", "(?i)a(?-i:[0-9])"),
+            (r"(?i)a(?x-i)\p{Nd}", "(?i)a(?x-i)[0-9]"),
+            (r"(?i:a\))\p{Nd}", r"(?i:a\))[0-9]"),
+            (
+                r"(?P<id>\p{Nd})(?<n>\p{Nd})(?=\p{Nd})",
+                "(?P<id>[0-9])(?<n>[0-9])(?=[0-9])",
+            ),
+            // 文字クラスの中の括弧と、先頭の `]` は文字。
+            (r"[(?i)]\p{Nd}", "[(?i)][0-9]"),
+            (r"[^](?i)]\p{Nd}", "[^](?i)][0-9]"),
+            // `(?x)` の注釈の中の括弧は数えない。
+            ("(?x)a # (?i)\n\\p{Nd}", "(?x)a # (?i)\n[0-9]"),
+        ] {
+            assert_eq!(approximate(source).as_deref(), Some(expected), "{source}");
         }
     }
 
