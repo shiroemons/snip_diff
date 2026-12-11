@@ -25,10 +25,10 @@ use serde_json::{Map, Serializer, Value};
 
 use crate::highlight::Language;
 use crate::session::{
-    DefaultEol, Defaults, FONT_SIZE_MAX, FONT_SIZE_MIN, FONT_SIZE_STEP, Options, UnicodeHighlight,
-    ViewMode,
+    Command, DefaultEol, Defaults, FONT_SIZE_MAX, FONT_SIZE_MIN, FONT_SIZE_STEP, Options,
+    UnicodeHighlight, ViewMode,
 };
-use crate::view::RenderWhitespace;
+use crate::view::{RenderWhitespace, Side};
 
 /// 設定ファイルの名前（`~/Library/Application Support/SnipDiff/` の下）。
 pub const FILE_NAME: &str = "config.json";
@@ -109,6 +109,23 @@ pub enum ResetScope {
     Developer,
 }
 
+/// 設定ウィンドウでの 1 項目の変更。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Change {
+    Theme(Theme),
+    AutoUpdate(bool),
+    DevMode(bool),
+    FontSize(u8),
+    RenderWhitespace(RenderWhitespace),
+    InsertSpaces(bool),
+    TabSize(u8),
+    ViewMode(ViewMode),
+    Compact(bool),
+    /// `defaultLanguage`。`None` は Plain Text。
+    Language(Option<Language>),
+    Eol(DefaultEol),
+}
+
 impl Settings {
     /// 新しいセッションと「既定値を今のセッションにも反映」に使う値。
     #[must_use]
@@ -143,6 +160,59 @@ impl Settings {
             }
             ResetScope::Developer => self.dev_mode = initial.dev_mode,
         }
+    }
+
+    /// `change` を設定に入れ、今のセッションにも同じ変更を及ぼすコマンドを返す（設計書 11 章）。
+    ///
+    /// 既定値の項目は、今のセッションの同じ項目を上書きする。現行は「保存」の時点で options・言語・
+    /// 改行コードを今のセッションにも適用しており、項目ごとの即時反映でも同じ範囲にする。
+    /// `DefaultEol::Auto` は今の改行コードを変えない（左右の改行コードは貼り付けた文字列で決まる）。
+    /// 外観・自動更新・開発者モードはセッションの項目ではないので、コマンドはない。
+    /// 選択肢にない文字の大きさとタブ幅は、設定ファイルに書かないよう無視する。
+    pub fn change(&mut self, change: Change) -> Vec<Command> {
+        match change {
+            Change::Theme(theme) => self.theme = theme,
+            Change::AutoUpdate(on) => self.auto_update = on,
+            Change::DevMode(on) => self.dev_mode = on,
+            Change::FontSize(size) if valid_font_size(size) => {
+                self.options.font_size = size;
+                return vec![Command::SetFontSize(size)];
+            }
+            Change::TabSize(size) if TAB_SIZES.contains(&size) => {
+                self.options.tab_size = size;
+                return vec![Command::SetTabSize(size)];
+            }
+            Change::FontSize(_) | Change::TabSize(_) => {}
+            Change::RenderWhitespace(mode) => {
+                self.options.render_whitespace = mode;
+                return vec![Command::SetRenderWhitespace(mode)];
+            }
+            Change::InsertSpaces(on) => {
+                self.options.insert_spaces = on;
+                return vec![Command::SetInsertSpaces(on)];
+            }
+            Change::ViewMode(mode) => {
+                self.options.view_mode = mode;
+                return vec![Command::SetViewMode(mode)];
+            }
+            Change::Compact(on) => {
+                self.options.compact = on;
+                return vec![Command::SetCompact(on)];
+            }
+            Change::Language(language) => {
+                self.default_language = language;
+                return vec![Command::SetLanguage(language)];
+            }
+            Change::Eol(eol) => {
+                self.default_eol = eol;
+                return eol.fixed().map_or_else(Vec::new, |eol| {
+                    [Side::Original, Side::Modified]
+                        .map(|side| Command::SetEol(side, eol))
+                        .to_vec()
+                });
+            }
+        }
+        Vec::new()
     }
 
     /// electron-store と同じ書式の JSON（タブで字下げし、末尾に改行を付けない）。
@@ -373,10 +443,7 @@ impl Reader {
             options.tab_size = size;
         }
         if let Some(size) = self.read(map, PREFIX, "fontSize", |value| {
-            small_integer(value).filter(|size| {
-                (FONT_SIZE_MIN..=FONT_SIZE_MAX).contains(size)
-                    && (size - FONT_SIZE_MIN).is_multiple_of(FONT_SIZE_STEP)
-            })
+            small_integer(value).filter(|&size| valid_font_size(size))
         }) {
             options.font_size = size;
         }
@@ -424,6 +491,12 @@ impl Reader {
             }
         }
     }
+}
+
+/// 文字の大きさの選択肢（現行の画面と同じ 10〜36 の偶数）か。
+fn valid_font_size(size: u8) -> bool {
+    (FONT_SIZE_MIN..=FONT_SIZE_MAX).contains(&size)
+        && (size - FONT_SIZE_MIN).is_multiple_of(FONT_SIZE_STEP)
 }
 
 /// 0〜255 の整数。`4.0` のような小数の書き方は受け付けない（現行の画面は整数しか書かない）。
@@ -678,8 +751,9 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use crate::session::ViewMode;
+    use crate::session::{Session, ViewMode};
     use crate::test_support::TempDir;
+    use crate::text::Eol;
 
     /// electron-store が既定値で書く config.json（app/main/main.ts の defaults を
     /// `JSON.stringify(value, undefined, '\t')` で書いたもの。末尾に改行がない）。
@@ -1110,6 +1184,126 @@ mod tests {
         );
         assert_eq!(written["clipboardHistorySize"], 5, "未使用のキーは戻さない");
         assert_eq!(written["extra"], "keep", "未知のキーは戻さない");
+    }
+
+    /// 設定に `change` を入れ、返したコマンドを今のセッションに通す。
+    fn change_both(settings: &mut Settings, session: &mut Session, change: Change) -> usize {
+        let commands = settings.change(change);
+        for &command in &commands {
+            drop(session.apply(command));
+        }
+        commands.len()
+    }
+
+    #[test]
+    fn a_changed_default_also_applies_to_the_current_session() {
+        let mut settings = Settings::default();
+        let mut session = Session::new(&settings.session_defaults());
+        for change in [
+            Change::FontSize(36),
+            Change::TabSize(8),
+            Change::InsertSpaces(false),
+            Change::RenderWhitespace(RenderWhitespace::Trailing),
+            Change::ViewMode(ViewMode::Unified),
+            Change::Compact(true),
+            Change::Language(Some(Language::JavaScript)),
+            Change::Eol(DefaultEol::Crlf),
+        ] {
+            assert_ne!(
+                change_both(&mut settings, &mut session, change),
+                0,
+                "{change:?} は今のセッションにも及ぶ"
+            );
+        }
+        let options = session.options();
+        assert_eq!(options.font_size, 36, "文字の大きさ");
+        assert_eq!(options.tab_size, 8, "タブ幅");
+        assert!(!options.insert_spaces, "インデントの方式");
+        assert_eq!(
+            options.render_whitespace,
+            RenderWhitespace::Trailing,
+            "空白の表示"
+        );
+        assert_eq!(options.view_mode, ViewMode::Unified, "比較の方式");
+        assert!(options.compact, "Compact");
+        assert_eq!(session.language(), Some(Language::JavaScript), "言語");
+        for side in [Side::Original, Side::Modified] {
+            assert_eq!(session.eol(side), Eol::Crlf, "{side:?} の改行コード");
+        }
+        assert_eq!(
+            settings.session_defaults(),
+            Defaults {
+                options: *options,
+                language: Some(Language::JavaScript),
+                eol: DefaultEol::Crlf,
+            },
+            "設定にも同じ値が入る"
+        );
+        let written: Map<String, Value> =
+            serde_json::from_str(&settings.to_json()).expect("書いた JSON を読める");
+        assert_eq!(written["defaultOptions"]["fontSize"], 36, "書き出しに入る");
+        assert_eq!(written["defaultLanguage"], "javascript", "書き出しに入る");
+        assert_eq!(written["defaultEOL"], "CRLF", "書き出しに入る");
+    }
+
+    #[test]
+    fn auto_eol_keeps_the_current_eol() {
+        let mut settings = Settings {
+            default_eol: DefaultEol::Lf,
+            ..Settings::default()
+        };
+        let mut session = Session::new(&settings.session_defaults());
+        drop(session.apply(Command::SetEol(Side::Original, Eol::Crlf)));
+        assert_eq!(
+            change_both(&mut settings, &mut session, Change::Eol(DefaultEol::Auto)),
+            0,
+            "Auto は今の改行コードを変えない"
+        );
+        assert_eq!(settings.default_eol, DefaultEol::Auto, "設定には入る");
+        assert_eq!(session.eol(Side::Original), Eol::Crlf, "左は CRLF のまま");
+        assert_eq!(session.eol(Side::Modified), Eol::Lf, "右は LF のまま");
+    }
+
+    #[test]
+    fn app_wide_changes_do_not_touch_the_session() {
+        let mut settings = Settings::default();
+        for change in [
+            Change::Theme(Theme::Dark),
+            Change::AutoUpdate(false),
+            Change::DevMode(true),
+        ] {
+            assert_eq!(
+                settings.change(change),
+                [],
+                "{change:?} はセッションの項目ではない"
+            );
+        }
+        assert_eq!(settings.theme, Theme::Dark, "外観");
+        assert!(!settings.auto_update, "自動更新");
+        assert!(settings.dev_mode, "開発者モード");
+        assert_eq!(
+            settings.session_defaults(),
+            Defaults::default(),
+            "既定値は変わらない"
+        );
+    }
+
+    #[test]
+    fn sizes_outside_the_choices_are_ignored() {
+        let mut settings = Settings::default();
+        for change in [
+            Change::FontSize(11),
+            Change::FontSize(8),
+            Change::FontSize(38),
+            Change::TabSize(3),
+        ] {
+            assert_eq!(settings.change(change), [], "{change:?} は無視する");
+        }
+        assert_eq!(
+            settings,
+            Settings::default(),
+            "設定ファイルに書く値を変えない"
+        );
     }
 
     #[test]
