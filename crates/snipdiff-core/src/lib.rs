@@ -19,6 +19,7 @@ pub mod diff;
 pub mod edit;
 pub mod engine;
 pub mod highlight;
+pub mod migration;
 pub mod session;
 pub mod settings;
 pub mod status;
