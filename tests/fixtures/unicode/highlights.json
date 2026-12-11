@@ -1473,7 +1473,7 @@
     },
     {
       "name": "ucd-only",
-      "description": "Monaco の表になく、UCD の属性（Cf・Default_Ignorable_Code_Point）で足す文字",
+      "description": "Monaco の表になく、UCD の属性（Cf・Default_Ignorable_Code_Point）で足す文字。記号として描かれる U+0600・U+06DD・U+13430 は足さない（Monaco と同じく強調しない）",
       "text": "a\u180fb\nx\ufff9y\ufffaz\ufffbw\n\u0600123 a\u06ddb\nx\udb40\udc80y x\udb40\uddf0y\nx\ud82f\udca0y\n日本\ufff9語\nx\ud80d\udc30y",
       "bom": "",
       "results": [
@@ -1489,23 +1489,19 @@
           "snipdiff": {
             "hasMore": false,
             "ambiguousCharacterCount": 0,
-            "invisibleCharacterCount": 14,
+            "invisibleCharacterCount": 10,
             "nonBasicAsciiCharacterCount": 0,
             "ranges": [
               [1,2,3,"invisible"],
               [2,2,3,"invisible"],
               [2,4,5,"invisible"],
               [2,6,7,"invisible"],
-              [3,1,2,"invisible"],
-              [3,7,8,"invisible"],
               [4,2,4,"invisible"],
               [4,2,4,"invisible"],
               [4,7,9,"invisible"],
               [4,7,9,"invisible"],
               [5,2,4,"invisible"],
-              [5,2,4,"invisible"],
-              [7,2,4,"invisible"],
-              [7,2,4,"invisible"]
+              [5,2,4,"invisible"]
             ]
           }
         },
@@ -1521,23 +1517,19 @@
           "snipdiff": {
             "hasMore": false,
             "ambiguousCharacterCount": 0,
-            "invisibleCharacterCount": 14,
+            "invisibleCharacterCount": 10,
             "nonBasicAsciiCharacterCount": 0,
             "ranges": [
               [1,2,3,"invisible"],
               [2,2,3,"invisible"],
               [2,4,5,"invisible"],
               [2,6,7,"invisible"],
-              [3,1,2,"invisible"],
-              [3,7,8,"invisible"],
               [4,2,4,"invisible"],
               [4,2,4,"invisible"],
               [4,7,9,"invisible"],
               [4,7,9,"invisible"],
               [5,2,4,"invisible"],
-              [5,2,4,"invisible"],
-              [7,2,4,"invisible"],
-              [7,2,4,"invisible"]
+              [5,2,4,"invisible"]
             ]
           }
         },

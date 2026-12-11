@@ -141,6 +141,7 @@ function readUcd(dir) {
   const { cf, names } = readUnicodeData(read('UnicodeData.txt'));
   const bidiControl = propertyCodePoints(propList, 'Bidi_Control');
   const defaultIgnorable = propertyCodePoints(read('DerivedCoreProperties.txt'), 'Default_Ignorable_Code_Point');
+  const visibleFormat = visibleFormatCharacters(propList, cf, names);
   return {
     version,
     files: UCD_FILES.map((file) => ({
@@ -148,9 +149,19 @@ function readUcd(dir) {
       url: `https://www.unicode.org/Public/${version}/ucd/${file}`,
       sha256: sha256(join(dir, file)),
     })),
-    invisible: new Set([...cf, ...defaultIgnorable, ...bidiControl]),
+    invisible: new Set([...cf, ...defaultIgnorable, ...bidiControl].filter((cp) => !visibleFormat.has(cp))),
+    visibleFormat,
     names,
   };
+}
+
+// Cf でも、画面には記号として描かれる文字。「不可視文字」と説明すると誤りになり、Monaco の表にも入っていない
+// （現行も強調しない）ので、UCD から足す集合から外す（設計書 8 章。依頼者の判断）。
+// - Prepended_Concatenation_Mark: 数字の前に置き、後ろの数字の上や下に描く記号（U+0600〜0605・U+06DD など）。
+// - エジプト象形文字の配置の制御（Cf のうち名前が EGYPTIAN HIEROGLYPH で始まるもの。U+13430〜1343F）。
+function visibleFormatCharacters(propList, cf, names) {
+  const egyptian = [...cf].filter((cp) => names.get(cp)?.startsWith('EGYPTIAN HIEROGLYPH '));
+  return new Set([...propertyCodePoints(propList, 'Prepended_Concatenation_Mark'), ...egyptian]);
 }
 
 // Node が持つ Unicode の属性と、UCD から作った集合を比べる（版が同じときだけ）。生成の誤りに気づくための確認で、
@@ -162,7 +173,8 @@ function crossCheckWithNode(ucd) {
   }
   const re = /^[\p{Cf}\p{Default_Ignorable_Code_Point}\p{Bidi_Control}]$/u;
   for (let cp = 0; cp <= 0x10ffff; cp++) {
-    if (re.test(String.fromCodePoint(cp)) !== ucd.invisible.has(cp)) {
+    const expected = re.test(String.fromCodePoint(cp)) && !ucd.visibleFormat.has(cp);
+    if (expected !== ucd.invisible.has(cp)) {
       throw new Error(`U+${cp.toString(16)} の属性が Node と UCD で違う`);
     }
   }
@@ -350,7 +362,8 @@ function buildTablesRs(ucd, monaco) {
     '/// Monaco の `InvisibleCharacters`（全ロケールの和）。閉区間の範囲（始まり, 終わり）を昇順に平らに並べる。',
     `pub(super) static MONACO_INVISIBLE: &[u32] = ${flatArray(toRanges(monacoInvisible).flat())};`,
     '',
-    '/// UCD の `General_Category=Cf`・`Default_Ignorable_Code_Point`・`Bidi_Control` の和。閉区間の範囲（始まり, 終わり）を',
+    '/// UCD の `General_Category=Cf`・`Default_Ignorable_Code_Point`・`Bidi_Control` の和から、記号として描かれる書式制御文字',
+    '/// （`Prepended_Concatenation_Mark` とエジプト象形文字の配置の制御）を除いたもの。閉区間の範囲（始まり, 終わり）を',
     '/// 昇順に平らに並べる。',
     `pub(super) static UCD_INVISIBLE: &[u32] = ${flatArray(toRanges(ucd.invisible).flat())};`,
     '',
@@ -449,7 +462,7 @@ function commandTables(ucdDir) {
   mkdirSync(paths.fixtures, { recursive: true });
   writeJson(join(paths.fixtures, 'ucd-invisible.json'), {
     description:
-      'UCD の General_Category=Cf・Default_Ignorable_Code_Point・Bidi_Control の和（閉区間の範囲）。unicode-oracle.mjs の fixtures が Monaco の InvisibleCharacters に足し、Rust のテストが tables.rs と比べる',
+      'UCD の General_Category=Cf・Default_Ignorable_Code_Point・Bidi_Control の和から、記号として描かれる書式制御文字（Prepended_Concatenation_Mark とエジプト象形文字の配置の制御）を除いたもの（閉区間の範囲）。unicode-oracle.mjs の fixtures が Monaco の InvisibleCharacters に足し、Rust のテストが tables.rs と比べる',
     ucdVersion: ucd.version,
     files: ucd.files,
     ranges: toRanges(ucd.invisible),
@@ -611,7 +624,7 @@ const cases = [
   },
   {
     name: 'ucd-only',
-    description: 'Monaco の表になく、UCD の属性（Cf・Default_Ignorable_Code_Point）で足す文字',
+    description: 'Monaco の表になく、UCD の属性（Cf・Default_Ignorable_Code_Point）で足す文字。記号として描かれる U+0600・U+06DD・U+13430 は足さない（Monaco と同じく強調しない）',
     text: [
       'a᠏b',
       'x￹y￺z￻w',

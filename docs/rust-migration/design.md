@@ -315,7 +315,7 @@ session のコマンドが改行コードと文字の大きさをどう変える
   - 紛らわしい: Monaco の AmbiguousCharacters の表（_common と ja）。ロケールは ja に固定する（現行は OS の言語に依存する。利用者の大半である日本語環境の挙動に合わせ、環境による差をなくす。リリースノートに記載）。
   - 非 ASCII（nonBasicASCII、既定オフ）。
   - 表は、tools/diff-oracle で版を固定した monaco-editor（MIT）0.54.0 から生成する。同じスクリプトが tools/diff-oracle/unicode-oracle.mjs を呼ぶ。生成物はコミットし、出典とライセンス、取得したファイルの sha256 を書く。
-  - UCD の属性で足した文字には、見える文字もある（U+0600〜0605・U+06DD・U+070F・U+13430〜1343F）。外すかは未決定。
+  - UCD の属性のうち、画面に記号として描かれる書式制御文字は足さない。Prepended_Concatenation_Mark（U+0600〜0605・U+06DD・U+070F など）と、エジプト象形文字の配置の制御（U+13430〜1343F）である。「不可視文字」と説明すると誤りになり、Monaco の表にもないので、現行と同じく強調しない（依頼者の判断）。
 - 先頭の U+FEFF（BOM）は描かない。Monaco の判定（compute_highlights）も、1 行目の先頭の BOM を調べない。
 - 判定のロジックも Monaco の UnicodeTextModelHighlighter から移植する（表を引くだけでは、日本語の文中の全角記号の扱いなどが変わるため）。差分と同じく、Monaco が出す強調範囲のフィクスチャ（ja ロケール）を作って一致を確かめる。
   - 日本語の単語の中では、不可視文字も強調しない（Monaco と同じ）。全角スペースは強調する。
