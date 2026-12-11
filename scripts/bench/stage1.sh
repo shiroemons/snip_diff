@@ -32,6 +32,8 @@
 #   ONLY            測るケースの名前（空白区切り。paste、hl-top、electron-ops など）。省略時は全部
 #   RUST_EXE        Rust 版の実行ファイル（feature e2e-driver 入りの release ビルド）。指定するとビルドせずに
 #                   これを .app に包む。実装の前後を同じ条件で比べるときに、前の版の写しを渡す
+#   SIZE            0 なら .app の大きさを測らない。配布と同じ組み立て（universal のビルド）を省くので、
+#                   版を替えて何度も回すときに速い。省略時は 1
 #   QUIET           ほかのプロセスの CPU 使用率（ps の %cpu）の合計の上限。省略時は 100（1 コア分）。
 #                   各ケースの前に、これ以下になるまで待つ（最大 20 分）。ケースの後に超えていたら、そのケース
 #                   だけを測り直す（1 ケースにつき最大 3 回。3 回とも外れたら、その組のそのケースは値なし）
@@ -74,6 +76,7 @@ rounds=${ROUNDS:-3}
 hidden=${HIDDEN:-0}
 only=${ONLY:-}
 quiet=${QUIET:-100}
+size=${SIZE:-1}
 data=$here/data
 if [ "$hidden" = 1 ]; then
   electron_rounds=0
@@ -119,7 +122,7 @@ cat > "$rust_app/Contents/Info.plist" <<'PLIST'
 PLIST
 
 # --- .app の大きさ ---
-if [ "$hidden" != 1 ]; then
+if [ "$hidden" != 1 ] && [ "$size" = 1 ]; then
   printf 'app\tkib\n' > "$out/size.tsv"
   if (cd "$repo" && SNIPDIFF_OUT_DIR="$out/package" scripts/build-app.sh > "$out/package.log" 2>&1); then
     printf 'rust\t%s\n' "$(du -sk "$out/package/SnipDiff.app" | cut -f1)" >> "$out/size.tsv"
@@ -345,6 +348,11 @@ run_round() {
     "SNIPDIFF_BENCH_LEFT=$data/left20k.txt" "SNIPDIFF_BENCH_RIGHT=$data/right20k.txt"
   step typing-busy run_rust "$d/rust-typing-busy.log" SNIPDIFF_E2E=typing SNIPDIFF_TYPING_WAIT=echo \
     SNIPDIFF_LANGUAGE=javascript "SNIPDIFF_BENCH_LEFT=$data/real20k.js" "SNIPDIFF_BENCH_RIGHT=$data/other20k.js"
+  # 言語を選んだ打鍵。色は描く直前に外観で選ぶので、ライトとダークの両方で測る
+  step typing-js run_rust "$d/rust-typing-js.log" SNIPDIFF_E2E=typing SNIPDIFF_LANGUAGE=javascript \
+    SNIPDIFF_APPEARANCE=light "SNIPDIFF_BENCH_LEFT=$data/real20k.js" "SNIPDIFF_BENCH_RIGHT=$data/real20k-edited.js"
+  step typing-js-dark run_rust "$d/rust-typing-js-dark.log" SNIPDIFF_E2E=typing SNIPDIFF_LANGUAGE=javascript \
+    SNIPDIFF_APPEARANCE=dark "SNIPDIFF_BENCH_LEFT=$data/real20k.js" "SNIPDIFF_BENCH_RIGHT=$data/real20k-edited.js"
   step replace run_rust "$d/rust-replace.log" SNIPDIFF_E2E=align \
     "SNIPDIFF_BENCH_LEFT=$data/left20k.txt" "SNIPDIFF_BENCH_RIGHT=$data/replaced20k.txt"
   step compact-paste run_rust "$d/rust-compact-paste.log" SNIPDIFF_E2E=align SNIPDIFF_COMPACT=1 \

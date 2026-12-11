@@ -29,6 +29,7 @@
 //! | `SNIPDIFF_E2E=remap` | 差分を計算し直したときに、差分ペインの選択と表示の上端を保つかを確かめる。右の差分ペインを 100.4 段までスクロールして 1 行を選び、表示より上に行を足す・選んだ行を書き換える・左の上に行を足す（Side by Side）、Unified にして上に行を足す。見えていた行と段の中の位置、選んだ文字列、左右の上端がそろうかを見る |
 //! | `SNIPDIFF_COMPACT=1` | 読み込みの前に Compact にする。読み込みの時間（`DIFF_MS`）が、貼り付けから Compact の強調が描かれるまでになる |
 //! | `SNIPDIFF_LANGUAGE=javascript` | `highlight` 以外の台本で、読み込みの後に言語を JavaScript にしてから進める |
+//! | `SNIPDIFF_APPEARANCE=dark` / `light` | 読み込みの前に、アプリの外観をダークかライトに固定する（システムの設定は変えない） |
 //! | `SNIPDIFF_HIGHLIGHT_NEXT` | `highlight` で、全行を解析し終えるたびに右の入力をこのパスの並び（`:` 区切り）の次のファイルに差し替え、差し替えてから左右の全行を解析し終えるまで（差分の計算を含む）を `HL_NEXT_FULL_MS` に出す。同じプロセスで操作を続けた後のメモリを測るために使う |
 //! | `SNIPDIFF_HIGHLIGHT_NEXT_BY=paste` | `SNIPDIFF_HIGHLIGHT_NEXT` の差し替えを、`setString:` でなく ⌘A → ⌘V と同じ道（選択してから `readSelectionFromPasteboard:`）で行う。取り消しのために残る元の全文の分もメモリに入る |
 //! | `SNIPDIFF_E2E_HIDDEN=1` | ウィンドウを透明にしてクリックを素通りさせ、前面にも出さない。正しさを確かめる台本とピークのメモリの計測を、利用者の画面と操作の邪魔をせずに走らせる。前面にないアプリは遅くなるので、時間の判定には使わない |
@@ -327,6 +328,12 @@ pub(crate) fn start(mtm: MainThreadMarker) {
         NSActivityOptions::UserInitiated | NSActivityOptions::LatencyCritical,
         ns_string!("SnipDiff の計測"),
     );
+    // 外観はシステムの設定を変えずに、アプリだけで固定する（ライトとダークの両方を同じ Mac で測るため）。
+    match std::env::var("SNIPDIFF_APPEARANCE").as_deref() {
+        Ok("dark") => ffi::controls::set_app_appearance(mtm, Some(true)),
+        Ok("light") => ffi::controls::set_app_appearance(mtm, Some(false)),
+        _ => {}
+    }
     // 読み込みの前に Compact にしておくと、読み込みの時間（DIFF_MS）が Compact の強調までの時間になる。
     if std::env::var("SNIPDIFF_COMPACT").as_deref() == Ok("1") {
         with_current(|controller| controller.run_command(Command::SetCompact(true)));
@@ -598,6 +605,15 @@ fn report_timings(drawing: &Drawing, finished: Instant) {
     metric(&format!("{prefix}_CORE_PROJECT_MS"), ms(core.project));
     metric(&format!("{prefix}_REPLACE_MS"), ms(replace));
     metric(&format!("{prefix}_DRAW_MS"), ms(finished - applied));
+    // 言語を選んだ打鍵は、左右の全行の解析（2 万行で約 3 秒）と重なる間とその後で、CPU の取り合いが
+    // 違う。分けて集計できるように、描き終えた時点でまだ解析していたかを打鍵ごとに出す。
+    if waiting.kind == WaitingKind::Key
+        && std::env::var("SNIPDIFF_LANGUAGE").as_deref() == Ok("javascript")
+    {
+        let mut parsing = false;
+        with_current(|controller| parsing = !controller.highlight_complete());
+        metric("KEY_HL_PARSING", f64::from(u8::from(parsing)));
+    }
 }
 
 /// `cancel` の台本で、差し替えてから取り消すまでの既定の時間。2 万行の全面置換の計算（約 5 秒）の終わり近く。
