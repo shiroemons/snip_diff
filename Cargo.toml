@@ -99,11 +99,15 @@ cargo_common_metadata = "allow"
 multiple_crate_versions = "allow"
 
 # ハイライトの正規表現は最適化なしだと 10 倍ほど遅く、開発用のビルドで 2 万行の解析が数十秒かかる。
-# 自分のコードのデバッグのしやすさは保ったまま、解析の部分だけを最適化する（設計書 7 章）。
+# 自分のコードのデバッグのしやすさは保ったまま、解析の部分だけを最適化する（設計書 7 章）。regex-syntax は
+# 正規表現の構文の読み取りで、全構文の正規表現をコンパイルするテストが 3 倍ほど速くなる。
 [profile.dev.package.fancy-regex]
 opt-level = 3
 
 [profile.dev.package.regex-automata]
+opt-level = 3
+
+[profile.dev.package.regex-syntax]
 opt-level = 3
 
 [profile.dev.package.syntect]
