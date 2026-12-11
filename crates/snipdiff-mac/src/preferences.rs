@@ -3,6 +3,9 @@
 //! 変更はすぐに反映して保存し、キャンセルはない。部品のアクション（`changePreference:`）はターゲットなしで
 //! 送り、メニューと同じくアプリのデリゲートが受ける。部品のタグが項目（[`ITEMS`] の添字）で、値は
 //! ポップアップで選んだ項目のタグかチェックボックスの状態。部品の表示は、アプリが設定から写す。
+//!
+//! 各タブの下の「デフォルトに戻す…」は `resetPreferences:` を送り（タグは [`RESET_SCOPES`] の添字）、
+//! アプリが確認のシートを出してから、そのタブの項目だけを既定値に戻す。
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Sel};
@@ -17,7 +20,7 @@ use objc2_app_kit::{
 use objc2_foundation::{MainThreadMarker, NSArray, NSPoint, NSRect, NSSize, NSString};
 use snipdiff_core::highlight::Language;
 use snipdiff_core::session::{DefaultEol, FONT_SIZE_MAX, FONT_SIZE_MIN, FONT_SIZE_STEP, ViewMode};
-use snipdiff_core::settings::{Change, Settings, TAB_SIZES};
+use snipdiff_core::settings::{Change, ResetScope, Settings, TAB_SIZES};
 
 use crate::chrome::{self, INDENTS, LANGUAGES, RENDER_WHITESPACES, THEMES, tag_of_value};
 use crate::ffi;
@@ -75,12 +78,25 @@ const VIEW_MODES: [(ViewMode, &str); 2] = [
     (ViewMode::Unified, "Unified"),
 ];
 
+/// 「デフォルトに戻す…」で戻す範囲と、そのタブの名前。ボタンのタグはこの並びの添字。
+pub(crate) const RESET_SCOPES: [(ResetScope, &str); 3] = [
+    (ResetScope::General, "一般"),
+    (ResetScope::Defaults, "デフォルト"),
+    (ResetScope::Developer, "開発者向け"),
+];
+
 /// 設定ウィンドウ。最初に開くときに作り、アプリの終了まで持つ。
 pub(crate) struct Preferences {
     window: Retained<NSWindow>,
     general: GeneralControls,
     defaults: DefaultControls,
     dev_mode: Option<Retained<NSButton>>,
+    /// タブごとの「デフォルトに戻す…」（`RESET_SCOPES` の順。開発者向けタブを出さないビルドは 2 つ）。
+    #[cfg_attr(
+        not(feature = "e2e-driver"),
+        expect(dead_code, reason = "e2e の台本でだけ押す")
+    )]
+    resets: Vec<Retained<NSButton>>,
 }
 
 impl Preferences {
@@ -89,9 +105,10 @@ impl Preferences {
     pub(crate) fn new(mtm: MainThreadMarker, updater_available: bool) -> Self {
         let tabs = NSTabViewController::new(mtm);
         tabs.setTabStyle(NSTabViewControllerTabStyle::Toolbar);
-        let general = GeneralControls::add_tab(mtm, &tabs, updater_available);
-        let defaults = DefaultControls::add_tab(mtm, &tabs);
-        let dev_mode = SHOWS_DEVELOPER_TAB.then(|| add_developer_tab(mtm, &tabs));
+        let mut resets = Vec::new();
+        let general = GeneralControls::add_tab(mtm, &tabs, updater_available, &mut resets);
+        let defaults = DefaultControls::add_tab(mtm, &tabs, &mut resets);
+        let dev_mode = SHOWS_DEVELOPER_TAB.then(|| add_developer_tab(mtm, &tabs, &mut resets));
         let window = ffi::preferences_window::new(mtm);
         window.setToolbarStyle(NSWindowToolbarStyle::Preference);
         window.setContentViewController(Some(&tabs));
@@ -101,11 +118,41 @@ impl Preferences {
             general,
             defaults,
             dev_mode,
+            resets,
         }
     }
 
     pub(crate) fn window(&self) -> &NSWindow {
         &self.window
+    }
+
+    /// `scope` のタブの項目を既定値に戻すかを、設定ウィンドウのシートで確かめる。戻すを選んだら
+    /// `confirmed` を呼ぶ。現行の確認（window.confirm）と同じく、キャンセルでは何も変えない。
+    pub(crate) fn confirm_reset(
+        &self,
+        mtm: MainThreadMarker,
+        scope: ResetScope,
+        confirmed: impl Fn() + 'static,
+    ) {
+        let detail = match scope {
+            ResetScope::General => "テーマと、新しいバージョンの自動確認を最初の値に戻します。",
+            ResetScope::Defaults => {
+                "このタブの項目を最初の値に戻し、今の比較にもすぐ反映します。ツールバーの空白無視と折り返しも最初の値に戻ります。"
+            }
+            ResetScope::Developer => "開発者モードをオフにします。",
+        };
+        let alert = ffi::appkit::confirmation(
+            mtm,
+            &format!("「{}」の設定をデフォルトに戻しますか？", tab_title(scope)),
+            detail,
+            "デフォルトに戻す",
+            "キャンセル",
+        );
+        ffi::appkit::begin_sheet(&alert, &self.window, move |button| {
+            if button == 0 {
+                confirmed();
+            }
+        });
     }
 
     /// 設定の値を部品に写す。
@@ -170,6 +217,14 @@ impl Preferences {
     pub(crate) fn can_check_now(&self) -> bool {
         self.general.check_now.isEnabled()
     }
+
+    /// `scope` のタブの「デフォルトに戻す…」（台本用）。
+    pub(crate) fn reset_button(&self, scope: ResetScope) -> Option<&NSButton> {
+        self.resets
+            .iter()
+            .find(|button| reset_scope_of(button) == Some(scope))
+            .map(|button| &**button)
+    }
 }
 
 /// 一般タブの部品。
@@ -185,7 +240,12 @@ struct GeneralControls {
 }
 
 impl GeneralControls {
-    fn add_tab(mtm: MainThreadMarker, tabs: &NSTabViewController, updater_available: bool) -> Self {
+    fn add_tab(
+        mtm: MainThreadMarker,
+        tabs: &NSTabViewController,
+        updater_available: bool,
+        resets: &mut Vec<Retained<NSButton>>,
+    ) -> Self {
         let theme = popup(
             mtm,
             Item::Theme,
@@ -206,7 +266,16 @@ impl GeneralControls {
         if !updater_available {
             rows.push(Row::Note("この起動では更新機能が使えません。"));
         }
-        add_tab(mtm, tabs, "一般", "gearshape", &form(mtm, &rows));
+        let reset = reset_button(mtm, ResetScope::General);
+        rows.extend([Row::Gap, Row::Control("", &reset)]);
+        add_tab(
+            mtm,
+            tabs,
+            tab_title(ResetScope::General),
+            "gearshape",
+            &form(mtm, &rows),
+        );
+        resets.push(reset);
         Self {
             theme,
             auto_update,
@@ -228,7 +297,11 @@ struct DefaultControls {
 }
 
 impl DefaultControls {
-    fn add_tab(mtm: MainThreadMarker, tabs: &NSTabViewController) -> Self {
+    fn add_tab(
+        mtm: MainThreadMarker,
+        tabs: &NSTabViewController,
+        resets: &mut Vec<Retained<NSButton>>,
+    ) -> Self {
         let font_size = popup(
             mtm,
             Item::FontSize,
@@ -277,6 +350,7 @@ impl DefaultControls {
             (0..).zip(VIEW_MODES.map(|(_, title)| title)),
         );
         let compact = checkbox(mtm, Item::Compact, "Compact で表示する");
+        let reset = reset_button(mtm, ResetScope::Defaults);
         let rows = [
             Row::Note("新しく比較を始めるときの設定です。変えると、今の比較にもすぐ反映します。"),
             Row::Gap,
@@ -295,14 +369,17 @@ impl DefaultControls {
             Row::Control("比較の方式", &view_mode),
             Row::Control("", &compact),
             Row::Note("行の背景色を消し、変わった文字だけを強調します。"),
+            Row::Gap,
+            Row::Control("", &reset),
         ];
         add_tab(
             mtm,
             tabs,
-            "デフォルト",
+            tab_title(ResetScope::Defaults),
             "slider.horizontal.3",
             &form(mtm, &rows),
         );
+        resets.push(reset);
         Self {
             font_size,
             render_whitespace,
@@ -317,14 +394,50 @@ impl DefaultControls {
 }
 
 /// 開発者向けタブ（設定の devMode）。
-fn add_developer_tab(mtm: MainThreadMarker, tabs: &NSTabViewController) -> Retained<NSButton> {
+fn add_developer_tab(
+    mtm: MainThreadMarker,
+    tabs: &NSTabViewController,
+    resets: &mut Vec<Retained<NSButton>>,
+) -> Retained<NSButton> {
     let dev_mode = checkbox(mtm, Item::DevMode, "開発者モードを有効にする");
+    let reset = reset_button(mtm, ResetScope::Developer);
     let rows = [
         Row::Control("開発者モード", &dev_mode),
         Row::Note("設定ファイルの devMode を切り替えます。開発中のビルドだけに出す項目です。"),
+        Row::Gap,
+        Row::Control("", &reset),
     ];
-    add_tab(mtm, tabs, "開発者向け", "hammer", &form(mtm, &rows));
+    add_tab(
+        mtm,
+        tabs,
+        tab_title(ResetScope::Developer),
+        "hammer",
+        &form(mtm, &rows),
+    );
+    resets.push(reset);
     dev_mode
+}
+
+/// タブの名前。
+fn tab_title(scope: ResetScope) -> &'static str {
+    RESET_SCOPES
+        .iter()
+        .find_map(|&(each, title)| (each == scope).then_some(title))
+        .unwrap_or_default()
+}
+
+/// 「デフォルトに戻す…」のボタンのタグから、戻す範囲を読む。
+pub(crate) fn reset_scope_of(sender: &AnyObject) -> Option<ResetScope> {
+    let tag = sender.downcast_ref::<NSControl>()?.tag();
+    chrome::item_at(&RESET_SCOPES, tag).map(|(scope, _)| scope)
+}
+
+/// 押すと、確かめてから `scope` のタブの項目を既定値に戻すボタン。確認のシートを出すので、名前に
+/// 「…」を付ける（macOS の作法）。
+fn reset_button(mtm: MainThreadMarker, scope: ResetScope) -> Retained<NSButton> {
+    let button = push_button(mtm, "デフォルトに戻す…", sel!(resetPreferences:));
+    button.setTag(tag_of_value(&RESET_SCOPES, scope));
+    button
 }
 
 /// 送り主の部品から、変えた項目と値を読む。設定ウィンドウの部品でなければ `None`。

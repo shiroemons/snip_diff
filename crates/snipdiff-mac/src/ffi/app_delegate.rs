@@ -339,6 +339,17 @@ define_class!(
         }
 
         // SAFETY: 上のとおり。
+        /// 設定ウィンドウの「デフォルトに戻す…」。どのタブかはボタンのタグで分かる。
+        #[unsafe(method(resetPreferences:))]
+        fn reset_preferences(&self, sender: Option<&AnyObject>) {
+            guarded("resetPreferences:", || {
+                if let Some(sender) = sender {
+                    app::confirm_reset(self.ivars(), self.mtm(), sender);
+                }
+            });
+        }
+
+        // SAFETY: 上のとおり。
         /// ステータスバーの文字の大きさ・空白文字の表示・インデントのポップアップ。どれかは部品のタグで分かる。
         #[unsafe(method(changeSessionOption:))]
         fn change_session_option(&self, sender: Option<&AnyObject>) {
@@ -392,8 +403,7 @@ impl AppDelegate {
     }
 }
 
-/// アプリのデリゲートが持つ状態を読む（台本用）。
-#[cfg(feature = "e2e-driver")]
+/// アプリのデリゲートが持つ状態を読む。アクションの外（シートを閉じたときのブロックや台本）から使う。
 pub(crate) fn with_state<R>(mtm: MainThreadMarker, read: impl FnOnce(&AppState) -> R) -> Option<R> {
     let delegate = NSApplication::sharedApplication(mtm).delegate()?;
     let delegate: &AnyObject = delegate.as_ref();

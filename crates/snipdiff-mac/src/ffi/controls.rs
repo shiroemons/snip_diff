@@ -90,6 +90,14 @@ pub(crate) fn send_action(mtm: MainThreadMarker, control: &NSControl) -> bool {
     unsafe { NSApplication::sharedApplication(mtm).sendAction_to_from(action, None, Some(control)) }
 }
 
+/// 利用者がクリックしたときと同じく、`button` を押す。宛先とアクションはボタンが持つもの（確認の
+/// シートのボタンは、宛先が警告自身）。
+#[cfg(feature = "e2e-driver")]
+pub(crate) fn click(button: &objc2_app_kit::NSButton) {
+    // SAFETY: 送り主は渡さない（nil）。performClick: は送り主を読まず、ボタン自身からアクションを送る。
+    unsafe { button.performClick(None) };
+}
+
 /// ツールバーの項目を押したときと同じく、項目のアクションを項目から送る（計測の台本用）。届いたら真。
 #[cfg(feature = "e2e-driver")]
 pub(crate) fn send_item_action(mtm: MainThreadMarker, item: &NSToolbarItem) -> bool {

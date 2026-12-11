@@ -2,6 +2,7 @@
 
 use std::ptr::NonNull;
 
+use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Sel};
 use objc2::{AnyThread as _, MainThreadOnly as _};
@@ -11,7 +12,7 @@ use objc2_app_kit::{
     NSAccessibilityPriorityLevel, NSAlert, NSAlertFirstButtonReturn, NSBackingStoreType,
     NSBaselineOffsetAttributeName, NSColor, NSFont, NSFontAttributeName,
     NSFontCascadeListAttribute, NSFontDescriptor, NSFontWeightRegular,
-    NSForegroundColorAttributeName, NSMenuItem, NSPanel, NSParagraphStyle,
+    NSForegroundColorAttributeName, NSMenuItem, NSModalResponse, NSPanel, NSParagraphStyle,
     NSParagraphStyleAttributeName, NSStringDrawing as _, NSTextView, NSWindow, NSWindowStyleMask,
 };
 use objc2_foundation::{
@@ -41,15 +42,15 @@ pub(crate) fn new_window(mtm: MainThreadMarker, size: NSSize) -> Retained<NSWind
     window
 }
 
-/// 確認のダイアログを出し、利用者が最初のボタン（`proceed`）を選んだら `true`。2 つ目のボタン
-/// （`cancel`）には esc を割り当てる。英語の「Cancel」でないと、AppKit は esc を自動では付けない。
-pub(crate) fn confirm(
+/// 確認のダイアログを作る。最初のボタンが `proceed`、2 つ目が `cancel` で、`cancel` には esc を
+/// 割り当てる。英語の「Cancel」でないと、AppKit は esc を自動では付けない。
+pub(crate) fn confirmation(
     mtm: MainThreadMarker,
     message: &str,
     detail: &str,
     proceed: &str,
     cancel: &str,
-) -> bool {
+) -> Retained<NSAlert> {
     let alert = NSAlert::new(mtm);
     alert.setMessageText(&NSString::from_str(message));
     alert.setInformativeText(&NSString::from_str(detail));
@@ -57,7 +58,26 @@ pub(crate) fn confirm(
     alert
         .addButtonWithTitle(&NSString::from_str(cancel))
         .setKeyEquivalent(ns_string!("\u{1b}"));
-    alert.runModal() == NSAlertFirstButtonReturn
+    alert
+}
+
+/// 確認のダイアログを出し、利用者が最初のボタン（`proceed`）を選んだら `true`。
+pub(crate) fn confirm(
+    mtm: MainThreadMarker,
+    message: &str,
+    detail: &str,
+    proceed: &str,
+    cancel: &str,
+) -> bool {
+    confirmation(mtm, message, detail, proceed, cancel).runModal() == NSAlertFirstButtonReturn
+}
+
+/// `alert` を `window` のシートとして出す。閉じたら、選んだボタンの番号（追加した順で、最初が 0）で
+/// `done` を呼ぶ。シートを出している間の警告は AppKit が持つので、呼び出し側は手放してよい。
+pub(crate) fn begin_sheet(alert: &NSAlert, window: &NSWindow, done: impl Fn(isize) + 'static) {
+    let handler =
+        RcBlock::new(move |response: NSModalResponse| done(response - NSAlertFirstButtonReturn));
+    alert.beginSheetModalForWindow_completionHandler(window, Some(&handler));
 }
 
 /// タイトル付きで、閉じる・大きさを変えられるパネルを作る（キーボードショートカット一覧）。

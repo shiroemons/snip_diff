@@ -14,8 +14,8 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{MainThreadMarker, NSSize, NSString};
 use snipdiff_core::highlight::Language;
-use snipdiff_core::session::ViewMode;
-use snipdiff_core::settings::{Change, Settings};
+use snipdiff_core::session::{Command, ViewMode};
+use snipdiff_core::settings::{Change, ResetScope, Settings};
 use snipdiff_core::view::{Direction, Side};
 
 use crate::chrome::{self, THEMES};
@@ -671,31 +671,79 @@ pub(crate) fn change_session_option(state: &AppState, sender: &AnyObject) {
 
 /// 設定を 1 項目変えて保存し、アプリと今のセッションに反映する（設計書 11 章）。
 fn change_setting(state: &AppState, mtm: MainThreadMarker, change: Change) {
-    let mut settings = state.settings.borrow_mut();
-    let commands = settings.change(change);
+    let commands = state.settings.borrow_mut().change(change);
+    let touched = Touched {
+        theme: matches!(change, Change::Theme(_)),
+        auto_update: matches!(change, Change::AutoUpdate(_)),
+    };
+    settings_changed(state, mtm, touched, &commands);
+}
+
+/// 設定ウィンドウの「デフォルトに戻す…」。シートで確かめてから、そのタブの項目を既定値に戻す
+/// （設計書 9 章・11 章）。
+pub(crate) fn confirm_reset(state: &AppState, mtm: MainThreadMarker, sender: &AnyObject) {
+    let Some(scope) = preferences::reset_scope_of(sender) else {
+        crate::diag::log!("「デフォルトに戻す」のボタンのタグが不正");
+        return;
+    };
+    let Some(preferences) = state.preferences.get() else {
+        return;
+    };
+    preferences.confirm_reset(mtm, scope, move || {
+        // 状態はアプリのデリゲートが終了まで持つ。シートを閉じたときに取り出す。
+        if ffi::app_delegate::with_state(mtm, |state| reset_settings(state, mtm, scope)).is_none() {
+            crate::diag::log!("設定を戻す前に、アプリの状態を取り出せなかった");
+        }
+    });
+}
+
+/// `scope` のタブの項目を既定値に戻して保存し、アプリと今のセッションに反映する。
+fn reset_settings(state: &AppState, mtm: MainThreadMarker, scope: ResetScope) {
+    let commands = state.settings.borrow_mut().reset(scope);
+    let general = scope == ResetScope::General;
+    let touched = Touched {
+        theme: general,
+        auto_update: general,
+    };
+    settings_changed(state, mtm, touched, &commands);
+}
+
+/// 設定のうち、セッションの外に反映するもののどれを変えたか。
+#[derive(Clone, Copy)]
+struct Touched {
+    theme: bool,
+    auto_update: bool,
+}
+
+/// 設定を変えた後に、保存し、アプリ・今のセッション（`commands`）・設定ウィンドウに反映する。
+fn settings_changed(
+    state: &AppState,
+    mtm: MainThreadMarker,
+    touched: Touched,
+    commands: &[Command],
+) {
+    let settings = state.settings.borrow();
     if let Some(store) = state.store.get() {
         store.save(&settings);
     }
+    let (theme, auto_update) = (settings.theme, settings.auto_update);
     let defaults = settings.session_defaults();
     drop(settings);
-    match change {
-        Change::Theme(theme) => {
-            ffi::controls::set_app_appearance(mtm, chrome::theme_dark(theme));
-            if let Some(window) = state.window.get() {
-                window.show_theme(chrome::tag_of(&THEMES, &theme));
-            }
+    if touched.theme {
+        ffi::controls::set_app_appearance(mtm, chrome::theme_dark(theme));
+        if let Some(window) = state.window.get() {
+            window.show_theme(chrome::tag_of(&THEMES, &theme));
         }
-        Change::AutoUpdate(on) => {
-            if let Some(updater) = state.updater.get() {
-                updater.set_automatically_checks(on);
-            }
-        }
-        _ => {}
+    }
+    if touched.auto_update
+        && let Some(updater) = state.updater.get()
+    {
+        updater.set_automatically_checks(auto_update);
     }
     if !commands.is_empty()
         && let Some(window) = state.window.get()
     {
-        window.apply_changed_default(&defaults, &commands);
+        window.apply_changed_default(&defaults, commands);
     }
     // メニューやツールバーで変えたときも、開いている設定ウィンドウの表示を合わせる。
     if let Some(preferences) = state.preferences.get() {

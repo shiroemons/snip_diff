@@ -332,7 +332,7 @@ fn perform(controller: &WindowController, action: Action) -> Result<(), String> 
 }
 
 /// 部品の値を変えてから、利用者が選んだときと同じくアクションを送る。
-fn choose(item: Item, value: isize) -> Result<(), String> {
+pub(super) fn choose(item: Item, value: isize) -> Result<(), String> {
     let mtm = MainThreadMarker::new().ok_or("メインスレッドでない")?;
     with_state(|state| {
         let preferences = state.preferences().ok_or("設定ウィンドウがない")?;
@@ -360,11 +360,11 @@ fn choose(item: Item, value: isize) -> Result<(), String> {
     .unwrap_or_else(|| Err("アプリの状態がない".to_owned()))
 }
 
-fn with_state<R>(read: impl FnOnce(&AppState) -> R) -> Option<R> {
+pub(super) fn with_state<R>(read: impl FnOnce(&AppState) -> R) -> Option<R> {
     ffi::app_delegate::with_state(MainThreadMarker::new()?, read)
 }
 
-fn preferences_window() -> Result<Retained<NSWindow>, String> {
+pub(super) fn preferences_window() -> Result<Retained<NSWindow>, String> {
     with_state(|state| {
         state
             .preferences()
@@ -402,7 +402,7 @@ fn config_file() -> Result<PathBuf, String> {
         .ok_or_else(|| "SNIPDIFF_E2E_CONFIG_DIR を指定していない".to_owned())
 }
 
-fn expect_setting(ok: bool, what: &str) -> Result<(), String> {
+pub(super) fn expect_setting(ok: bool, what: &str) -> Result<(), String> {
     if ok {
         Ok(())
     } else {
@@ -494,7 +494,7 @@ fn expect_check_now(state: &AppState) -> Result<(), String> {
 
 /// 設定ウィンドウの部品が、どれもアプリの設定の値を出しているか。部品から読んだ値を設定に当てても
 /// 設定が変わらなければ、出している値は設定と同じ。部品の値の読み方は、アプリが変更を受けるときと同じ。
-fn expect_shown(state: &AppState) -> Result<(), String> {
+pub(super) fn expect_shown(state: &AppState) -> Result<(), String> {
     let Some(preferences) = state.preferences() else {
         return Ok(());
     };
@@ -516,7 +516,7 @@ fn expect_shown(state: &AppState) -> Result<(), String> {
     Ok(())
 }
 
-fn expect_font_size(controller: &WindowController, size: u8) -> Result<(), String> {
+pub(super) fn expect_font_size(controller: &WindowController, size: u8) -> Result<(), String> {
     let points = controller.input_font().pointSize();
     let option = controller.session_options().font_size;
     if (points - f64::from(size)).abs() > 0.01 || option != size {
@@ -547,7 +547,7 @@ fn expect_key(handled: bool) -> Result<(), String> {
 }
 
 /// 設定ファイルを読み直すと、アプリの設定と同じ内容になるか。
-fn expect_saved(state: &AppState) -> Result<(), String> {
+pub(super) fn expect_saved(state: &AppState) -> Result<(), String> {
     let file = config_file()?;
     let dir = file.parent().ok_or("設定ファイルの置き場がない")?;
     let (saved, status) = settings::load(dir);

@@ -125,8 +125,8 @@ unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > EOL settings
 unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > EOL settings > should save EOL setting	scenario	e2e::settings::SETTINGS_SAVED	既定の改行コードの変更が即時に反映され保存される
 unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > EOL settings > should save EOL setting and update store	scenario	e2e::settings::SETTINGS_EOL_CRLF	既定の改行コードの変更が現在の状態に即時反映される
 unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Reset button > should render reset button	drop		リセットボタンの有無とツールチップのみ
-unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Reset button > should show confirmation dialog when reset button is clicked	scenario		リセット時に確認ダイアログが出る
-unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Reset button > should not reset settings when user cancels confirmation	scenario		確認でキャンセルするとリセットされない
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Reset button > should show confirmation dialog when reset button is clicked	scenario	e2e::reset::RESET_CONFIRM_SHOWN	リセット時に確認ダイアログが出る
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Reset button > should not reset settings when user cancels confirmation	scenario	e2e::reset::RESET_CANCEL_KEEPS	確認でキャンセルするとリセットされない
 unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Reset button > should reset all settings to defaults when user confirms	core	snipdiff_core::settings::tests::reset_changes_only_the_keys_of_the_tab	settings: リセットで全設定が既定値に戻る（自動更新含む）
 unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Reset button > should require save button click to persist reset changes	drop		即時適用で、保存ボタンが無い
 unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Reset button > should discard reset changes when cancel button is clicked	drop		即時適用で、キャンセル操作が無い
