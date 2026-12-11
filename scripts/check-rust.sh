@@ -40,8 +40,9 @@ run cargo test --locked --workspace --all-features
 
 run cargo doc --locked --workspace --no-deps --document-private-items
 
-# 禁止した依存（deny.toml の bans。similar など）が、どの feature の組み合わせでも入っていないか。
-run cargo deny --locked check bans
+# 依存の検査（deny.toml）。脆弱性の告知・ライセンス・禁止した依存（similar など）・取得元を、どの feature の
+# 組み合わせでも調べる。advisories は RustSec の告知のデータベースを取得するので、ネットワークが要る。
+run cargo deny --locked check advisories licenses bans sources
 
 # 旧テストの対応表が、凍結した旧テスト名の一覧と食い違っていないか（設計書 15 章）。切り替えのリリースで外す。
 run scripts/check-migration-map.sh

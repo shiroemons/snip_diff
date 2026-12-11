@@ -1,4 +1,4 @@
-# cargo-deny の設定。scripts/check-rust.sh が `cargo deny check bans` で使う。
+# cargo-deny の設定。scripts/check-rust.sh が `cargo deny check advisories licenses bans sources` で使う（設計書 14 章）。
 
 [graph]
 # 既定では、既定の feature で入る依存しか調べない。feature（e2e-driver など）で入る依存にも禁止を効かせる。
@@ -17,3 +17,12 @@ deny = [
     # 製品にもテストにも入れない（設計書 3 章）。
     { crate = "similar", reason = "差分は Monaco の移植だけを使う（設計書 3 章）" },
 ]
+
+[licenses]
+# 配布物に入る依存のライセンスを、このプロジェクト（MIT）と一緒に配れる許容型のものに限る。
+# 新しいライセンスの依存が入ったら、ここに足す前に配布の条件（表示の義務など）を確かめる。
+allow = ["MIT", "Apache-2.0", "Zlib", "Unlicense", "0BSD", "Unicode-3.0"]
+
+[licenses.private]
+# ワークスペースの crate（publish = false）は配らないので、ライセンスの検査から外す。
+ignore = true
