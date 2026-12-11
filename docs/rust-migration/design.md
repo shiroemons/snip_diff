@@ -53,6 +53,7 @@ tests/fixtures/    diff-oracle で作った差分・Compact・Unicode のフィ�
 | highlight | syntect + two-face。左右それぞれの解析、解析状態の保存（数十行ごと）、結果の表（左右, 元の行, 入力の版）、行ごとの中断（7 章） |
 | text の LineIndex | 行頭位置の索引。入力側の行番号は、ワーカーの結果を待たずにメインスレッドでこれを使う（変換中の文字もワーカーには送らないため。変換中の文字も行数に入れる）。まずは全文から作り直す（2 万行の JS（758,600 符号単位）で、写しと作り直しが p50 0.35ms・p95 0.40ms。release ビルドで 200 回測った）。didProcessEditing で「古い」印を付け、ルーラーが描く直前など最初に索引を読むときに 1 回だけ作り直す（タイマーで次のランループに回すと、最初のフレームのコミットの後になり、Enter の直後に 1 フレームだけ古い行番号が出るため）。段階 1 の内訳で作り直しが 1ms を超えたときだけ、`apply_edit(editedRange, changeInLength, 編集後の editedRange の中身 &[u16])` の差分更新にする（差分更新は行番号がずれる不具合の元になるため、必要が測れてから入れる）。切り替えるときは「ランダムな編集の後で、apply_edit の結果が全文から作り直した結果と一致する」性質テストを一緒に入れる |
 | settings | config.json の読み書きと検証（11 章） |
+| cleanup | Electron 版の残りの判定と削除（13 章）。ファイルの削除だけを行い、何回目の起動で呼ぶかは mac が決める |
 
 - compute の 3 段の関数は compute_diff。射影（Projection）は reproject が作り、折りたたみや帯の展開で射影し直すときにも使う。表示の設定は ViewSpec にまとめる。
 - 定数のモジュール（constants）は置かず、値は使う所に置く。言語の一覧は highlight の Language、折りたたみの行数は view、パネルの上下限と色の表は mac（window と colors）にある。色の表は NSColor を作る側に置き、単体テストで出典の値と比べる（5 章）。
