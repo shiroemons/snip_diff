@@ -8,19 +8,25 @@
 
 /// 置き換える文字種と、置き換え先の文字クラス。
 ///
-/// 文字・結合文字・文字としての数字（`L`・`Mc`・`Mn`・`Nl`）は、ASCII 以外の全文字を含める。日本語などの
-/// 識別子を、元の定義と同じく識別子として扱うため。大文字・10 進の数字・連結の記号（`Lu`・`Nd`・`Pc`）は
-/// ASCII の文字だけにする。ASCII 以外を含めると、日本語の識別子を定数や数値として色分けしてしまうため。
+/// 文字・結合文字・文字としての数字（`L`・`M`・`Mc`・`Mn`・`Nl`）は、ASCII 以外の全文字を含める。日本語などの
+/// 識別子を、元の定義と同じく識別子として扱うため。大文字・小文字・数字・連結の記号（`Lu`・`Ll`・`N`・`Nd`・
+/// `Pc`）は ASCII の文字だけにする。ASCII 以外を含めると、日本語の識別子を定数・パッケージ名・数値として
+/// 色分けしてしまうため（日本語の文字はどれでもない）。記号（`S`）は CSS が ASCII 以外の文字との共通部分だけで
+/// 使うので、ASCII の記号と ASCII 以外の全文字にする。
 /// 置き換え先は `[...]` で包むので、文字クラスの中に書かれていても入れ子の文字クラス（和集合）になる。
-/// 表にない文字種は残す。段階 3 で全言語に広げるときに、使われ方を確かめてから足す。
-const CLASSES: [(&str, &str); 7] = [
+/// 表にない文字種は残す。言語を足すときに、使われ方を確かめてから足す。
+const CLASSES: [(&str, &str); 11] = [
     ("L", r"[A-Za-z\x{80}-\x{10FFFF}]"),
+    ("Ll", "[a-z]"),
     ("Lu", "[A-Z]"),
+    ("M", r"[\x{80}-\x{10FFFF}]"),
     ("Mc", r"[\x{80}-\x{10FFFF}]"),
     ("Mn", r"[\x{80}-\x{10FFFF}]"),
+    ("N", "[0-9]"),
     ("Nd", "[0-9]"),
     ("Nl", r"[\x{80}-\x{10FFFF}]"),
     ("Pc", "[_]"),
+    ("S", r"[$+<=>^`|~\x{80}-\x{10FFFF}]"),
 ];
 
 /// `source` の中の、表にある文字種を置き換える。置き換えるものがなければ `None`。
@@ -117,6 +123,25 @@ mod tests {
                 original.search(text, 0, text.len(), None),
                 "{text:?}"
             );
+        }
+    }
+
+    #[test]
+    fn 表の文字種は_ascii_の文字すべてで元と同じものに一致する() {
+        use syntect::parsing::Regex;
+
+        for (name, _) in CLASSES {
+            let source = format!(r"^\p{{{name}}}$");
+            let original = Regex::new(source.clone());
+            let approximated = Regex::new(approximate(&source).expect("表にある"));
+            for byte in 0..=0x7F_u8 {
+                let text = char::from(byte).to_string();
+                assert_eq!(
+                    approximated.search(&text, 0, text.len(), None),
+                    original.search(&text, 0, text.len(), None),
+                    "\\p{{{name}}} と {text:?}"
+                );
+            }
         }
     }
 }
