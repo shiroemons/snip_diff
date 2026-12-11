@@ -27,6 +27,7 @@
 //! | `SNIPDIFF_E2E=compact` | Compact を確かめる。両側を名前のないペーストボードから置き換え（右は 1 行に文字を足し、空行を 1 行足し、左の 1 行を消す）、差分パネルのヘッダーの Compact のチェックボックスをクリックと同じくアクションをレスポンダーチェーンに送って入れる。差分ペインが Compact で描かれるか（行の背景・すき間の斜線・+/- の印を描かず、文字の範囲を Compact の色で、空行を薄い色で塗る）、折りたたむか、ヘッダーとメニューの印、行の差分を計算し直さずに使い回したかを見る。続けて表示 > Unified、Compact のまま右の入力の編集、表示 > Side by Side、表示 > Compact で切る、を 1 手ごとに実行ループを挟んで確かめる。手ごとに 1 か 0 を出し（`COMPACT_*`）、全部が 1 なら `COMPACT_SCENARIO=1` を出して終了する |
 //! | `SNIPDIFF_E2E=compact-on` | 読み込みの後に、Compact をオンにしてから（表示中の差分を使い回す）、Compact の強調が描かれるまでを `COMPACT_ON_MS` に出して終了する。内訳の `COMPACT_ON_CORE_COMPACT_MS` が Compact の文字範囲の計算 |
 //! | `SNIPDIFF_E2E=remap` | 差分を計算し直したときに、差分ペインの選択と表示の上端を保つかを確かめる。右の差分ペインを 100.4 段までスクロールして 1 行を選び、表示より上に行を足す・選んだ行を書き換える・左の上に行を足す（Side by Side）、Unified にして上に行を足す。見えていた行と段の中の位置、選んだ文字列、左右の上端がそろうかを見る |
+//! | `SNIPDIFF_E2E=restyle` | 外観や文字の大きさを変えても、ハイライトの解析を送り直さないかを確かめる。左右を名前のないペーストボードから置き換えて言語を JavaScript にし、解析し終えてから、表示 > テーマ（ダーク・ライト・システム）と ⌘+・⌘-・⌘0 を 1 手ごとに実行ループを挟んで行う。手ごとに、外観か文字の大きさが変わったこと、ハイライトのワーカーへの送信が増えていないこと、解析の結果が残っていることを見る。最後に Plain Text にして送り直すことを見る。手ごとに 1 か 0 を出し（`RESTYLE_*`）、全部が 1 なら `RESTYLE_SCENARIO=1` を出して終了する |
 //! | `SNIPDIFF_COMPACT=1` | 読み込みの前に Compact にする。読み込みの時間（`DIFF_MS`）が、貼り付けから Compact の強調が描かれるまでになる |
 //! | `SNIPDIFF_LANGUAGE=javascript` | `highlight` 以外の台本で、読み込みの後に言語を JavaScript にしてから進める |
 //! | `SNIPDIFF_APPEARANCE=dark` / `light` | 読み込みの前に、アプリの外観をダークかライトに固定する（システムの設定は変えない） |
@@ -84,6 +85,7 @@ mod menus;
 mod overview;
 mod panel;
 mod remap;
+mod restyle;
 mod unicode;
 mod view;
 
@@ -128,6 +130,7 @@ enum Scenario {
     Menus,
     Compact,
     Remap,
+    Restyle,
     /// 全面置換などの読み込みの後に Compact をオンにし、強調が描かれるまでを測る。
     CompactOn,
 }
@@ -306,6 +309,7 @@ pub(crate) fn start(mtm: MainThreadMarker) {
         Ok("compact") => Scenario::Compact,
         Ok("compact-on") => Scenario::CompactOn,
         Ok("remap") => Scenario::Remap,
+        Ok("restyle") => Scenario::Restyle,
         _ => Scenario::Load,
     };
     let (left, right) = match (
@@ -412,6 +416,11 @@ pub(crate) fn submitted(controller: &WindowController) {
 /// VoiceOver に読み上げを頼んだ直後に呼ばれる。台本が読み上げの文を確かめられるように残す。
 pub(crate) fn announced(text: &str) {
     view::announced(text);
+}
+
+/// ハイライトのワーカーに入力を送った直後に呼ばれる。
+pub(crate) fn highlight_submitted() {
+    restyle::highlight_submitted();
 }
 
 /// 世代を差し替えた直後に呼ばれる。待っている世代なら、差分ペインの描画を待つ。
@@ -554,6 +563,9 @@ fn finish_measurement(drawing: Drawing) {
         }
         Some(Scenario::Remap) if waiting.kind == WaitingKind::Load => {
             after(SETTLE, remap::start);
+        }
+        Some(Scenario::Restyle) if waiting.kind == WaitingKind::Load => {
+            after(SETTLE, restyle::start);
         }
         Some(Scenario::Panel) if waiting.kind == WaitingKind::Load => {
             after(SETTLE, panel::start);

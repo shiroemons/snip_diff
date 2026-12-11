@@ -1766,6 +1766,10 @@ impl WindowController {
         };
         drop(texts);
         self.highlight.worker.submit(request);
+        cfg_select! {
+            feature = "e2e-driver" => { crate::e2e::highlight_submitted(); }
+            _ => {}
+        }
     }
 
     /// ペインがスクロールした。解析し終えていない側があれば、新しい表示範囲を先に塗るよう送り直す。

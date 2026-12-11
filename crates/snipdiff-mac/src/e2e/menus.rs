@@ -265,7 +265,7 @@ fn expect_texts(controller: &WindowController, expected: [&str; 2]) -> Result<()
 }
 
 /// サブメニューの中の項目（`action` と `tag`）を、クリックしたときと同じく検証してから実行する。
-fn perform_nested_item(action: Sel, tag: isize) -> bool {
+pub(super) fn perform_nested_item(action: Sel, tag: isize) -> bool {
     let Some((menu, item)) = nested_item(action, tag) else {
         return false;
     };
