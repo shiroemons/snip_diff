@@ -136,6 +136,9 @@ pub(crate) fn first_frame_committed(state: &AppState, mtm: MainThreadMarker) {
     if std::env::var_os("SNIPDIFF_PRINT_READY").is_some() {
         crate::diag::metric("READY_MS", state.started.elapsed().as_secs_f64() * 1000.0);
     }
+    if let Some(window) = state.window.get() {
+        window.place_deferred_controls(mtm);
+    }
     // Electron 版から更新した最初の起動は、案内のシートを閉じるまで Sparkle を始めない。更新の
     // ダイアログとシートが重ならないようにするため（設計書 9 章）。
     let welcoming = state.window.get().is_some_and(|window| {

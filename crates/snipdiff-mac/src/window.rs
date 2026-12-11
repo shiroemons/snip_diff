@@ -974,6 +974,11 @@ impl WindowController {
         &self.window
     }
 
+    /// 起動の経路から外した部品（ステータスバーの右の部品）を置く。最初のフレームの後に呼ぶ。
+    pub(crate) fn place_deferred_controls(&self, mtm: MainThreadMarker) {
+        self.status_bar.place_controls(mtm);
+    }
+
     /// 入力が変わったとき（変換中でないとき）に呼ばれる。左右の写しをワーカーに送る。
     pub(crate) fn input_changed(&self, side: Side, units: Vec<u16>) {
         {

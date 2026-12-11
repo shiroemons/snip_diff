@@ -444,11 +444,9 @@ pub(crate) struct StatusBar {
     /// `STATUS_OPTIONS` の順のポップアップ。先頭（文字の大きさ）が右の部品の左端。
     options: [Retained<NSPopUpButton>; 4],
     language: Retained<NSPopUpButton>,
-    #[cfg_attr(
-        not(feature = "e2e-driver"),
-        expect(dead_code, reason = "e2e の台本でだけ押せるかを確かめる")
-    )]
     settings: Retained<NSButton>,
+    /// 右の部品を置いたか（[`StatusBar::place_controls`]）。
+    controls_placed: Cell<bool>,
 }
 
 impl StatusBar {
@@ -502,8 +500,11 @@ impl StatusBar {
         status.setHidden(true);
         view.addSubview(&status);
 
+        // 右の部品は作って状態を合わせられるようにしておき、置くのは最初のフレームの後
+        // （`place_controls`）。ポップアップの幅の計算は項目ごとに文字を測るので、ここで置くと起動が
+        // 約 15ms 遅れる（設計書 12 章）。
         let options = STATUS_OPTIONS.map(|option| status_option_popup(mtm, option));
-        let language = popup(
+        let language = unsized_popup(
             mtm,
             LANGUAGES.map(|language| language.map_or("Plain Text", Language::display_name)),
             sel!(selectLanguage:),
@@ -511,7 +512,6 @@ impl StatusBar {
         );
         name_control(&language, "言語");
         let settings = icon_button(mtm, "gearshape", "設定（⌘,）", sel!(showPreferences:), 0);
-        place_status_controls(mtm, &view, &options, &language, &settings);
 
         let bar = Self {
             view,
@@ -526,9 +526,25 @@ impl StatusBar {
             options,
             language,
             settings,
+            controls_placed: Cell::new(false),
         };
         bar.arrange();
         bar
+    }
+
+    /// 右の部品を置く。最初のフレームの後に 1 回だけ呼ぶ（2 回目からは何もしない）。
+    pub(crate) fn place_controls(&self, mtm: MainThreadMarker) {
+        if self.controls_placed.replace(true) {
+            return;
+        }
+        place_status_controls(
+            mtm,
+            &self.view,
+            &self.options,
+            &self.language,
+            &self.settings,
+        );
+        self.arrange();
     }
 
     /// session の表示の設定を、ステータスバーのポップアップに写す。
@@ -632,9 +648,13 @@ impl StatusBar {
         }
     }
 
-    /// 右の部品（文字の大きさのポップアップから設定ボタンまで）の左端。
+    /// 右の部品（文字の大きさのポップアップから設定ボタンまで）の左端。置く前はバーの右端の余白の手前。
     fn right_controls_left(&self) -> f64 {
-        self.options[0].frame().origin.x
+        if self.controls_placed.get() {
+            self.options[0].frame().origin.x
+        } else {
+            self.view.frame().size.width - PADDING
+        }
     }
 
     #[cfg(feature = "e2e-driver")]
@@ -666,6 +686,25 @@ impl StatusBar {
     #[cfg(feature = "e2e-driver")]
     pub(crate) fn settings_button(&self) -> &NSButton {
         &self.settings
+    }
+
+    #[cfg(feature = "e2e-driver")]
+    /// 右の部品のうち、バーに置かれていないか、幅を項目に合わせていない（幅が 0）ものの数。
+    pub(crate) fn unplaced_controls(&self) -> usize {
+        let popups = self.options.iter().chain([&self.language]);
+        let controls = popups
+            .map(|popup| -> &NSControl { popup })
+            .chain([&**self.settings]);
+        let subviews = self.view.subviews();
+        controls
+            .filter(|control| {
+                let view: &NSView = control;
+                let placed = subviews.iter().any(|subview| {
+                    std::ptr::eq(Retained::as_ptr(&subview), std::ptr::from_ref(view))
+                });
+                !placed || control.frame().size.width <= 0.0
+            })
+            .count()
     }
 
     #[cfg(feature = "e2e-driver")]
@@ -702,7 +741,8 @@ impl StatusBar {
     }
 }
 
-/// ステータスバーの表示の設定のポップアップ。名前はツールチップと読み上げに使う。
+/// ステータスバーの表示の設定のポップアップ（幅は置くときに合わせる）。名前はツールチップと読み上げに
+/// 使う。
 fn status_option_popup(mtm: MainThreadMarker, option: StatusOption) -> Retained<NSPopUpButton> {
     let tag = tag_of(&STATUS_OPTIONS, &option);
     let action = sel!(changeSessionOption:);
@@ -710,23 +750,23 @@ fn status_option_popup(mtm: MainThreadMarker, option: StatusOption) -> Retained<
         StatusOption::FontSize => {
             let titles = FONT_SIZES.map(|size| format!("{size} pt"));
             (
-                popup(mtm, titles.each_ref().map(String::as_str), action, tag),
+                unsized_popup(mtm, titles.each_ref().map(String::as_str), action, tag),
                 "文字の大きさ",
             )
         }
         StatusOption::RenderWhitespace => {
-            let popup = popup(mtm, RENDER_WHITESPACES.map(|(_, title)| title), action, tag);
+            let popup = unsized_popup(mtm, RENDER_WHITESPACES.map(|(_, title)| title), action, tag);
             explain_render_whitespace(&popup);
             (popup, "空白文字の表示")
         }
         StatusOption::Indent => (
-            popup(mtm, INDENTS.map(|(_, title)| title), action, tag),
+            unsized_popup(mtm, INDENTS.map(|(_, title)| title), action, tag),
             "インデント",
         ),
         StatusOption::TabSize => {
             let titles = TAB_SIZES.map(|size| size.to_string());
             (
-                popup(mtm, titles.each_ref().map(String::as_str), action, tag),
+                unsized_popup(mtm, titles.each_ref().map(String::as_str), action, tag),
                 "インデントの幅",
             )
         }
@@ -736,7 +776,7 @@ fn status_option_popup(mtm: MainThreadMarker, option: StatusOption) -> Retained<
 }
 
 /// ステータスバーの右の部品を、右から設定ボタン・言語・インデント・空白文字の表示・文字の大きさの順に
-/// 置く（現行のフッターと同じ並び）。
+/// 置く（現行のフッターと同じ並び）。ポップアップの幅もここで項目に合わせる。
 fn place_status_controls(
     mtm: MainThreadMarker,
     bar: &NSView,
@@ -744,6 +784,9 @@ fn place_status_controls(
     language: &NSPopUpButton,
     settings: &NSButton,
 ) {
+    for popup in options.iter().map(|popup| &**popup).chain([language]) {
+        popup.sizeToFit();
+    }
     // 空白文字の表示だけは、選んだ項目の名前（「すべて」など）では何の設定か分からないので見出しを付ける
     // （現行のフッターの「空白文字:」）。ほかは項目の名前で分かる。
     let whitespace_label = label(mtm, "空白:");
@@ -1030,6 +1073,19 @@ fn popup<const N: usize>(
     action: Sel,
     tag: isize,
 ) -> Retained<NSPopUpButton> {
+    let popup = unsized_popup(mtm, titles, action, tag);
+    popup.sizeToFit();
+    popup
+}
+
+/// [`popup`] の、幅を項目に合わせる前のもの。幅の計算は項目ごとに文字を測るので、項目の多いものは
+/// 起動の経路の外で `sizeToFit` する。
+fn unsized_popup<const N: usize>(
+    mtm: MainThreadMarker,
+    titles: [&str; N],
+    action: Sel,
+    tag: isize,
+) -> Retained<NSPopUpButton> {
     let popup =
         NSPopUpButton::initWithFrame_pullsDown(NSPopUpButton::alloc(mtm), NSRect::ZERO, false);
     popup.setControlSize(NSControlSize::Small);
@@ -1043,7 +1099,6 @@ fn popup<const N: usize>(
         }
     }
     popup.setTag(tag);
-    popup.sizeToFit();
     ffi::controls::send_to_responder_chain(&popup, action);
     popup
 }

@@ -357,6 +357,11 @@ fn expect_wiring(controller: &WindowController) -> Result<(), String> {
 /// ステータスバーの部品が重ならず、左端からはみ出していないか。
 fn expect_layout(controller: &WindowController) -> Result<(), String> {
     let bar = controller.status_bar();
+    // 右の部品は最初のフレームの後に置くので、置き忘れると右側が空のままになる。
+    let unplaced = bar.unplaced_controls();
+    if unplaced > 0 {
+        return Err(format!("置かれていない右の部品が {unplaced} 個ある"));
+    }
     if let Some((left, right)) = bar.overlapping() {
         return Err(format!("部品が重なっている: {left:?} と {right:?}"));
     }
