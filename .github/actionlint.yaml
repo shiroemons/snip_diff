@@ -1,0 +1,6 @@
+# actionlint の設定。
+self-hosted-runner:
+  labels:
+    # GitHub がホストする Xcode 27 のランナー（2026 年 10 月に一般提供）。actionlint の既知のラベルの一覧に
+    # まだないので足す。自前のランナーではない。
+    - xcode-27

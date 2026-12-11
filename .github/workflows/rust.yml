@@ -1,0 +1,237 @@
+# Rust 版の検査・x86_64 のテスト・署名と公証・移行の機械検査（設計書 13・14 章）。
+# Electron 版の ci.yml とは別に動かす。切り替えのリリースで Electron 版を消すまでは両方が要る。
+name: Rust
+
+on:
+  push:
+    branches:
+      - feat/rust-migration
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+  pull_request:
+    branches:
+      - main
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    # 既定の bash は pipefail なしで動くので、パイプの途中の失敗を見逃さないよう明示する。
+    shell: bash
+
+env:
+  CARGO_TERM_COLOR: always
+  # cargo-deny は配布物を版と sha256 で固定して取得する（ビルドに数分かかる cargo install を避けるため）。
+  CARGO_DENY_VERSION: 0.22.3
+  CARGO_DENY_SHA256: be9bf38764d7b87998a27cd1897e507161bd6ac18fca12609cb292b6853ba4c9
+
+jobs:
+  check:
+    name: Check (arm64)
+    # ランナーと Xcode の版は固定する。SDK の版で AppKit の見た目と挙動が変わるため。
+    # 上げるときは描画命令のテストと手動確認をやり直す。
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Select Xcode
+        run: |
+          sudo xcode-select -s /Applications/Xcode_27.2.app
+          xcrun --show-sdk-version
+
+      - name: Install Rust toolchain
+        # rust-toolchain.toml の版・部品・ターゲットを入れる。
+        run: rustup toolchain install
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Install cargo-deny
+        run: |
+          name="cargo-deny-${CARGO_DENY_VERSION}-aarch64-apple-darwin"
+          dir="$RUNNER_TEMP/cargo-deny"
+          mkdir -p "$dir"
+          curl -fsSL -o "$dir/$name.tar.gz" \
+            "https://github.com/EmbarkStudios/cargo-deny/releases/download/${CARGO_DENY_VERSION}/$name.tar.gz"
+          echo "${CARGO_DENY_SHA256}  $dir/$name.tar.gz" | shasum -a 256 -c -
+          tar -xzf "$dir/$name.tar.gz" -C "$dir"
+          echo "$dir/$name" >> "$GITHUB_PATH"
+
+      - name: Run checks
+        # 整形・clippy（2 つの構成）・テスト・doc・cargo-deny・移行の対応表。手元と同じスクリプトを使う。
+        run: scripts/check-rust.sh
+
+  test-x86_64:
+    name: Test (x86_64)
+    # 配布物の x86_64 のスライスで、テストを動かす。macos-15-intel は 2027 年 8 月まで使える。
+    # このイメージに Xcode 27 はないので、最も新しい Xcode 26.3 でビルドする（SDK の違いはテストの
+    # 結果に響かない。見た目の確認は arm64 の SDK で行う）。
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Select Xcode
+        run: |
+          sudo xcode-select -s /Applications/Xcode_26.3.app
+          xcrun --show-sdk-version
+
+      - name: Install Rust toolchain
+        run: rustup toolchain install
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Run tests
+        # 製品の構成と、台本（e2e-driver）を入れた構成の両方。feature の有無で使われるコードが変わるため。
+        run: |
+          cargo test --locked --workspace
+          cargo test --locked --workspace --all-features
+
+  package:
+    name: Sign, notarize and verify migration
+    needs: check
+    # 署名の秘密の値を使うので、このリポジトリの中のブランチからの実行に限る（フォークの PR には渡らない）。
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: xcode-27
+    timeout-minutes: 90
+    env:
+      # 直前の Electron 版。新しい版はこの版の designated requirement で検証でき、版番号はこれより大きくする。
+      ELECTRON_LAST_VERSION: 2026.10.1
+      # DMG のアイコンの配置は Finder の自動操作を使う。ランナーでは許可を出せないので飛ばす。
+      SNIPDIFF_DMG_LAYOUT: '0'
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Select Xcode
+        run: |
+          sudo xcode-select -s /Applications/Xcode_27.2.app
+          xcrun --show-sdk-version
+
+      - name: Install Rust toolchain
+        run: rustup toolchain install
+
+      - name: Import signing certificate
+        # Electron 版のリリースと同じ Developer ID の証明書を、この実行だけの一時のキーチェーンに入れる。
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          password="$(uuidgen)"
+          cert="$RUNNER_TEMP/cert.p12"
+          # electron-builder と同じく、CSC_LINK は p12 を base64 にした値として扱う。
+          printf '%s' "$CSC_LINK" | base64 --decode > "$cert"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$cert" -k "$keychain" -P "$CSC_KEY_PASSWORD" -T /usr/bin/codesign
+          rm -f "$cert"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" > /dev/null
+          # codesign が見つけられるよう、検索の一覧の先頭に足す（既定のキーチェーンは変えない）。
+          existing=()
+          while IFS= read -r line; do
+            line="${line#"${line%%[![:space:]]*}"}"
+            existing+=("${line//\"/}")
+          done < <(security list-keychains -d user)
+          security list-keychains -d user -s "$keychain" "${existing[@]}"
+          identity="$(security find-identity -v -p codesigning "$keychain" \
+            | awk -F'"' -v team="($APPLE_TEAM_ID)" '/Developer ID Application/ && index($2, team) { print $2; exit }')"
+          if [[ -z "$identity" ]]; then
+            echo "Team ID ${APPLE_TEAM_ID} の Developer ID Application の証明書が見つからない" >&2
+            exit 1
+          fi
+          echo "署名の ID: $identity"
+          echo "CODESIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
+          echo "SIGNING_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
+
+      - name: Create Sparkle test key
+        # 本番と同じ手順（Sparkle の generate_keys と sign_update）で、この実行だけの検証用の鍵を作る。
+        # 本番の鍵とは混ぜない（設計書 13 章）。
+        timeout-minutes: 5
+        run: |
+          scripts/fetch-sparkle.sh
+          source scripts/config.sh
+          account="snipdiff-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          "$SPARKLE_DIR/bin/generate_keys" --account "$account" > /dev/null
+          public_key="$("$SPARKLE_DIR/bin/generate_keys" --account "$account" -p)"
+          key_file="$RUNNER_TEMP/sparkle-ed-key"
+          "$SPARKLE_DIR/bin/generate_keys" --account "$account" -x "$key_file"
+          echo "SPARKLE_PUBLIC_ED_KEY=$public_key" >> "$GITHUB_ENV"
+          echo "SPARKLE_ED_KEY_FILE=$key_file" >> "$GITHUB_ENV"
+
+      - name: Build app
+        run: scripts/build-app.sh
+
+      - name: Sign, notarize and package
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_ID_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          scripts/sign-notarize.sh app
+          scripts/make-zip.sh
+          scripts/make-dmg.sh
+          scripts/sign-notarize.sh dmg
+          scripts/make-latest-mac-yml.sh
+          scripts/make-appcast.sh
+
+      - name: Get designated requirement of the last Electron release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          dir="$RUNNER_TEMP/electron"
+          zip="SnipDiff-${ELECTRON_LAST_VERSION}-universal-mac.zip"
+          gh release download "v${ELECTRON_LAST_VERSION}" -R "$GITHUB_REPOSITORY" -p "$zip" -D "$dir"
+          ditto -x -k "$dir/$zip" "$dir/app"
+          # 要件は標準出力、Executable= の行は標準エラーに出る。
+          codesign -d -r- "$dir/app/SnipDiff.app" 2> /dev/null > "$dir/old-dr.txt"
+          cat "$dir/old-dr.txt"
+
+      - name: Verify migration
+        run: |
+          source scripts/config.sh
+          scripts/verify-migration.sh \
+            --old-dr-file "$RUNNER_TEMP/electron/old-dr.txt" \
+            --prev-bundle-version "$ELECTRON_LAST_VERSION" \
+            | tee "$SNIPDIFF_OUT_DIR/verify-migration.txt"
+
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: migration-reports
+          # 署名した .app・zip・DMG は載せない（配布していない版の署名済みの実物を外に置かないため）。
+          path: |
+            target/package/latest-mac.yml
+            target/package/appcast.xml
+            target/package/verify-migration.txt
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Delete signing keychain
+        if: always()
+        run: |
+          if [[ -n "${SIGNING_KEYCHAIN:-}" ]]; then
+            security delete-keychain "$SIGNING_KEYCHAIN"
+          fi
