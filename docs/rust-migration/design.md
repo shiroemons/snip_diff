@@ -382,8 +382,9 @@ session のコマンドが改行コードと文字の大きさをどう変える
   - ウィンドウ: しまう（⌘M）、拡大／縮小、Before へ移動（⌥⌘1）/ After へ移動（⌥⌘2）/ 差分へ移動（⌥⌘3）、すべてを手前に移動。
     - 移る先のペインを畳んでいれば、元の高さに戻してから移る。
     - 差分へ移動は、差分ペインにいればそのまま、左右に並べているなら入力ペインと同じ側、それ以外は右へ移る。
-  - ヘルプ: キーボードショートカット一覧、このバージョンの変更点（段階 3 の初回案内と一緒に足す）。
+  - ヘルプ: キーボードショートカット一覧、このバージョンの変更点。
     - 一覧はメインメニューのキーから組み立てる。隠れた項目は、ファンクションキーと矢印キーのもの（⌥⌘↓ など）だけ載せる。サービスと、AppKit が足す音声入力・絵文字は載せない。
+    - 変更点は、10 章と 18 章で「リリースノートに書く」「変更点のヘルプに書く」とした項目を、新しくなったこと・変わったこと・なくなった機能に分けて載せる。初回のシートの「変更点を見る」からも開く。
   - Info.plist の CFBundleDevelopmentRegion は ja にし、CFBundleLocalizations に ja を書く。.lproj を持たないので、宣言しないと AppKit の文言（右クリックのメニュー・検索バーなど）と Sparkle の画面が英語になる。verify-migration.sh で確かめる。
 - 貼り付けて置換・クリア・入替は、何も変わらないときは選べない（取り消しに空の操作を積まないため）。貼り付けて置換は、クリップボードに文字列があるときだけ選べる。「貼り付けて置換」（⌃⌘V）は、さらに入力ペインにキーボードのフォーカスがあるときだけ選べる。クリアと入替は、どちらかの入力に文字があるときだけ選べる。判定には文字列の型の有無だけを見て、中身は読まない。
 - 変換中の文字があるときに全文を置き換える操作が来たら、先にインプットメソッドに変換を終えさせて今の文字のまま確定する（⌘ のキーは変換中でもメニューに先に届く。変換中の範囲を残すと、範囲が文書の外を指す）。
@@ -399,7 +400,11 @@ session のコマンドが改行コードと文字の大きさをどう変える
   - esc と ⌘W で閉じる。esc は、部品が受けなかったキーとしてウィンドウの keyDown: で受ける。cancelOperation: はテキストの入力のキー割り当てを通るときだけ届き、設定ウィンドウには文字を入れる部品がないため。
   - メインのウィンドウは ⌘W で閉じない。メニューに「閉じる」がなく、現行も macOS では置いていないため。
   - 起動を遅くしないよう、初めて開くときに作る。
+  - 「デフォルトに戻す…」は、戻すタブの名前を書いた確認を、設定ウィンドウのシートで出す。キャンセル（esc でも押せる）では何も変えない。戻すと、項目を 1 つ変えたときと同じく保存し、アプリと今のセッションに反映する。確かめる台本は `SNIPDIFF_E2E=reset`。
 - 初回起動（Electron 版からの移行時だけ）: 1 回だけ「新しい SnipDiff になりました」のシートを出す。変わったこと（ツールバー、設定は即時反映、更新の画面）と、なくなった機能（ミニマップ、単語補完、括弧の強調・自動で閉じる、複数カーソル、行の移動・複製、アクセントカラーの設定、構文の色つきのコピー）を数行で直接書き、詳しくはヘルプの「このバージョンの変更点」へ案内する。このシートを閉じるまで Sparkle の startUpdater を遅らせ、更新のダイアログと重ならないようにする（初回だけ。シートを開いたまま放置しても確認が止まらないよう、遅らせるのは最長 5 分）。
+  - ボタンは「OK」と「変更点を見る」。どちらで閉じても、閉じたことを記録する（13 章）。閉じずに終了したら、次の起動でもう一度出す。
+  - シートの間に設定ウィンドウを開くか「更新を確認…」を選んだら、そのときに Sparkle を始める。設定ウィンドウに、更新機能が使えるかを正しく出すため。
+  - 確かめる台本は `SNIPDIFF_E2E=welcome`。起動を重ねて場面を変えるので、`scripts/bench/welcome.sh` で回す。
 - About に、使っている crate（cargo-about で生成）と、移植したコード（Monaco の差分と Unicode の判定、jsdiff）、VS Code のテーマ、Sparkle、ハイライトの構文（two-face が bat から集めたもの。two-face の acknowledgement）、UCD（Unicode License）のライセンスの告知を載せる（MIT と BSD-3-Clause は配布物に告知が要る）。two-face はビルド時の依存なので、cargo-about でビルド時の依存を外さない。
 
 ## 10. 編集機能の扱い
@@ -499,6 +504,9 @@ session のコマンドが改行コードと文字の大きさをどう変える
 - 切り替えのリリースの直後に、(1) 配布中の Electron 版の実機から更新できること、(2) 本番の appcast と本番の鍵で、Rust 版が次の版に上がれることを確かめる。(2) の次の版は利用者にも届くので、版番号だけを上げた同じ内容のビルドにし、リリースノートにもそう書く。切り替えの後に出す最初の修正版で確かめる場合は、切り替えから 7 日以内に出す（本番の appcast の URL や鍵に誤りがあると、Rust 版に上がった全員が自動で更新できず、DMG を入れ直すことになるため、長く放置しない）。
 - (2) はできれば切り替えの前にも確かめる: 現行の最新リリース（Electron 版）に、Rust のベータ向けの appcast.xml を資産として足し、本番の SUFeedURL と本番の鍵を埋めた Rust のベータで、次のベータへ上がることを確かめる。electron-updater は appcast.xml を読まないので、Electron 版の利用者には影響がない（推測なので、段階 0 の別の試験として 1 度試す）。切り替えのリリースが latest になれば、この appcast.xml は置き換わる。(1) が失敗したら、そのリリースをプレリリースに変えて latest を直前の Electron 版に戻し（electron-updater はプレリリースを見ない）、直した版を出す。戻している間、すでに Rust 版に上がった利用者の Sparkle は appcast が見つからず静かに失敗するが、直した版を出すまでの間なので許容する。Electron 版に戻した利用者の Application Support からは許可リストの名前が消えているが、Electron 版が作り直すので害はない。この手順と注意を運用文書に書いておく。
 - 初回起動の順: (1) Electron 版の残り（Application Support/SnipDiff/Local State など）の有無で「Electron 版からの移行」を判定し、(2) 結果を UserDefaults に記録し、(3) 後始末をし（2 回目の起動でもう一度行い、その後に完了を UserDefaults に記録する）、(4) 移行なら案内のシートを出す。記録は config.json に入れない（Electron 版に戻したときの互換のため）。
+  - 記録のキーは 3 つ。MigrationFromElectron は移行した利用者かを表す。MigrationCleanups は後始末を終えた起動の数（2 で止める）、MigrationWelcomed は案内のシートを閉じたかを表す。MigrationFromElectron がなければ、記録のない最初の起動とみなす。
+  - 後始末の完了と案内を閉じたことは、どちらが先に起きても、もう一方の記録を消さないよう、起動の中で持つ記録を進めてから書く。
+  - 台本のビルド（e2e-driver）は、利用者の Application Support・Caches・UserDefaults に触らない。SNIPDIFF_E2E_CONFIG_DIR の置き場を Application Support に、その下の Caches を Caches に見立てる。記録は置き場の migration-record に書く。指定がなければ何もしない。
 - 後始末（移行後の 1 回目と 2 回目の起動で行い、2 回目の後に完了を記録する。Squirrel の更新の直後は、終了中の旧 Electron のプロセスが Local State などを書き直すことがあるため（推測）、2 回目で残りを消す。削除は冪等）: ~/Library/Application Support/SnipDiff がシンボリックリンクなら何もしない。そうでなければ、直下の次の名前を完全一致で削除する。Cache、Code Cache、GPUCache、DawnCache、DawnGraphiteCache、DawnWebGPUCache、GraphiteDawnCache、GPUPersistentCache、Local Storage、Session Storage、blob_storage、Cookies、Cookies-journal、DIPS、DIPS-wal、SharedStorage、Shared Dictionary、Trust Tokens、Trust Tokens-journal、Network Persistent State、Local State、Preferences、declarative_performance_observer.db、declarative_performance_observer.db-journal、DevToolsActivePort。~/Library/Caches/snipdiff-updater と ~/Library/Caches/com.snipdiff.app.ShipIt は 2 回目以降の起動で削除する。削除はバックグラウンドのスレッドで行い、起動の経路に入れない（ファイルの削除だけで AppKit には触らない。完了の記録だけをメインスレッドに戻して書く）。
   - symlink_metadata で確認し、シンボリックリンクは辿らずリンク自体だけ消す。失敗はログに残して続行する。config.json とほかのファイルには触らない。
   - ~/Library/Preferences/com.snipdiff.app.plist は消さない（Rust 版の UserDefaults の領域そのもの）。~/Library/HTTPStorages/com.snipdiff.app（Sparkle の通信が使う）と ~/Library/Saved Application State/com.snipdiff.app.savedState（ウィンドウの復元が使う）も、Rust 版が使うので消さない。
