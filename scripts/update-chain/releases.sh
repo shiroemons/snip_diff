@@ -40,7 +40,7 @@ case "${1:-}" in
             assets+=("$dir/appcast.xml")
         fi
         gh release create "v$version" -R "$TEST_REPO" --latest \
-            --title "$version（試験用）" \
+            --title "${version}（試験用）" \
             --notes "更新の連鎖の試験用のビルドです。本番の配布物ではありません。使わないでください。" \
             "${assets[@]}"
         # electron-updater と Sparkle が読む /releases/latest が、作ったリリースを指すまで待つ。
