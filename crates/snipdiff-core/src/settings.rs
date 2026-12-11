@@ -137,9 +137,12 @@ impl Settings {
         }
     }
 
-    /// そのタブの項目だけを既定値に戻す。`accentColor` と未使用のキー（`shortcuts` など）、未知のキーは
-    /// 書き換えない（設計書 11 章）。
-    pub fn reset(&mut self, scope: ResetScope) {
+    /// そのタブの項目だけを既定値に戻し、今のセッションにも同じ変更を及ぼすコマンドを返す。
+    /// `accentColor` と未使用のキー（`shortcuts` など）、未知のキーは書き換えない（設計書 11 章）。
+    ///
+    /// デフォルトタブは、項目を 1 つずつ変えたときと同じく今のセッションの既定値の項目を上書きする
+    /// （[`Settings::change`]）。一般と開発者向けの項目はセッションの項目ではないので、コマンドはない。
+    pub fn reset(&mut self, scope: ResetScope) -> Vec<Command> {
         let initial = Self::default();
         match scope {
             ResetScope::General => {
@@ -157,9 +160,11 @@ impl Settings {
                         options.insert(key.to_owned(), value);
                     }
                 }
+                return vec![Command::ApplyDefaults(self.session_defaults())];
             }
             ResetScope::Developer => self.dev_mode = initial.dev_mode,
         }
+        Vec::new()
     }
 
     /// `change` を設定に入れ、今のセッションにも同じ変更を及ぼすコマンドを返す（設計書 11 章）。
@@ -1265,6 +1270,40 @@ mod tests {
         );
         assert_eq!(written["clipboardHistorySize"], 5, "未使用のキーは戻さない");
         assert_eq!(written["extra"], "keep", "未知のキーは戻さない");
+    }
+
+    #[test]
+    fn resetting_the_defaults_tab_also_resets_the_current_session() {
+        let mut settings = Settings::default();
+        let mut session = Session::new(&settings.session_defaults());
+        for change in [
+            Change::FontSize(36),
+            Change::Compact(true),
+            Change::Language(Some(Language::JavaScript)),
+            Change::Eol(DefaultEol::Crlf),
+        ] {
+            change_both(&mut settings, &mut session, change);
+        }
+        // ツールバーで変えた今の比較だけの値も、既定値の項目なので戻る。
+        drop(session.apply(Command::SetWordWrap(true)));
+
+        for scope in [ResetScope::General, ResetScope::Developer] {
+            assert_eq!(
+                settings.reset(scope),
+                [],
+                "{scope:?} はセッションの項目ではない"
+            );
+        }
+        for command in settings.reset(ResetScope::Defaults) {
+            drop(session.apply(command));
+        }
+        assert_eq!(*session.options(), Options::default(), "今の比較の表示");
+        assert_eq!(session.language(), None, "今の比較の言語");
+        // 既定の Auto は、変えたときと同じく今の改行コードを変えない（テキストは LF で持つので、
+        // 検出し直せない）。
+        for side in [Side::Original, Side::Modified] {
+            assert_eq!(session.eol(side), Eol::Crlf, "{side:?} の改行コード");
+        }
     }
 
     /// 設定に `change` を入れ、返したコマンドを今のセッションに通す。
