@@ -102,8 +102,8 @@ if [ -z "${RUST_EXE:-}" ]; then
   RUST_EXE=$repo/target/release/SnipDiff
 fi
 [ -x "$RUST_EXE" ] || { echo "RUST_EXE が実行できない: $RUST_EXE" >&2; exit 1; }
-rust_app=$out/SnipDiffE2E.app
-rust_exe=$("$repo/scripts/bench/e2e-app.sh" "$RUST_EXE" "$rust_app") || exit 1
+rust_exe=$("$repo/scripts/bench/e2e-app.sh" "$RUST_EXE") || exit 1
+rust_app=${rust_exe%/Contents/MacOS/SnipDiff}
 
 # --- .app の大きさ ---
 if [ "$hidden" != 1 ] && [ "$size" = 1 ]; then

@@ -22,9 +22,10 @@ Rust 移行の候補（現行の Electron 版と、AppKit・GPUI・wry の試作
 | `run_all.sh` | 全候補を同じ条件で順に計る。`measure.sh` と Playwright を呼ぶ |
 | `gen-data.sh` | 2 万行の入力データ（`data/`）を作り直す |
 | `stage1.sh` | 段階 1 の判定の計測。Rust 版と Electron 版を同じ回に交互に測る |
-| `scenarios.sh` | 正しさを確かめる台本を、透明なウィンドウのモードですべて回す |
+| `scenarios.sh` | 正しさを確かめる台本を、透明なウィンドウのモードで回す。`SCENARIOS` で名前を選べる |
 | `welcome.sh` | 台本 `welcome` を、同じ置き場で起動を重ねて 4 つの場面で回す |
-| `e2e-app.sh` | 台本のビルドを、製品と同じアイコンの `.app` に包む |
+| `e2e-app.sh` | 台本のビルドを、製品と同じアイコンの `.app` に包む。`target/e2e/` に作って使い回す |
+| `e2e-lib.sh` | 上限の秒数で台本を止める関数と、Electron 版の残りを置く関数。ほかのスクリプトが読み込む |
 | `pw/playwright.config.ts` | Playwright の設定。`pw/*.bench.ts` を 1 並列で走らせる |
 | `pw/electron.bench.ts` | Electron 版の TTI・差分・編集・Compact の計測（初版） |
 | `pw/electron-uptodate.bench.ts` | 同（改訂版）。差分が最新の入力に一致するまでと、全面置換を測る |

@@ -19,32 +19,15 @@ exe=${1:-$repo/target/release/SnipDiff}
 data=$repo/scripts/bench/data
 work=$(mktemp -d "${TMPDIR:-/tmp}/snipdiff-welcome.XXXXXX")
 # Dock に製品と同じアイコンを出すため、.app に包んで起動する。
-exe=$("$repo/scripts/bench/e2e-app.sh" "$exe" "$work/SnipDiffE2E.app") || exit 1
+exe=$("$repo/scripts/bench/e2e-app.sh" "$exe") || exit 1
 failed=0
-
-# Electron 版の残り（一覧の一部）と、Electron 版の更新の残りを置く
-plant_leftovers() {
-  mkdir -p "$1/Cache" "$1/GPUCache"
-  printf 'x' > "$1/Local State"
-  printf 'x' > "$1/Cache/data_0"
-  plant_caches "$1"
-}
-
-plant_caches() {
-  mkdir -p "$1/Caches/snipdiff-updater" "$1/Caches/com.snipdiff.app.ShipIt"
-}
-
-# 後始末で消してはいけない、利用者のファイル
-plant_user_files() {
-  mkdir -p "$1"
-  printf '{}' > "$1/config.json"
-  printf 'keep' > "$1/keep.txt"
-}
+# shellcheck source=scripts/bench/e2e-lib.sh
+. "$repo/scripts/bench/e2e-lib.sh"
 
 run() {
   local name=$1 expect=$2 dir=$3 rc=0 result
   shift 3
-  env SNIPDIFF_E2E_HIDDEN=1 SNIPDIFF_E2E=welcome SNIPDIFF_WELCOME_EXPECT="$expect" \
+  run_limited "${SCENARIO_LIMIT:-180}" env SNIPDIFF_E2E_HIDDEN=1 SNIPDIFF_E2E=welcome SNIPDIFF_WELCOME_EXPECT="$expect" \
     SNIPDIFF_E2E_CONFIG_DIR="$dir" \
     SNIPDIFF_BENCH_LEFT="$data/gaps-left.txt" SNIPDIFF_BENCH_RIGHT="$data/gaps-right.txt" \
     "$@" "$exe" > "$work/$name.log" 2>&1 || rc=$?
