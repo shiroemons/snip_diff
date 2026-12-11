@@ -942,6 +942,87 @@ mod tests {
     }
 
     #[test]
+    fn reads_every_item_the_app_uses() {
+        let dir = TempDir::new("settings-every-item");
+        write_config(
+            &dir,
+            br#"{"theme": "light", "defaultOptions": {"ignoreWhitespace": true, "viewMode": "unified", "compactMode": true, "wordWrap": true, "tabSize": 8, "fontSize": 36, "insertSpaces": false, "hideUnchangedRegions": true, "renderWhitespace": "trailing", "renderControlCharacters": false, "unicodeHighlight": {"invisibleCharacters": false, "ambiguousCharacters": false, "nonBasicASCII": true, "includeComments": false, "includeStrings": false}}, "defaultLanguage": "rust", "defaultEOL": "CRLF", "autoUpdate": false, "devMode": true}"#,
+        );
+        let (settings, status) = load(dir.path());
+        assert_matches!(status, LoadStatus::Read { invalid_keys } if invalid_keys.is_empty());
+        let expected = Options {
+            ignore_whitespace: true,
+            view_mode: ViewMode::Unified,
+            compact: true,
+            word_wrap: true,
+            tab_size: 8,
+            font_size: 36,
+            insert_spaces: false,
+            hide_unchanged_regions: true,
+            render_whitespace: RenderWhitespace::Trailing,
+            render_control_characters: false,
+            unicode_highlight: UnicodeHighlight {
+                invisible_characters: false,
+                ambiguous_characters: false,
+                non_basic_ascii: true,
+                include_comments: false,
+                include_strings: false,
+            },
+        };
+        assert_eq!(settings.options, expected, "defaultOptions の全項目");
+        assert_eq!(settings.theme, Theme::Light, "theme");
+        assert_eq!(
+            settings.default_language,
+            Some(Language::Rust),
+            "defaultLanguage"
+        );
+        assert_eq!(settings.default_eol, DefaultEol::Crlf, "defaultEOL");
+        assert!(!settings.auto_update, "autoUpdate");
+        assert!(settings.dev_mode, "devMode");
+    }
+
+    #[test]
+    fn missing_items_take_the_defaults() {
+        let dir = TempDir::new("settings-missing-items");
+        write_config(&dir, br#"{"theme": "dark"}"#);
+        let (settings, status) = load(dir.path());
+        assert_matches!(
+            status,
+            LoadStatus::Read { invalid_keys } if invalid_keys.is_empty(),
+            "ない項目は不正ではない"
+        );
+        let defaults = Settings::default();
+        assert_eq!(settings.theme, Theme::Dark, "ある項目は読む");
+        assert_eq!(settings.options, defaults.options, "defaultOptions");
+        assert_eq!(settings.default_language, None, "defaultLanguage");
+        assert_eq!(settings.default_eol, DefaultEol::Auto, "defaultEOL");
+        assert!(settings.auto_update, "autoUpdate");
+        assert!(!settings.dev_mode, "devMode がなければ false");
+    }
+
+    #[test]
+    fn reads_and_writes_every_theme() {
+        let dir = TempDir::new("settings-theme");
+        for (id, theme) in [
+            ("auto", Theme::Auto),
+            ("light", Theme::Light),
+            ("dark", Theme::Dark),
+        ] {
+            write_config(&dir, format!(r#"{{"theme": "{id}"}}"#).as_bytes());
+            let (settings, status) = load(dir.path());
+            assert_matches!(
+                status,
+                LoadStatus::Read { invalid_keys } if invalid_keys.is_empty(),
+                "{id} は正しい値"
+            );
+            assert_eq!(settings.theme, theme, "{id}");
+            let written: Map<String, Value> =
+                serde_json::from_str(&settings.to_json()).expect("書いた JSON を読める");
+            assert_eq!(written["theme"], id, "読んだ ID のまま書く");
+        }
+    }
+
+    #[test]
     fn reads_and_writes_every_language_of_the_current_app() {
         // 現行の言語の一覧（app/shared/constants.ts の SUPPORTED_LANGUAGES）の ID。
         let current_ids = [
