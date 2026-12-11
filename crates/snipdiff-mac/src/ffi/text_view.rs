@@ -11,6 +11,7 @@
 //!   枠の元（検出の結果と、表示中のテキストとの位置の対応）は、ウィンドウが渡してビューが持つ。
 
 use std::cell::{Cell, RefCell};
+use std::ops::Range;
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
@@ -312,10 +313,38 @@ impl SnipTextView {
         });
     }
 
-    /// 枠を描く文字を差し替え、見えている範囲を描き直す。
+    /// 枠を描く文字を差し替える。見えている範囲の枠が変わるときだけ、見えている範囲を描き直す。
+    /// 検出の結果は打鍵ごとに届くが、枠のない文書や枠の動かない編集では何も変わらず、毎回描き直すと
+    /// 打鍵の描画が延びる（変わらなかったペインまで全体を描き直していた）。
     pub(crate) fn set_unicode_marks(&self, marks: Option<PaneMarks>) {
+        let visible = self.visible_chars();
+        let shown = |marks: Option<&PaneMarks>| {
+            marks.map_or_else(Vec::new, |marks| marks.in_range(visible.clone()))
+        };
+        let before = shown(self.ivars().unicode.borrow().as_ref());
+        let after = shown(marks.as_ref());
         self.ivars().unicode.replace(marks);
-        self.setNeedsDisplayInRect(self.visibleRect());
+        if before != after {
+            self.setNeedsDisplayInRect(self.visibleRect());
+        }
+    }
+
+    /// 見えている範囲の文字。まだレイアウトしていない所は描かれていないので、レイアウトを足さずに引く
+    /// （その所は、レイアウトして描くときに新しい枠を読む）。
+    fn visible_chars(&self) -> Range<usize> {
+        self.with_layout(|layout, container| {
+            let origin = self.textContainerOrigin();
+            let visible = self.visibleRect();
+            let rect = NSRect::new(
+                NSPoint::new(visible.origin.x - origin.x, visible.origin.y - origin.y),
+                visible.size,
+            );
+            let glyphs = layout
+                .glyphRangeForBoundingRectWithoutAdditionalLayout_inTextContainer(rect, container);
+            let chars = super::diff_layout::char_range_for_glyphs(layout, glyphs);
+            chars.location..chars.end()
+        })
+        .unwrap_or(0..0)
     }
 
     /// 表示中のテキストに編集が 1 つ加わった（`EditWindow::record` と同じ引数）。描き直しは、
@@ -328,7 +357,7 @@ impl SnipTextView {
 
     /// 全文で枠を描く文字の範囲と、その文字。枠の元がなければ `None`。
     #[cfg(feature = "e2e-driver")]
-    pub(crate) fn unicode_mark_ranges(&self) -> Option<Vec<(std::ops::Range<usize>, u32)>> {
+    pub(crate) fn unicode_mark_ranges(&self) -> Option<Vec<(Range<usize>, u32)>> {
         let length = self.string().length();
         self.ivars().unicode.borrow().as_ref().map(|marks| {
             marks
