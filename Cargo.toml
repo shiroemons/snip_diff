@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/snipdiff-core", "crates/snipdiff-mac"]
+# 依存の写し（下の [patch.crates-io]）。ワークスペースの lint や検査の対象にしない。
+exclude = ["third_party/syntect"]
 
 [workspace.package]
 edition = "2024"
@@ -112,6 +114,12 @@ opt-level = 3
 
 [profile.dev.package.syntect]
 opt-level = 3
+
+# syntect は、fancy-regex 0.20 に上げた写しを使う。0.16 は `\b` の後ろの候補の並びを候補ごとに
+# 別の正規表現にするので、PHP や TypeScript の構文でメモリと時間が大きく増える（設計書 7 章）。
+# 変えた箇所と、写しを消す条件は third_party/syntect/Cargo.toml の頭に書いた。
+[patch.crates-io]
+syntect = { path = "third_party/syntect" }
 
 # 配布用。fat LTO はビルドが遅いので dist だけに付ける。
 # panic = "abort" は入れない。入れると AppKit の踏み台とワーカーの catch_unwind が効かなくなる。
