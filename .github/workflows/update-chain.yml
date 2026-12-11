@@ -1,0 +1,163 @@
+# 更新の連鎖の試験（設計書 13 章・計画書の段階 0）。
+# 直前の Electron 版 → Squirrel で Rust 版の 1 つ目 → Sparkle で Rust 版の 2 つ目、と利用者と同じ操作で上げる。
+# 配信先だけを検証用の公開リポジトリ（shiroemons/snipdiff-update-test）に向けた、本番と同じ証明書のビルドで試す。
+# ランナーは毎回まっさらな VM なので、設計書が求める「新しい macOS のユーザーか VM で試す」を満たす。
+name: Update chain
+
+on:
+  # 更新に関わるファイルを変えたときだけ動かす（ビルドが重く、検証用リポジトリのリリースを作り直すため）。
+  push:
+    branches:
+      - feat/rust-migration
+    paths:
+      - '.github/workflows/update-chain.yml'
+      - 'scripts/update-chain/**'
+      - 'scripts/ci/**'
+      - 'scripts/config.sh'
+      - 'scripts/build-app.sh'
+      - 'scripts/fetch-sparkle.sh'
+      - 'scripts/sign-notarize.sh'
+      - 'scripts/make-*.sh'
+      - 'packaging/**'
+      - 'crates/snipdiff-mac/src/updater.rs'
+      - 'crates/snipdiff-mac/src/ffi/sparkle.rs'
+      - 'crates/snipdiff-mac/src/migration.rs'
+      - 'crates/snipdiff-core/src/cleanup.rs'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# 検証用リポジトリのリリースを共有するので、同時に 1 つだけ動かす。途中で止めると後片付けが漏れるので、
+# 新しい実行は前の実行の終わりを待つ。
+concurrency:
+  group: update-chain
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  TEST_REPO: shiroemons/snipdiff-update-test
+  ELECTRON_LAST_VERSION: 2026.10.1
+  RUST_V1: 2026.10.100
+  RUST_V2: 2026.10.101
+  UPDATE_CHAIN_OUT: ${{ github.workspace }}/target/chain/report
+
+jobs:
+  chain:
+    name: Electron to Rust to Rust
+    # 署名の秘密の値を使うので、このリポジトリの中からの実行に限る。
+    if: github.repository == 'shiroemons/snip_diff'
+    runs-on: xcode-27
+    timeout-minutes: 150
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Checkout the last Electron release
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: v${{ env.ELECTRON_LAST_VERSION }}
+          path: electron-last
+          persist-credentials: false
+
+      - name: Select Xcode
+        run: |
+          sudo xcode-select -s /Applications/Xcode_27.2.app
+          xcrun --show-sdk-version
+
+      - name: Install Rust toolchain
+        run: rustup toolchain install
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: electron-last/.node-version
+          cache: npm
+          cache-dependency-path: electron-last/package-lock.json
+
+      - name: Import signing certificate
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: scripts/ci/import-signing-certificate.sh
+
+      - name: Create Sparkle test key
+        timeout-minutes: 5
+        run: scripts/ci/create-sparkle-test-key.sh
+
+      - name: Reset test releases
+        env:
+          GH_TOKEN: ${{ secrets.UPDATE_TEST_TOKEN }}
+        run: scripts/update-chain/releases.sh reset
+
+      - name: Build Electron app for the test
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+        run: scripts/update-chain/build.sh electron electron-last
+
+      - name: Compare with the shipped Electron app
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          dir="$RUNNER_TEMP/shipped"
+          zip="SnipDiff-${ELECTRON_LAST_VERSION}-universal-mac.zip"
+          gh release download "v${ELECTRON_LAST_VERSION}" -R "$GITHUB_REPOSITORY" -p "$zip" -D "$dir"
+          ditto -x -k "$dir/$zip" "$dir/app"
+          scripts/update-chain/compare-electron.sh electron-last/release/mac-universal/SnipDiff.app "$dir/app/SnipDiff.app"
+
+      - name: Build Rust apps for the test
+        run: |
+          scripts/update-chain/build.sh rust "$RUST_V1"
+          scripts/update-chain/build.sh rust "$RUST_V2"
+
+      - name: Publish the first Rust release
+        env:
+          GH_TOKEN: ${{ secrets.UPDATE_TEST_TOKEN }}
+        run: scripts/update-chain/releases.sh publish "$RUST_V1"
+
+      - name: Update from Electron to Rust (Squirrel)
+        timeout-minutes: 20
+        run: scripts/update-chain/squirrel-update.sh electron-last
+
+      - name: Publish the second Rust release with appcast
+        env:
+          GH_TOKEN: ${{ secrets.UPDATE_TEST_TOKEN }}
+        run: scripts/update-chain/releases.sh publish "$RUST_V2" --with-appcast
+
+      - name: Update from Rust to Rust (Sparkle)
+        timeout-minutes: 20
+        run: scripts/update-chain/sparkle-update.sh
+
+      - name: Collect logs
+        if: always()
+        run: scripts/update-chain/collect-logs.sh
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: update-chain-report
+          path: target/chain/report
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Remove test releases
+        # 試験用のビルドを公開したままにしない（設計書 13 章）。
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.UPDATE_TEST_TOKEN }}
+        run: scripts/update-chain/releases.sh reset
+
+      - name: Delete signing keychain
+        if: always()
+        run: |
+          if [[ -n "${SIGNING_KEYCHAIN:-}" ]]; then
+            security delete-keychain "$SIGNING_KEYCHAIN"
+          fi
