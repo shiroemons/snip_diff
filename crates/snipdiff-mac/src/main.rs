@@ -23,13 +23,16 @@ mod gutter;
 mod highlight;
 mod input;
 mod large_paste;
+mod migration;
 mod overview;
 mod preferences;
 mod settings_store;
 mod shortcuts;
+mod text_panel;
 mod text_style;
 mod unicode;
 mod updater;
+mod whats_new;
 mod window;
 
 use std::time::Instant;

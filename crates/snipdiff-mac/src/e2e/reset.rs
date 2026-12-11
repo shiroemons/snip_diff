@@ -14,7 +14,7 @@ use objc2::Message as _;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::sel;
-use objc2_app_kit::{NSButton, NSTextField, NSView};
+use objc2_app_kit::{NSButton, NSTextField, NSView, NSWindow};
 use objc2_foundation::MainThreadMarker;
 use snipdiff_core::highlight::Language;
 use snipdiff_core::session::{Command, Options};
@@ -219,15 +219,18 @@ fn perform(controller: &WindowController, action: Action) -> Result<(), String> 
                 return Err(format!("{scope:?} の「デフォルトに戻す…」の受け手がない"));
             }
         }
-        Action::Answer(title) => ffi::controls::click(&*sheet_button(title)?),
+        Action::Answer(title) => {
+            let window = preferences_window()?;
+            ffi::controls::click(&*sheet_button(&window, title)?);
+        }
         Action::Wait => {}
     }
     Ok(())
 }
 
-/// 設定ウィンドウに付いている確認のシートの、名前が `title` のボタン。
-fn sheet_button(title: &str) -> Result<Retained<NSButton>, String> {
-    let content = sheet_content()?;
+/// `window` に付いているシートの、名前が `title` のボタン。
+pub(super) fn sheet_button(window: &NSWindow, title: &str) -> Result<Retained<NSButton>, String> {
+    let content = sheet_content(window)?;
     let mut found = None;
     visit(&content, &mut |view| {
         let object: &AnyObject = view;
@@ -237,15 +240,28 @@ fn sheet_button(title: &str) -> Result<Retained<NSButton>, String> {
             found = Some(button.retain());
         }
     });
-    found.ok_or_else(|| format!("確認のシートに「{title}」のボタンがない"))
+    found.ok_or_else(|| format!("シートに「{title}」のボタンがない"))
 }
 
-fn sheet_content() -> Result<Retained<NSView>, String> {
-    preferences_window()?
+/// `window` に付いているシートの、文の欄の文字列。
+pub(super) fn sheet_texts(window: &NSWindow) -> Result<Vec<String>, String> {
+    let content = sheet_content(window)?;
+    let mut texts = Vec::new();
+    visit(&content, &mut |view| {
+        let object: &AnyObject = view;
+        if let Some(field) = object.downcast_ref::<NSTextField>() {
+            texts.push(field.stringValue().to_string());
+        }
+    });
+    Ok(texts)
+}
+
+fn sheet_content(window: &NSWindow) -> Result<Retained<NSView>, String> {
+    window
         .attachedSheet()
-        .ok_or("確認のシートが出ていない")?
+        .ok_or("シートが出ていない")?
         .contentView()
-        .ok_or_else(|| "確認のシートに中身がない".to_owned())
+        .ok_or_else(|| "シートに中身がない".to_owned())
 }
 
 /// `view` とその子孫を順に `each` に渡す。
@@ -259,19 +275,13 @@ fn visit(view: &NSView, each: &mut impl FnMut(&NSView)) {
 /// 確認のシートが出ていて、文に戻すタブの名前 `tab` があり、2 つのボタンがそろっているか。
 /// キャンセルは esc でも押せる。
 fn expect_sheet(tab: &str) -> Result<(), String> {
-    let content = sheet_content()?;
-    let mut texts = Vec::new();
-    visit(&content, &mut |view| {
-        let object: &AnyObject = view;
-        if let Some(field) = object.downcast_ref::<NSTextField>() {
-            texts.push(field.stringValue().to_string());
-        }
-    });
+    let window = preferences_window()?;
+    let texts = sheet_texts(&window)?;
     if !texts.iter().any(|text| text.contains(tab)) {
         return Err(format!("確認の文に {tab} がない: {texts:?}"));
     }
-    sheet_button(PROCEED)?;
-    let cancel = sheet_button(CANCEL)?.keyEquivalent().to_string();
+    sheet_button(&window, PROCEED)?;
+    let cancel = sheet_button(&window, CANCEL)?.keyEquivalent().to_string();
     expect_setting(cancel == "\u{1b}", "キャンセルの esc")
 }
 

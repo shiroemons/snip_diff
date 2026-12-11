@@ -52,6 +52,7 @@ features = [
     "NSRunLoop",
     "NSString",
     "NSUndoManager",
+    "NSUserDefaults",
     "NSValue",
 ]
 

@@ -1,9 +1,10 @@
 //! アプリの起動と、ウィンドウ・メニューの組み立て。
 
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
+use dispatch2::DispatchQueue;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject, Sel};
 use objc2::{MainThreadOnly as _, sel};
@@ -21,10 +22,12 @@ use snipdiff_core::view::{Direction, Side};
 use crate::chrome::{self, THEMES};
 use crate::ffi;
 use crate::ffi::sparkle::Updater;
+use crate::migration;
 use crate::preferences::{self, Preferences};
 use crate::settings_store::SettingsStore;
 use crate::shortcuts;
 use crate::updater;
+use crate::whats_new;
 use crate::window::{FocusTarget, PanelLayout, WindowController};
 
 /// `AppDelegate` が持つ状態。踏み台（`ffi/app_delegate.rs`）から渡される。
@@ -33,6 +36,8 @@ pub(crate) struct AppState {
     window: OnceCell<Rc<WindowController>>,
     /// アプリの終了まで持つ。drop すると更新のスケジュールが止まる。
     updater: OnceCell<Updater>,
+    /// Sparkle を始めようとしたか。読み込めなかったときも真にし、やり直さない。
+    updater_started: Cell<bool>,
     /// 設定（config.json）。テーマ・既定値・自動更新の正本（設計書 2.2 節）。テーマは表示メニュー・
     /// ツールバー・設定ウィンドウのどれからも変わるので、アプリが持つ。
     settings: RefCell<Settings>,
@@ -48,6 +53,7 @@ impl AppState {
             started,
             window: OnceCell::new(),
             updater: OnceCell::new(),
+            updater_started: Cell::new(false),
             settings: RefCell::new(Settings::default()),
             store: OnceCell::new(),
             preferences: OnceCell::new(),
@@ -130,16 +136,71 @@ pub(crate) fn first_frame_committed(state: &AppState, mtm: MainThreadMarker) {
     if std::env::var_os("SNIPDIFF_PRINT_READY").is_some() {
         crate::diag::metric("READY_MS", state.started.elapsed().as_secs_f64() * 1000.0);
     }
-    let automatically_checks = state.settings.borrow().auto_update;
-    if let Some(started_updater) = updater::start_after_first_frame(mtm, automatically_checks)
-        && state.updater.set(started_updater).is_err()
-    {
-        // 最初のフレームの通知は 1 回しか来ないので、ここには来ない。
-        crate::diag::log!("更新の確認を 2 回始めようとした");
+    // Electron 版から更新した最初の起動は、案内のシートを閉じるまで Sparkle を始めない。更新の
+    // ダイアログとシートが重ならないようにするため（設計書 9 章）。
+    let welcoming = state.window.get().is_some_and(|window| {
+        migration::on_launch(mtm, window.window(), move || start_updater_on_main(mtm))
+    });
+    if welcoming {
+        start_updater_later(updater_deferral());
+    } else {
+        start_updater(state, mtm);
     }
     cfg_select! {
         feature = "e2e-driver" => { crate::e2e::start(mtm); }
         _ => {}
+    }
+}
+
+/// Sparkle を始める。何度呼んでも始めるのは 1 回だけ。
+fn start_updater(state: &AppState, mtm: MainThreadMarker) {
+    if state.updater_started.replace(true) {
+        return;
+    }
+    let automatically_checks = state.settings.borrow().auto_update;
+    if let Some(started_updater) = updater::start_after_first_frame(mtm, automatically_checks)
+        && state.updater.set(started_updater).is_err()
+    {
+        // updater_started で 1 回に絞っているので、ここには来ない。
+        crate::diag::log!("更新の確認を 2 回始めようとした");
+    }
+}
+
+/// 案内のシートを開いたまま放っておかれても、更新の確認が止まったままにならないよう、Sparkle を
+/// 遅らせるのは 5 分までにする（設計書 9 章）。
+fn updater_deferral() -> Duration {
+    const DEFERRAL: Duration = Duration::from_mins(5);
+    cfg_select! {
+        feature = "e2e-driver" => {
+            std::env::var("SNIPDIFF_E2E_UPDATER_DEFERRAL_MS")
+                .ok()
+                .and_then(|ms| ms.parse().ok())
+                .map_or(DEFERRAL, Duration::from_millis)
+        }
+        _ => { DEFERRAL }
+    }
+}
+
+fn start_updater_later(delay: Duration) {
+    let Ok(when) = dispatch2::DispatchTime::try_from(delay) else {
+        return;
+    };
+    let scheduled = DispatchQueue::main().after(when, || {
+        ffi::guarded("更新の確認の開始", || {
+            if let Some(mtm) = MainThreadMarker::new() {
+                start_updater_on_main(mtm);
+            }
+        });
+    });
+    if let Err(error) = scheduled {
+        crate::diag::log!("更新の確認の開始を予約できなかった: {error:?}");
+    }
+}
+
+/// アクションの外（シートを閉じたときや、予約した時刻）から Sparkle を始める。
+fn start_updater_on_main(mtm: MainThreadMarker) {
+    if ffi::app_delegate::with_state(mtm, |state| start_updater(state, mtm)).is_none() {
+        crate::diag::log!("更新の確認を始める前に、アプリの状態を取り出せなかった");
     }
 }
 
@@ -156,8 +217,7 @@ fn activate(mtm: MainThreadMarker) {
     }
 }
 
-/// メインメニュー（設計書 9 章）。設定…（⌘,）は段階 3 の設定ウィンドウ、ヘルプの「このバージョンの
-/// 変更点」は段階 3 の初回案内と一緒に足す。
+/// メインメニュー（設計書 9 章）。
 fn build_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
     let main_menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str(""));
     let app = NSApplication::sharedApplication(mtm);
@@ -332,6 +392,12 @@ fn help_menu(mtm: MainThreadMarker, app: &NSApplication) -> Retained<NSMenu> {
         sel!(showShortcuts:),
         "",
     ));
+    help_menu.addItem(&menu_item(
+        mtm,
+        "このバージョンの変更点",
+        sel!(showWhatsNew:),
+        "",
+    ));
     // AppKit がメニューの項目の検索欄を足す。
     app.setHelpMenu(Some(&help_menu));
     help_menu
@@ -367,8 +433,9 @@ pub(crate) fn focus_pane(state: &AppState, tag: isize) {
     }
 }
 
-/// SnipDiff > 更新を確認…。
-pub(crate) fn check_for_updates(state: &AppState) {
+/// SnipDiff > 更新を確認…。案内のシートの間（Sparkle をまだ始めていない）に選んだら、ここで始める。
+pub(crate) fn check_for_updates(state: &AppState, mtm: MainThreadMarker) {
+    start_updater(state, mtm);
     if let Some(updater) = state.updater.get() {
         updater.check_now();
     }
@@ -377,6 +444,11 @@ pub(crate) fn check_for_updates(state: &AppState) {
 /// ヘルプ > キーボードショートカット一覧。
 pub(crate) fn show_shortcuts(mtm: MainThreadMarker) {
     shortcuts::show(mtm);
+}
+
+/// ヘルプ > このバージョンの変更点。
+pub(crate) fn show_whats_new(mtm: MainThreadMarker) {
+    whats_new::show(mtm);
 }
 
 /// 表示の形の項目（タグの順）。キーは現行と同じ ⌘1 / ⌘2。
@@ -638,6 +710,8 @@ pub(crate) fn theme_checked(state: &AppState, tag: isize) -> bool {
 
 /// SnipDiff > 設定…（⌘,）。
 pub(crate) fn show_preferences(state: &AppState, mtm: MainThreadMarker) {
+    // 案内のシートの間に開いても、更新機能が使えるかを正しく出せるよう、先に Sparkle を始める。
+    start_updater(state, mtm);
     let preferences = state.preferences.get_or_init(|| {
         let preferences = Preferences::new(mtm, state.updater.get().is_some());
         // 台本の透明なモードでは、設定ウィンドウも利用者の画面に出さない。
@@ -767,6 +841,11 @@ impl AppState {
     pub(crate) fn updater_available(&self) -> bool {
         self.updater.get().is_some()
     }
+
+    /// Sparkle を始めようとしたか（台本用）。
+    pub(crate) fn updater_started(&self) -> bool {
+        self.updater_started.get()
+    }
 }
 
 /// 終了の直前。まだ書いていない設定の変更を書く。
@@ -798,7 +877,8 @@ pub(crate) fn swap_inputs(state: &AppState) {
 /// 変更があるときだけ選べる。文字の大きさは、変わらないとき（端の大きさ・標準のとき）は選べない。
 pub(crate) fn item_enabled(state: &AppState, action: Sel) -> bool {
     if action == sel!(checkForUpdates:) {
-        return state.updater.get().is_some_and(Updater::can_check);
+        // まだ始めていなければ、選んだときに始める。
+        return !state.updater_started.get() || state.updater.get().is_some_and(Updater::can_check);
     }
     let Some(window) = state.window.get() else {
         return false;

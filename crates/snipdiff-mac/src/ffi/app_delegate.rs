@@ -315,7 +315,7 @@ define_class!(
         #[unsafe(method(checkForUpdates:))]
         fn check_for_updates(&self, _sender: Option<&AnyObject>) {
             guarded("checkForUpdates:", || {
-                app::check_for_updates(self.ivars());
+                app::check_for_updates(self.ivars(), self.mtm());
             });
         }
 
@@ -365,6 +365,14 @@ define_class!(
         fn show_shortcuts(&self, _sender: Option<&AnyObject>) {
             guarded("showShortcuts:", || {
                 app::show_shortcuts(self.mtm());
+            });
+        }
+
+        // SAFETY: 上のとおり。
+        #[unsafe(method(showWhatsNew:))]
+        fn show_whats_new(&self, _sender: Option<&AnyObject>) {
+            guarded("showWhatsNew:", || {
+                app::show_whats_new(self.mtm());
             });
         }
 

@@ -76,7 +76,7 @@ fn write(writer: &Writer) {
 }
 
 /// 設定ファイルの置き場。Electron 版（electron-store）と同じ `~/Library/Application Support/SnipDiff`。
-fn config_dir() -> Option<PathBuf> {
+pub(crate) fn config_dir() -> Option<PathBuf> {
     cfg_select! {
         feature = "e2e-driver" => {
             // 台本と計測は、利用者の設定に左右されず、利用者の設定を書き換えないよう、指定した置き場

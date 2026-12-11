@@ -31,7 +31,9 @@
 //! | `SNIPDIFF_E2E=settings` | 設定ウィンドウと設定ファイルを確かめる。`SNIPDIFF_E2E_CONFIG_DIR` に設定ファイルの置き場を渡す。起動時に読んだ設定（テーマ・既定値・改行コード）で始まるかを見る（空の置き場なら既定値。設定ファイルを置いた置き場でも回す）。SnipDiff > 設定… で開き、タブと「今すぐ確認」の状態、開いただけでは書かないことを見る。部品を選んだときと同じく値を変えてアクションをレスポンダーチェーンに送り、テーマ・文字の大きさ（36 を選び、⌘- の後の ⌘0 で選んだ大きさに戻るか）・言語・改行コード（Auto で変えないか）・インデント・空白文字の表示・比較の方式・Compact が今のセッションに、自動更新と開発者モードがアプリの設定に反映されるかを見る。待ちの後に設定ファイルを読み直して同じ内容か、表示 > テーマ で変えた値が設定ウィンドウに写るか、esc と ⌘W で閉じるか（メインのウィンドウは ⌘W で閉じない）、変えた直後に終了時の書き出しを呼ぶと書くかを見る。どの手の後も、設定ウィンドウの表示が設定と合うかを見る。手ごとに 1 か 0 を出し（`SETTINGS_*`）、全部が 1 なら `SETTINGS_SCENARIO=1` を出して終了する |
 //! | `SNIPDIFF_E2E=status` | ステータスバーの表示の設定と差分ペインの空白の印を確かめる。両側を名前のないペーストボードから置き換え（単語の間の 1 個のスペース・連続する 2 個・行末の 1 個・行頭のタブ）、文字の大きさ・インデントの方式と幅・空白文字の表示（5 種）のポップアップで、部品を選んだときと同じく値を変えてアクションをレスポンダーチェーンに送る。session の値とポップアップの選択がそろうか（⌘+ で変えた大きさも写るか）、差分ペインがその設定で描くかを、見えている範囲を描かせて空白の印を数えて見る（選択範囲だけのモードでは、選んだ後の描き直しで印が出るかも見る）。設定ボタンで設定ウィンドウが開くか、ここで変えた値が設定に入らないか、ウィンドウを最小の大きさにしたときに部品が重ならないか（統計が長いときは状態の文字の末尾を省くか）を見る。手ごとに 1 か 0 を出し（`STATUS_*`）、全部が 1 なら `STATUS_SCENARIO=1` を出して終了する |
 //! | `SNIPDIFF_E2E=reset` | 設定ウィンドウの「デフォルトに戻す…」と確認のシートを確かめる。`SNIPDIFF_E2E_CONFIG_DIR` に空の置き場を渡す。3 つのタブの項目（テーマ・自動確認・文字の大きさ・Compact・言語・開発者モード）と今の比較の折り返しを既定値から変え、タブごとのボタンのアクションをレスポンダーチェーンに送る。戻すタブの名前を書いた確認のシートが出るか（キャンセルに esc が付くか）、キャンセルで何も変えないか、「デフォルトに戻す」でそのタブの項目だけが既定値になるかを見る。一般はアプリの外観とツールバーのテーマ、デフォルトは今の比較の表示・言語・文字の大きさにも反映するかを見る。待ちの後に設定ファイルを読み直して同じ内容かを見る。手ごとに 1 か 0 を出し（`RESET_*`）、全部が 1 なら `RESET_SCENARIO=1` を出して終了する |
+//! | `SNIPDIFF_E2E=welcome` | Electron 版から更新した起動の後始末と案内のシートを確かめる。`SNIPDIFF_E2E_CONFIG_DIR` の置き場を Application Support、その下の `Caches` を Caches に見立てる。`SNIPDIFF_WELCOME_EXPECT` で場面（`first`・`second`・`new`・`deferral`）を伝え、場面ごとに、案内のシートが出るか、Sparkle を始めたか、記録（移行したか・後始末を終えた起動の数・案内を閉じたか）、Electron 版の残りが消えて利用者のファイルが残るかを見る。起動を重ねるので `scripts/bench/welcome.sh` で回す。手ごとに 1 か 0 を出し（`WELCOME_*`）、全部が 1 なら `WELCOME_SCENARIO=1` を出して終了する |
 //! | `SNIPDIFF_COMPACT=1` | 読み込みの前に Compact にする。読み込みの時間（`DIFF_MS`）が、貼り付けから Compact の強調が描かれるまでになる |
+//! | `SNIPDIFF_E2E_UPDATER_DEFERRAL_MS=3000` | 案内のシートの間に Sparkle を遅らせる上限（既定は 5 分）を変える |
 //! | `SNIPDIFF_LANGUAGE=javascript` | `highlight` 以外の台本で、読み込みの後に言語を JavaScript にしてから進める |
 //! | `SNIPDIFF_APPEARANCE=dark` / `light` | 読み込みの前に、アプリの外観をダークかライトに固定する（システムの設定は変えない） |
 //! | `SNIPDIFF_HIGHLIGHT_NEXT` | `highlight` で、全行を解析し終えるたびに右の入力をこのパスの並び（`:` 区切り）の次のファイルに差し替え、差し替えてから左右の全行を解析し終えるまで（差分の計算を含む）を `HL_NEXT_FULL_MS` に出す。同じプロセスで操作を続けた後のメモリを測るために使う |
@@ -94,6 +96,7 @@ mod settings;
 mod status;
 mod unicode;
 mod view;
+mod welcome;
 
 /// 読み込んでから打ち始めるまでの待ち（Electron 版の計測は 5 秒待つが、差分の再計算の待ちがないので短くする）。
 const SETTLE: Duration = Duration::from_secs(1);
@@ -139,6 +142,7 @@ enum Scenario {
     Restyle,
     Settings,
     Reset,
+    Welcome,
     Status,
     /// 全面置換などの読み込みの後に Compact をオンにし、強調が描かれるまでを測る。
     CompactOn,
@@ -173,6 +177,7 @@ impl Scenario {
             "settings" => Self::Settings,
             "status" => Self::Status,
             "reset" => Self::Reset,
+            "welcome" => Self::Welcome,
             _ => Self::Load,
         }
     }
@@ -203,6 +208,7 @@ impl Scenario {
             Self::Settings => settings::start,
             Self::Status => status::start,
             Self::Reset => reset::start,
+            Self::Welcome => welcome::start,
             Self::Panel => panel::start,
             Self::Fold => fold::start,
             Self::View => view::start,

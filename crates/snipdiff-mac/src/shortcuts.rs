@@ -8,14 +8,15 @@ use std::cell::OnceCell;
 use objc2::rc::Retained;
 use objc2_app_kit::{
     NSApplication, NSColor, NSDownArrowFunctionKey, NSEventModifierFlags, NSF1FunctionKey,
-    NSF35FunctionKey, NSFont, NSLeftArrowFunctionKey, NSMenu, NSMutableParagraphStyle, NSPanel,
-    NSRightArrowFunctionKey, NSTextView, NSUpArrowFunctionKey,
+    NSF35FunctionKey, NSFont, NSLeftArrowFunctionKey, NSMenu, NSMutableParagraphStyle,
+    NSRightArrowFunctionKey, NSUpArrowFunctionKey,
 };
 use objc2_foundation::{
-    MainThreadMarker, NSArray, NSAttributedString, NSMutableAttributedString, NSSize, NSString,
+    MainThreadMarker, NSArray, NSAttributedString, NSMutableAttributedString, NSSize,
 };
 
 use crate::ffi;
+use crate::text_panel::TextPanel;
 
 /// AppKit が編集メニューに足す項目のアクション（音声入力を開始・絵文字と記号）。
 const SYSTEM_ACTIONS: [&[u8]; 2] = [b"startDictation:", b"orderFrontCharacterPalette:"];
@@ -39,14 +40,9 @@ struct Section {
     entries: Vec<Entry>,
 }
 
-/// 一覧のパネル。最初に開いたときに作り、閉じても持ち続ける。
-struct ShortcutsPanel {
-    panel: Retained<NSPanel>,
-    view: Retained<NSTextView>,
-}
-
 thread_local! {
-    static PANEL: OnceCell<Option<ShortcutsPanel>> = const { OnceCell::new() };
+    /// 一覧のパネル。最初に開いたときに作る。
+    static PANEL: OnceCell<Option<TextPanel>> = const { OnceCell::new() };
 }
 
 /// 一覧のパネルを開く。中身は開くたびにメインメニューから作り直す。
@@ -58,36 +54,13 @@ pub(crate) fn show(mtm: MainThreadMarker) {
     let services = app.servicesMenu();
     let text = render(&collect(&main, services.as_deref()));
     PANEL.with(|cell| {
-        let Some(shortcuts) = cell.get_or_init(|| ShortcutsPanel::new(mtm)).as_ref() else {
+        let created = || TextPanel::new(mtm, "キーボードショートカット", NSSize::new(460.0, 560.0));
+        let Some(panel) = cell.get_or_init(created).as_ref() else {
             crate::diag::log!("キーボードショートカット一覧のパネルを作れなかった");
             return;
         };
-        ffi::appkit::set_attributed_text(&shortcuts.view, &text);
-        shortcuts.panel.makeKeyAndOrderFront(None);
+        panel.show(&text);
     });
-}
-
-impl ShortcutsPanel {
-    fn new(mtm: MainThreadMarker) -> Option<Self> {
-        let panel = ffi::appkit::new_titled_panel(mtm, NSSize::new(460.0, 560.0));
-        panel.setTitle(&NSString::from_str("キーボードショートカット"));
-        panel.setContentMinSize(NSSize::new(320.0, 240.0));
-        let scroll = NSTextView::scrollableTextView(mtm);
-        let view = scroll.documentView()?.downcast::<NSTextView>().ok()?;
-        // 読むだけの一覧。選んでコピーはできる。
-        view.setEditable(false);
-        view.setSelectable(true);
-        view.setTextContainerInset(NSSize::new(12.0, 12.0));
-        panel.setContentView(Some(&scroll));
-        panel.center();
-        cfg_select! {
-            feature = "e2e-driver" => {
-                crate::e2e::hide_window_if_requested(&panel);
-            }
-            _ => {}
-        }
-        Some(Self { panel, view })
-    }
 }
 
 /// メインメニューの各メニューの、キーのある項目。サービスのメニューは、ほかのアプリが足す項目なので除く。
@@ -233,8 +206,7 @@ pub(crate) fn shown_text() -> Option<String> {
     PANEL.with(|cell| {
         cell.get()
             .and_then(Option::as_ref)
-            .filter(|shortcuts| shortcuts.panel.isVisible())
-            .map(|shortcuts| shortcuts.view.string().to_string())
+            .and_then(TextPanel::shown_text)
     })
 }
 
@@ -242,8 +214,8 @@ pub(crate) fn shown_text() -> Option<String> {
 #[cfg(feature = "e2e-driver")]
 pub(crate) fn close() {
     PANEL.with(|cell| {
-        if let Some(shortcuts) = cell.get().and_then(Option::as_ref) {
-            shortcuts.panel.close();
+        if let Some(panel) = cell.get().and_then(Option::as_ref) {
+            panel.close();
         }
     });
 }
