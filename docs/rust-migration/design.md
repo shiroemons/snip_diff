@@ -528,7 +528,7 @@ research/baseline.md の実測（この Mac、arm64）から決めた。製品�
 
 | 項目 | 現行 Electron（実測） | AppKit 試作（実測） | 予算 | 測るビルド |
 |---|---|---|---|---|
-| 起動からウィンドウ表示（window_ms） | 351ms | 183ms | 250ms 以下 | 製品 |
+| 起動からウィンドウ表示（window_ms） | 351ms | 183ms | 290ms 以下（表の下の注記） | 製品 |
 | 起動から操作可能まで（入力にカーソルがあり、内容が描かれた最初のフレーム） | 492ms（TTI。Playwright の launch() から） | 167ms（READY。main() の先頭からで、dyld の時間を含まない） | 300ms 以下（winwatch と同じ時計で、プロセスの起動時刻から） | 製品 |
 | アイドル時の footprint（autoUpdate=false） | 227.5 MiB | 26.9 MiB | 50 MiB 以下 | 製品 |
 | 2 万行読み込み後の footprint | 355.5 MiB（Playwright 接続中。同じ状態のアイドルは 237.1 MiB） | 68.1 MiB | 120 MiB 以下 | e2e-driver |
@@ -548,6 +548,7 @@ research/baseline.md の実測（この Mac、arm64）から決めた。製品�
 | アイドル時の CPU（30 秒） | 0.15 秒 | 0.01 秒 | 0.05 秒以下 | 製品 |
 | .app（universal、Sparkle 込み） | 635MB | 0.77MB（arm64） | 20MB 以下 | 製品 |
 
+- 起動からウィンドウ表示の予算は、試作の値から 250ms としていた。ツールバー（NSToolbar）を付けるだけで約 40ms かかるので、ツールバーを残して予算を 290ms にした（依頼者の判断）。段階 2 の前面の 3 回は 264〜275ms だった。
 - Compact の 2 行は、透明なウィンドウで先に測った。時間の判定は、段階 2 の終わりに前面で行う。
 
   | 行 | 時間 | ピークの footprint |
