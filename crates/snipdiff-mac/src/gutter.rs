@@ -5,6 +5,7 @@
 //! （設計書 18 章）。行の y は本文と同じく実際の行の矩形から取り、すき間のある差分ペインでも本文とずれない。
 
 use std::cell::{Cell, Ref, RefCell};
+use std::ops::Range;
 use std::rc::Rc;
 
 use objc2::DefinedClass as _;
@@ -16,7 +17,7 @@ use objc2_foundation::{
 };
 use snipdiff_core::text::LineIndex;
 use snipdiff_core::view::{
-    ChangeSign, ColorRole, Layout, MIN_GUTTER_DIGITS, diff_gutter, gutter_digits,
+    ChangeSign, ColorRole, Layout, MIN_GUTTER_DIGITS, Redraw, diff_gutter, gutter_digits,
 };
 
 use crate::colors::Palette;
@@ -215,6 +216,38 @@ impl Gutter {
 
     /// `dirty`（ルーラーの座標）に掛かる行。
     pub(crate) fn rows(&self, ruler: &GutterRuler, dirty: NSRect) -> Vec<GutterRow> {
+        let origin = self.view.textContainerOrigin();
+        let to_ruler = |top: f64| self.to_ruler(ruler, top);
+        match &self.source {
+            Source::Input { storage, index } => {
+                let index = Self::input_index(storage, index);
+                self.lines_in(ruler, dirty, &index)
+                    .map(|line| GutterRow {
+                        number: line,
+                        columns: None,
+                        sign: None,
+                        top: to_ruler(line_top(&self.layout, &index, origin.y, line)),
+                    })
+                    .collect()
+            }
+            Source::Diff(layout) => {
+                let render = layout.render();
+                let unified = render.layout == Layout::Unified;
+                diff_gutter(&render.model, self.lines_in(ruler, dirty, &render.index))
+                    .into_iter()
+                    .map(|line| GutterRow {
+                        number: line.number,
+                        columns: unified.then_some(line.columns),
+                        sign: line.sign,
+                        top: to_ruler(line_top(&self.layout, &render.index, origin.y, line.line)),
+                    })
+                    .collect()
+            }
+        }
+    }
+
+    /// `dirty`（ルーラーの座標）に掛かる行の範囲（1 始まり、`end` は含まない）。
+    fn lines_in(&self, ruler: &GutterRuler, dirty: NSRect, index: &LineIndex) -> Range<u32> {
         let view = &self.view;
         let origin = view.textContainerOrigin();
         let dirty = view.convertRect_fromView(dirty, Some(ruler));
@@ -227,42 +260,39 @@ impl Gutter {
             .layout
             .glyphRangeForBoundingRect_inTextContainer(rect, &self.container);
         let chars = ffi::diff_layout::char_range_for_glyphs(&self.layout, glyphs);
-        let to_ruler = |top: f64| {
-            ruler
-                .convertPoint_fromView(NSPoint::new(0.0, top), Some(view))
-                .y
+        let first = index.line_of_offset(chars.location);
+        // 描く矩形の下端に掛かる行と、その次の行（末尾の空の行はグリフがなく拾えない）まで。
+        let last = index.line_of_offset(chars.end());
+        first..(last + 2).min(index.line_count() + 1)
+    }
+
+    /// 本文の y（テキストビューの座標）を、ルーラーの座標に写す。
+    fn to_ruler(&self, ruler: &GutterRuler, top: f64) -> f64 {
+        ruler
+            .convertPoint_fromView(NSPoint::new(0.0, top), Some(&*self.view))
+            .y
+    }
+
+    /// 差分ペインの表示行 `lines` のうち、見えている行の段だけを描き直させる。見えていない行は、
+    /// スクロールして見えたときに新しい世代で描かれる（見えていない行の位置を求めると、その行まで
+    /// レイアウトが要る）。
+    fn redraw_lines(&self, ruler: &GutterRuler, lines: &[Range<u32>]) {
+        let Source::Diff(layout) = &self.source else {
+            return;
         };
-        let lines_of = |index: &LineIndex| {
-            let first = index.line_of_offset(chars.location);
-            // 描く矩形の下端に掛かる行と、その次の行（末尾の空の行はグリフがなく拾えない）まで。
-            let last = index.line_of_offset(chars.end());
-            first..(last + 2).min(index.line_count() + 1)
-        };
-        match &self.source {
-            Source::Input { storage, index } => {
-                let index = Self::input_index(storage, index);
-                lines_of(&index)
-                    .map(|line| GutterRow {
-                        number: line,
-                        columns: None,
-                        sign: None,
-                        top: to_ruler(line_top(&self.layout, &index, origin.y, line)),
-                    })
-                    .collect()
-            }
-            Source::Diff(layout) => {
-                let render = layout.render();
-                let unified = render.layout == Layout::Unified;
-                diff_gutter(&render.model, lines_of(&render.index))
-                    .into_iter()
-                    .map(|line| GutterRow {
-                        number: line.number,
-                        columns: unified.then_some(line.columns),
-                        sign: line.sign,
-                        top: to_ruler(line_top(&self.layout, &render.index, origin.y, line.line)),
-                    })
-                    .collect()
-            }
+        if lines.is_empty() {
+            return;
+        }
+        let render = layout.render();
+        let visible = self.lines_in(ruler, ruler.visibleRect(), &render.index);
+        let origin = self.view.textContainerOrigin();
+        let size = NSSize::new(ruler.bounds().size.width, self.style.borrow().line_height);
+        let shown = lines
+            .iter()
+            .flat_map(|range| range.start.max(visible.start)..range.end.min(visible.end));
+        for line in shown {
+            let top = self.to_ruler(ruler, line_top(&self.layout, &render.index, origin.y, line));
+            ruler.setNeedsDisplayInRect(NSRect::new(NSPoint::new(0.0, top), size));
         }
     }
 }
@@ -306,11 +336,13 @@ impl GutterRuler {
         self.shape_changed(self.ivars().shape_now());
     }
 
-    /// 差分ペインの表示モデルを差し替えた後に呼ぶ。`changed` は見えている行が変わったか。
-    pub(crate) fn render_changed(&self, changed: bool) {
+    /// 差分ペインの表示モデルを差し替えた後に呼ぶ。`redraw` は行番号か印を描き直す行（core の
+    /// `gutter_redraw`）。
+    pub(crate) fn render_changed(&self, redraw: &Redraw) {
         self.shape_changed(self.ivars().shape_now());
-        if changed {
-            self.setNeedsDisplay(true);
+        match redraw {
+            Redraw::All => self.setNeedsDisplay(true),
+            Redraw::Lines(lines) => self.ivars().redraw_lines(self, lines),
         }
     }
 

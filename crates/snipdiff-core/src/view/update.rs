@@ -277,6 +277,38 @@ pub fn diff_pane(
     }
 }
 
+/// 差し替え `update` で、行の位置がずれるか。行数かすき間が変わると、その下の行がずれる。
+///
+/// 前提: `update` は `diff_pane(old, …, new, …)` の結果。
+pub(super) fn rows_shift(old: &PaneModel, new: &PaneModel, update: &PaneUpdate) -> bool {
+    let map = &update.line_map;
+    if map.old_count() != map.new_count() || !update.gap_changed.is_empty() {
+        return true;
+    }
+    // 置き換えた行のすき間は `gap_changed` に入らない（一致した行だけを比べる）ので、ここで比べる。
+    // 行数が同じなら、置き換えた行は前後の世代で同じ番号に並ぶ。
+    map.replaced_new().any(|line| {
+        let gaps = |model: &PaneModel| {
+            model
+                .line(line)
+                .map(|view_line| (view_line.gap_before, view_line.fold_before))
+        };
+        gaps(old) != gaps(new)
+    })
+}
+
+/// 表示行の番号を、昇順につないだ範囲にする。
+pub(super) fn collect_lines(lines: impl IntoIterator<Item = u32>) -> Vec<Range<u32>> {
+    let mut lines: Vec<u32> = lines.into_iter().collect();
+    lines.sort_unstable();
+    lines.dedup();
+    let mut ranges = RangeCollector::default();
+    for line in lines {
+        ranges.push(line);
+    }
+    ranges.finish()
+}
+
 fn same_decoration(before: &ViewLine, after: &ViewLine) -> bool {
     before.kind == after.kind
         && before.source == after.source

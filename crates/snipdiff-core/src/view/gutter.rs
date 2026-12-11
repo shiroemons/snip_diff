@@ -6,8 +6,9 @@
 use std::ops::Range;
 
 use super::draw::ColorRole;
-use super::model::{LineKind, PaneModel, Side};
+use super::model::{LineKind, PaneModel, Side, ViewLine};
 use super::projection::line_numbers;
+use super::update::{PaneUpdate, collect_lines, rows_shift};
 
 /// 行数が少なくても確保する桁数。行が増えるたびにガターの幅が変わり、文字が横に動かないように。
 pub const MIN_GUTTER_DIGITS: u32 = 3;
@@ -72,20 +73,58 @@ pub struct GutterLine {
 pub fn diff_gutter(model: &PaneModel, lines: Range<u32>) -> Vec<GutterLine> {
     let end = lines.end.min(model.line_count() + 1);
     (lines.start.max(1)..end)
-        .filter_map(|line| {
-            let view_line = model.line(line)?;
-            Some(GutterLine {
-                line,
-                number: view_line.line,
-                columns: line_numbers(view_line),
-                sign: if model.compact() {
-                    None
-                } else {
-                    ChangeSign::of(view_line.kind, view_line.source)
-                },
-            })
-        })
+        .filter_map(|line| Some(gutter_line(model, line, model.line(line)?)))
         .collect()
+}
+
+fn gutter_line(model: &PaneModel, line: u32, view_line: &ViewLine) -> GutterLine {
+    GutterLine {
+        line,
+        number: view_line.line,
+        columns: line_numbers(view_line),
+        sign: if model.compact() {
+            None
+        } else {
+            ChangeSign::of(view_line.kind, view_line.source)
+        },
+    }
+}
+
+/// 差し替えでガターを描き直す表示行。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Redraw {
+    /// 行の位置がずれるので、全体を描き直す。
+    All,
+    /// この表示行（新しい世代の番号、1 始まり、`end` は含まない、昇順）だけを描き直す。空なら
+    /// 何も描き直さない。
+    Lines(Vec<Range<u32>>),
+}
+
+/// 古い世代 `old` から新しい世代 `new` への差し替え `update` で、ガターを描き直す表示行。行の位置が
+/// ずれなければ、行番号か印の変わった行だけを描き直せばよい。打鍵では、打った行の印が付くか外れる
+/// ときの 1 行だけになる（ガターの全体を描き直すと、見えている行の行番号を全部描く）。
+///
+/// 前提: `update` は `diff_pane(old, …, new, …)` の結果。
+#[must_use]
+pub fn gutter_redraw(old: &PaneModel, new: &PaneModel, update: &PaneUpdate) -> Redraw {
+    // Compact では印を出さないので、切り替えるとどの変更の行の印も変わる。
+    if old.compact() != new.compact() || rows_shift(old, new, update) {
+        return Redraw::All;
+    }
+    // 行の位置がずれないので、置き換えた行と装飾の変わった行を、前後の世代の同じ番号で比べる。
+    // 装飾の変わった行のうち、文字範囲だけが変わった行はガターに出ない。
+    let row = |model: &PaneModel, line: u32| {
+        model
+            .line(line)
+            .map(|view_line| gutter_line(model, line, view_line))
+    };
+    Redraw::Lines(collect_lines(
+        update
+            .line_map
+            .replaced_new()
+            .chain(update.decoration_changed.iter().cloned().flatten())
+            .filter(|&line| row(old, line) != row(new, line)),
+    ))
 }
 
 /// 行番号 `max_number` までを出すのに確保する桁数（`MIN_GUTTER_DIGITS` 以上）。

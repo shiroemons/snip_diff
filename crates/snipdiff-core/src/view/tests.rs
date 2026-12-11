@@ -557,6 +557,90 @@ mod update {
     }
 }
 
+mod gutter_redraws {
+    use super::*;
+
+    /// 左右のペインそれぞれで、ガターを描き直す行（左, 右）。
+    fn gutter_redraws(
+        old: &Texts,
+        old_diff: &LinesDiff,
+        new: &Texts,
+        new_diff: &LinesDiff,
+    ) -> (Redraw, Redraw) {
+        let (old_model, new_model) = (old.project(old_diff), new.project(new_diff));
+        let update = diff_side_by_side(&old_model, old.both(), &new_model, new.both());
+        (
+            gutter_redraw(old_model.original(), new_model.original(), &update.original),
+            gutter_redraw(old_model.modified(), new_model.modified(), &update.modified),
+        )
+    }
+
+    fn lines(ranges: &[(u32, u32)]) -> Redraw {
+        Redraw::Lines(spans(ranges))
+    }
+
+    #[test]
+    fn typing_inside_a_changed_line_redraws_nothing() {
+        let diff = lines_diff(vec![change((2, 3), (2, 3))]);
+        let redraws = gutter_redraws(
+            &Texts::new("a\nb\nc", "a\nB\nc"),
+            &diff,
+            &Texts::new("a\nb\nc", "a\nBx\nc"),
+            &diff,
+        );
+        assert_eq!(redraws, (lines(&[]), lines(&[])));
+    }
+
+    #[test]
+    fn changing_only_char_ranges_redraws_nothing() {
+        let (old, new) = (Texts::new("ab", "aB"), Texts::new("ab", "aBC"));
+        let old_model = old.project(&lines_diff(vec![with_inner(
+            change((1, 2), (1, 2)),
+            vec![inner([1, 2, 1, 2], [1, 2, 1, 3])],
+        )]));
+        let new_model = new.project(&lines_diff(vec![with_inner(
+            change((1, 2), (1, 2)),
+            vec![inner([1, 2, 1, 3], [1, 2, 1, 4])],
+        )]));
+        let update = diff_side_by_side(&old_model, old.both(), &new_model, new.both());
+        // 左はテキストが同じで、文字範囲だけが変わる。
+        assert_eq!(update.original.text_edit, None);
+        assert_eq!(update.original.decoration_changed, spans(&[(1, 2)]));
+
+        assert_eq!(
+            gutter_redraw(old_model.original(), new_model.original(), &update.original),
+            lines(&[])
+        );
+        assert_eq!(
+            gutter_redraw(old_model.modified(), new_model.modified(), &update.modified),
+            lines(&[])
+        );
+    }
+
+    #[test]
+    fn changing_an_unchanged_line_redraws_only_that_line_on_both_sides() {
+        let redraws = gutter_redraws(
+            &Texts::new("a\nb\nc", "a\nb\nc"),
+            &lines_diff(vec![]),
+            &Texts::new("a\nb\nc", "a\nB\nc"),
+            &lines_diff(vec![change((2, 3), (2, 3))]),
+        );
+        assert_eq!(redraws, (lines(&[(2, 3)]), lines(&[(2, 3)])));
+    }
+
+    #[test]
+    fn adding_a_line_redraws_all_on_both_sides() {
+        // 右は行数が変わって下の行番号がずれ、左は向かいのすき間が増えて下の行が下がる。
+        let redraws = gutter_redraws(
+            &Texts::new("a\nb\nc", "a\nb\nc"),
+            &lines_diff(vec![]),
+            &Texts::new("a\nb\nc", "a\nX\nb\nc"),
+            &lines_diff(vec![change((2, 2), (2, 3))]),
+        );
+        assert_eq!(redraws, (Redraw::All, Redraw::All));
+    }
+}
+
 mod remap {
     use super::*;
 

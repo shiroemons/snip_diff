@@ -34,7 +34,9 @@ pub use fold::{
     CONTEXT_LINES, FoldHistory, FoldState, MIN_HIDDEN_LINES, REVEAL_LINES, UnchangedRegion,
     carry_over, fold_regions, unchanged_regions,
 };
-pub use gutter::{ChangeSign, GutterLine, MIN_GUTTER_DIGITS, diff_gutter, gutter_digits};
+pub use gutter::{
+    ChangeSign, GutterLine, MIN_GUTTER_DIGITS, Redraw, diff_gutter, gutter_digits, gutter_redraw,
+};
 pub use model::{
     CharRange, CharRangeKind, Fold, LineKind, PaneModel, RowHit, Side, SideBySideModel, ViewLine,
 };

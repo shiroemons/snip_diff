@@ -33,8 +33,8 @@ use snipdiff_core::text::{self, Eol};
 use snipdiff_core::unicode::{PaneMarks, UnicodeScan};
 use snipdiff_core::view::{
     Anchor, Direction, FoldState, Hunk, Layout, LineMap, OverviewSpan, PaneModel, Projection,
-    REVEAL_LINES, Side, SideText, UnchangedRegion, announcement, diff_pane, map_range, map_row,
-    overview_spans, project, step,
+    REVEAL_LINES, Side, SideText, UnchangedRegion, announcement, diff_pane, gutter_redraw,
+    map_range, map_row, overview_spans, project, step,
 };
 
 use crate::chrome::{
@@ -587,8 +587,10 @@ impl DiffPane {
             let view = &self.pane.view;
             view.setNeedsDisplayInRect(view.visibleRect());
         }
-        // 行番号と印も同じ表示モデルから描くので、同じ条件で描き直す。
-        self.gutter.render_changed(changed);
+        // 行番号と印は、行の位置がずれなければ、変わった行だけを描き直す。打鍵ごとに見えている行の
+        // 行番号を全部描き直すと、打鍵の描画が延びる。
+        self.gutter
+            .render_changed(&gutter_redraw(&old.model, &new.model, &update));
         Shown {
             redrawn: changed,
             text_changed: update.text_edit.is_some(),
