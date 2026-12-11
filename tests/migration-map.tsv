@@ -44,14 +44,14 @@ unit	app/renderer/components/Footer.test.tsx	Footer > Rendering > should return 
 unit	app/renderer/components/Footer.test.tsx	Footer > Rendering > should render stats when available	scenario	e2e::chrome::CHROME_SETUP	差分後にステータスバーへ +追加 -削除 hunks が出る
 unit	app/renderer/components/Footer.test.tsx	Footer > Rendering > should not render stats when not available	scenario	e2e::chrome::CHROME_SETUP	差分前は統計をステータスバーに出さない
 unit	app/renderer/components/Footer.test.tsx	Footer > Rendering > should render all control selects	drop		React の要素有無のみを確認している
-unit	app/renderer/components/Footer.test.tsx	Footer > Font size selection > should display current font size	scenario		現在のフォントサイズがメニューやステータスに反映される
+unit	app/renderer/components/Footer.test.tsx	Footer > Font size selection > should display current font size	scenario	e2e::status::STATUS_FONT_SIZE_MENU	現在のフォントサイズがメニューやステータスに反映される
 unit	app/renderer/components/Footer.test.tsx	Footer > Font size selection > should change font size when selected	core	snipdiff_core::session::tests::the_font_size_steps_through_the_choices_and_stops_at_the_ends	session: フォントサイズ変更が設定に反映される
 unit	app/renderer/components/Footer.test.tsx	Footer > Font size selection > should support maximum font size of 36	core	snipdiff_core::session::tests::a_font_size_out_of_range_is_clamped	session: フォントサイズ36が上限として受け入れられる
-unit	app/renderer/components/Footer.test.tsx	Footer > Indent selection > should display spaces when insertSpaces is true	scenario		インデント方式（スペース）の現在値が表示に反映される
-unit	app/renderer/components/Footer.test.tsx	Footer > Indent selection > should display tabs when insertSpaces is false	scenario		インデント方式（タブ）の現在値が表示に反映される
+unit	app/renderer/components/Footer.test.tsx	Footer > Indent selection > should display spaces when insertSpaces is true	scenario	e2e::status::STATUS_INDENT_SPACE	インデント方式（スペース）の現在値が表示に反映される
+unit	app/renderer/components/Footer.test.tsx	Footer > Indent selection > should display tabs when insertSpaces is false	scenario	e2e::status::STATUS_INDENT_TAB	インデント方式（タブ）の現在値が表示に反映される
 unit	app/renderer/components/Footer.test.tsx	Footer > Indent selection > should change to spaces when selected	core	snipdiff_core::session::tests::insert_spaces_changes_the_state_without_requests	session: インデント方式をスペースに変更できる
 unit	app/renderer/components/Footer.test.tsx	Footer > Indent selection > should change to tabs when selected	core	snipdiff_core::session::tests::insert_spaces_changes_the_state_without_requests	session: インデント方式をタブに変更できる
-unit	app/renderer/components/Footer.test.tsx	Footer > Indent size selection > should display current indent size	scenario		現在のインデント幅が表示に反映される
+unit	app/renderer/components/Footer.test.tsx	Footer > Indent size selection > should display current indent size	scenario	e2e::status::STATUS_TAB_SIZE	現在のインデント幅が表示に反映される
 unit	app/renderer/components/Footer.test.tsx	Footer > Indent size selection > should change indent size when selected	core	snipdiff_core::session::tests::options_that_change_the_layout_relayout	session: インデント幅の変更が設定に反映される
 unit	app/renderer/components/Footer.test.tsx	Footer > EOL selection > should display current left EOL	scenario	e2e::chrome::CHROME_SETUP	ステータスバーに左の改行コードが出る
 unit	app/renderer/components/Footer.test.tsx	Footer > EOL selection > should display current right EOL	scenario	e2e::chrome::CHROME_SETUP	ステータスバーに右の改行コードが出る
@@ -61,7 +61,7 @@ unit	app/renderer/components/Footer.test.tsx	Footer > Language selection > shoul
 unit	app/renderer/components/Footer.test.tsx	Footer > Language selection > should default to plaintext	core	snipdiff_core::session::tests::a_new_session_with_the_initial_defaults_is_plain_text_and_lf	session: 言語の既定値は plaintext
 unit	app/renderer/components/Footer.test.tsx	Footer > Language selection > should change language when selected	core	snipdiff_core::session::tests::changing_the_language_rehighlights_and_choosing_it_again_does_nothing	session: 言語変更が左右の両方に適用される
 unit	app/renderer/components/Footer.test.tsx	Footer > Language selection > should have all supported languages	core	snipdiff_core::highlight::tests::言語の一覧は現行と同じ_id_と名前と順で_どの言語にも構文がある	highlight: 言語の一覧が現行と同じ（22 言語と Plain Text）
-unit	app/renderer/components/Footer.test.tsx	Footer > Render whitespace selection > should display current renderWhitespace value	scenario		空白表示モードの現在値が表示に反映される
+unit	app/renderer/components/Footer.test.tsx	Footer > Render whitespace selection > should display current renderWhitespace value	scenario	e2e::status::STATUS_WHITESPACE_NONE	空白表示モードの現在値が表示に反映される
 unit	app/renderer/components/Footer.test.tsx	Footer > Render whitespace selection > should default to all	core	snipdiff_core::session::tests::the_initial_options_match_the_current_app	session: 空白表示モードの既定値は all
 unit	app/renderer/components/Footer.test.tsx	Footer > Render whitespace selection > should change renderWhitespace when selected	core	snipdiff_core::session::tests::the_whitespace_mode_redraws	session: 空白表示モードの変更が設定に反映される
 unit	app/renderer/components/Footer.test.tsx	Footer > Render whitespace selection > should support all renderWhitespace options	core	snipdiff_core::view::whitespace::tests::every_mode_renders_differently	constants: 空白表示モード5種（none/boundary/selection/trailing/all）
@@ -525,7 +525,7 @@ e2e	tests/e2e/app/settings.spec.ts	Settings > should toggle ignore case option	d
 e2e	tests/e2e/app/settings.spec.ts	Settings > should change clipboard history limit	drop		履歴件数の設定は現行 renderer に無く、入力欄も見つからず何も検査しない
 e2e	tests/e2e/app/settings.spec.ts	Settings > should persist settings after closing and reopening modal	drop		常に skip され、何も検査していない（テーマの欄の名前が一致しない）
 e2e	tests/e2e/app/settings.spec.ts	Settings > should change renderWhitespace setting	drop		何も検査していない（expect(true) のみ）
-e2e	tests/e2e/app/settings.spec.ts	Settings > should change renderWhitespace from footer	scenario		空白文字の表示モード 5 種の切替が保持される
+e2e	tests/e2e/app/settings.spec.ts	Settings > should change renderWhitespace from footer	scenario	e2e::status::STATUS_WHITESPACE_ALL	空白文字の表示モード 5 種の切替が保持される
 e2e	tests/e2e/app/settings.spec.ts	Settings > should change accent color setting	drop		アクセントカラーの設定は削除し、システムの色に従う（設計書 11 章）
 e2e	tests/e2e/app/settings.spec.ts	Settings > should preview accent color changes immediately	drop		アクセントカラーの設定は削除し、システムの色に従う（設計書 11 章）
 e2e	tests/e2e/app/settings.spec.ts	Settings > should revert accent color on cancel	drop		アクセントカラーの設定は削除し、システムの色に従う（設計書 11 章）

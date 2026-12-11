@@ -123,7 +123,8 @@ while IFS= read -r name; do
         fail "台本の手の名前が「e2e::<台本名>::<手の名前>」でない: $name"
         continue
     fi
-    if ! grep -qF "Ok(\"$scenario\")" crates/snipdiff-mac/src/e2e.rs; then
+    # SNIPDIFF_E2E の値から台本を選ぶ Scenario::named の腕。
+    if ! grep -qF "\"$scenario\" => Self::" crates/snipdiff-mac/src/e2e.rs; then
         fail "SNIPDIFF_E2E で選べない台本: $name"
         continue
     fi

@@ -658,6 +658,17 @@ pub(crate) fn change_preference(state: &AppState, mtm: MainThreadMarker, sender:
     change_setting(state, mtm, change);
 }
 
+/// ステータスバーで表示の設定を変えた。今の比較だけを変え、設定ファイルには書かない（現行のフッターと同じ）。
+pub(crate) fn change_session_option(state: &AppState, sender: &AnyObject) {
+    let Some(command) = chrome::status_command(sender) else {
+        crate::diag::log!("ステータスバーの部品の値を読めなかった");
+        return;
+    };
+    if let Some(window) = state.window.get() {
+        window.change_option(command);
+    }
+}
+
 /// 設定を 1 項目変えて保存し、アプリと今のセッションに反映する（設計書 11 章）。
 fn change_setting(state: &AppState, mtm: MainThreadMarker, change: Change) {
     let mut settings = state.settings.borrow_mut();

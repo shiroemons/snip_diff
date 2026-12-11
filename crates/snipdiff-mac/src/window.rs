@@ -1237,6 +1237,12 @@ impl WindowController {
         self.run(command, &[]);
     }
 
+    /// ステータスバーで、文字の大きさ・空白文字の表示・インデントを変えた。現行のフッターと同じく、
+    /// 今の比較だけを変えて保存しない。
+    pub(crate) fn change_option(&self, command: Command) {
+        self.run(command, &[]);
+    }
+
     /// 設定ウィンドウで既定値を変えた。`commands` は今のセッションに及ぼす変更（core の
     /// `Settings::change`）。
     pub(crate) fn apply_changed_default(&self, defaults: &Defaults, commands: &[Command]) {
@@ -1471,6 +1477,7 @@ impl WindowController {
             self.input_pane(side).bar.show_eol(session.eol(side));
         }
         self.status_bar.show_language(session.language());
+        self.status_bar.show_options(session.options());
         self.toolbar
             .show_ignore_whitespace(session.options().ignore_whitespace);
         self.toolbar.show_word_wrap(session.options().word_wrap);
@@ -2609,6 +2616,11 @@ impl WindowController {
     /// 今の表示の設定。
     pub(crate) fn session_options(&self) -> Options {
         *self.session.borrow().options()
+    }
+
+    /// `side` の差分ペインのテキストビュー。
+    pub(crate) fn diff_text_view(&self, side: Side) -> &NSTextView {
+        &self.diff_pane(side).pane.view
     }
 
     /// `side` の差分ペインが描くときに使う設定。

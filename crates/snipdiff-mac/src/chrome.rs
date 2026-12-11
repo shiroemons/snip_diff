@@ -6,11 +6,11 @@
 use std::cell::Cell;
 
 use objc2::rc::Retained;
-use objc2::runtime::Sel;
+use objc2::runtime::{AnyObject, Sel};
 use objc2::{MainThreadOnly as _, sel};
 use objc2_app_kit::{
-    NSAutoresizingMaskOptions, NSBezelStyle, NSBox, NSBoxType, NSButton, NSButtonType,
-    NSCellImagePosition, NSColor, NSControl, NSControlSize, NSControlStateValueOff,
+    NSAccessibility as _, NSAutoresizingMaskOptions, NSBezelStyle, NSBox, NSBoxType, NSButton,
+    NSButtonType, NSCellImagePosition, NSColor, NSControl, NSControlSize, NSControlStateValueOff,
     NSControlStateValueOn, NSFont, NSImage, NSLineBreakMode, NSPopUpButton, NSProgressIndicator,
     NSProgressIndicatorStyle, NSSegmentedControl, NSTextField, NSToolbar, NSToolbarDisplayMode,
     NSToolbarItem, NSView, NSWindow,
@@ -18,11 +18,12 @@ use objc2_app_kit::{
 use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize, NSString};
 use snipdiff_core::compute::DiffStats;
 use snipdiff_core::highlight::Language;
-use snipdiff_core::settings::Theme;
+use snipdiff_core::session::{Command, FONT_SIZE_MAX, FONT_SIZE_MIN, FONT_SIZE_STEP, Options};
+use snipdiff_core::settings::{TAB_SIZES, Theme};
 use snipdiff_core::status::DiffStatus;
 use snipdiff_core::text::Eol;
 use snipdiff_core::unicode::Crowded;
-use snipdiff_core::view::{Layout, Side};
+use snipdiff_core::view::{Layout, RenderWhitespace, Side};
 
 use crate::colors;
 use crate::ffi;
@@ -37,6 +38,10 @@ pub(crate) const DIFF_HEADER_HEIGHT: f64 = INPUT_BAR_HEIGHT;
 const PADDING: f64 = 8.0;
 /// 部品どうしの間。
 const GAP: f64 = 6.0;
+/// 対になる部品（見出しとポップアップ、インデントの方式と幅）の間。
+const PAIR_GAP: f64 = GAP / 2.0;
+/// ステータスバーの部品のまとまりの間（現行のフッターの区切りの「|」の代わり）。
+const GROUP_GAP: f64 = GAP * 2.0;
 /// アイコンだけのボタンの大きさ。
 const ICON_BUTTON: NSSize = NSSize::new(24.0, 22.0);
 
@@ -76,6 +81,49 @@ pub(crate) const fn theme_dark(theme: Theme) -> Option<bool> {
         Theme::Auto => None,
         Theme::Light => Some(false),
         Theme::Dark => Some(true),
+    }
+}
+
+/// ステータスバーの文字の大きさの選択肢（現行のフッターと同じ 10〜36 の 2 刻み）。タグはこの添字。
+pub(crate) const FONT_SIZES: [u8; ((FONT_SIZE_MAX - FONT_SIZE_MIN) / FONT_SIZE_STEP + 1) as usize] = {
+    let mut sizes = [0; ((FONT_SIZE_MAX - FONT_SIZE_MIN) / FONT_SIZE_STEP + 1) as usize];
+    let mut size = FONT_SIZE_MIN;
+    let mut index = 0;
+    while index < sizes.len() {
+        sizes[index] = size;
+        size += FONT_SIZE_STEP;
+        index += 1;
+    }
+    sizes
+};
+/// 空白文字の表示の選択肢（現行の設定画面とフッターの順）。ステータスバーと設定ウィンドウで共通。
+/// タグはこの添字。
+pub(crate) const RENDER_WHITESPACES: [(RenderWhitespace, &str); 5] = [
+    (RenderWhitespace::None, "表示しない"),
+    (RenderWhitespace::Boundary, "単語間の 1 個以外"),
+    (RenderWhitespace::Selection, "選択範囲だけ"),
+    (RenderWhitespace::Trailing, "行末だけ"),
+    (RenderWhitespace::All, "すべて"),
+];
+/// インデントの方式の選択肢（設定の insertSpaces）。タグはこの添字。
+pub(crate) const INDENTS: [(bool, &str); 2] = [(true, "スペース"), (false, "タブ")];
+
+/// 選択肢の並び `choices` の中で、値が `value` の項目のタグ（添字）。
+pub(crate) fn tag_of_value<T: PartialEq + Copy>(choices: &[(T, &str)], value: T) -> isize {
+    (0..)
+        .zip(choices)
+        .find_map(|(tag, (choice, _))| (*choice == value).then_some(tag))
+        .unwrap_or(-1)
+}
+
+/// 空白文字の表示のポップアップ（項目は `RENDER_WHITESPACES` の順）の、名前だけでは伝わりにくい
+/// 「単語間の 1 個以外」（Monaco の boundary）に、項目のツールチップで説明を付ける。
+pub(crate) fn explain_render_whitespace(popup: &NSPopUpButton) {
+    let boundary = tag_of_value(&RENDER_WHITESPACES, RenderWhitespace::Boundary);
+    if let Some(item) = popup.itemAtIndex(boundary) {
+        item.setToolTip(Some(&NSString::from_str(
+            "単語の間の 1 個だけのスペースを除き、連続する空白・タブ・行頭と行末の空白を表示します",
+        )));
     }
 }
 
@@ -346,7 +394,40 @@ impl DiffHeader {
     }
 }
 
-/// 差分パネルの下のステータスバー: 統計と状態（左）、言語（右）。
+/// ステータスバーで変える表示の設定。ポップアップのタグはこの添字で、アクションは
+/// `changeSessionOption:`。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StatusOption {
+    FontSize,
+    RenderWhitespace,
+    Indent,
+    TabSize,
+}
+
+pub(crate) const STATUS_OPTIONS: [StatusOption; 4] = [
+    StatusOption::FontSize,
+    StatusOption::RenderWhitespace,
+    StatusOption::Indent,
+    StatusOption::TabSize,
+];
+
+/// 送り主のステータスバーのポップアップから、今の比較に通すコマンドを読む。
+pub(crate) fn status_command(sender: &AnyObject) -> Option<Command> {
+    let popup = sender.downcast_ref::<NSPopUpButton>()?;
+    let chosen = usize::try_from(popup.selectedTag()).ok()?;
+    let command = match item_at(&STATUS_OPTIONS, popup.tag())? {
+        StatusOption::FontSize => Command::SetFontSize(*FONT_SIZES.get(chosen)?),
+        StatusOption::RenderWhitespace => {
+            Command::SetRenderWhitespace(RENDER_WHITESPACES.get(chosen)?.0)
+        }
+        StatusOption::Indent => Command::SetInsertSpaces(INDENTS.get(chosen)?.0),
+        StatusOption::TabSize => Command::SetTabSize(*TAB_SIZES.get(chosen)?),
+    };
+    Some(command)
+}
+
+/// 差分パネルの下のステータスバー: 統計と状態（左）、表示の設定・言語・設定ボタン（右。現行のフッターと
+/// 同じ並び）。
 #[derive(Debug)]
 pub(crate) struct StatusBar {
     pub(crate) view: Retained<NSView>,
@@ -360,7 +441,14 @@ pub(crate) struct StatusBar {
     shown_stats: Cell<Option<DiffStats>>,
     shown_status: Cell<DiffStatus>,
     status: Retained<NSTextField>,
+    /// `STATUS_OPTIONS` の順のポップアップ。先頭（文字の大きさ）が右の部品の左端。
+    options: [Retained<NSPopUpButton>; 4],
     language: Retained<NSPopUpButton>,
+    #[cfg_attr(
+        not(feature = "e2e-driver"),
+        expect(dead_code, reason = "e2e の台本でだけ押せるかを確かめる")
+    )]
+    settings: Retained<NSButton>,
 }
 
 impl StatusBar {
@@ -410,17 +498,20 @@ impl StatusBar {
 
         let status = label(mtm, "");
         status.setTextColor(Some(&NSColor::secondaryLabelColor()));
+        status.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
         status.setHidden(true);
         view.addSubview(&status);
 
+        let options = STATUS_OPTIONS.map(|option| status_option_popup(mtm, option));
         let language = popup(
             mtm,
             LANGUAGES.map(|language| language.map_or("Plain Text", Language::display_name)),
             sel!(selectLanguage:),
             0,
         );
-        language.setToolTip(Some(&NSString::from_str("言語")));
-        place_right(&view, &language, size.width - PADDING);
+        name_control(&language, "言語");
+        let settings = icon_button(mtm, "gearshape", "設定（⌘,）", sel!(showPreferences:), 0);
+        place_status_controls(mtm, &view, &options, &language, &settings);
 
         let bar = Self {
             view,
@@ -432,10 +523,22 @@ impl StatusBar {
             shown_stats: Cell::new(None),
             shown_status: Cell::new(DiffStatus::UpToDate),
             status,
+            options,
             language,
+            settings,
         };
         bar.arrange();
         bar
+    }
+
+    /// session の表示の設定を、ステータスバーのポップアップに写す。
+    pub(crate) fn show_options(&self, options: &Options) {
+        let [font_size, render_whitespace, indent, tab_size] = &self.options;
+        font_size.selectItemWithTag(tag_of(&FONT_SIZES, &options.font_size));
+        render_whitespace
+            .selectItemWithTag(tag_of_value(&RENDER_WHITESPACES, options.render_whitespace));
+        indent.selectItemWithTag(tag_of_value(&INDENTS, options.insert_spaces));
+        tab_size.selectItemWithTag(tag_of(&TAB_SIZES, &options.tab_size));
     }
 
     /// 差分の統計を出す。`None`（まだ差分がない）なら隠す。
@@ -518,7 +621,20 @@ impl StatusBar {
                 left = center_at(&self.view, &self.spinner, left) + GAP / 2.0;
             }
             place_at(&self.view, &self.status, left);
+            // 右の部品の手前までの幅にし、入りきらなければ末尾を省く。幅はバーと一緒に伸び縮みさせる
+            // （右の部品はバーの右端に付いて動くので、間はいつも同じになる）。
+            let right = self.right_controls_left() - GROUP_GAP;
+            let mut frame = self.status.frame();
+            frame.size.width = (right - left).max(0.0);
+            self.status.setFrame(frame);
+            self.status
+                .setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
         }
+    }
+
+    /// 右の部品（文字の大きさのポップアップから設定ボタンまで）の左端。
+    fn right_controls_left(&self) -> f64 {
+        self.options[0].frame().origin.x
     }
 
     #[cfg(feature = "e2e-driver")]
@@ -540,6 +656,108 @@ impl StatusBar {
     pub(crate) fn language_popup(&self) -> &NSPopUpButton {
         &self.language
     }
+
+    #[cfg(feature = "e2e-driver")]
+    /// `STATUS_OPTIONS` の順のポップアップ。
+    pub(crate) fn option_popups(&self) -> [&NSPopUpButton; 4] {
+        self.options.each_ref().map(|popup| &**popup)
+    }
+
+    #[cfg(feature = "e2e-driver")]
+    pub(crate) fn settings_button(&self) -> &NSButton {
+        &self.settings
+    }
+
+    #[cfg(feature = "e2e-driver")]
+    /// 見えている部品のうち、横に重なる 2 つの枠。重なりがなければ `None`。
+    pub(crate) fn overlapping(&self) -> Option<(NSRect, NSRect)> {
+        let mut frames: Vec<NSRect> = self
+            .view
+            .subviews()
+            .iter()
+            .filter(|view| {
+                let object: &AnyObject = view;
+                // 区切り線は全幅で、止まったインジケータは描かれない。
+                !view.isHidden()
+                    && object.downcast_ref::<NSBox>().is_none()
+                    && (self.spinning.get()
+                        || object.downcast_ref::<NSProgressIndicator>().is_none())
+            })
+            .map(|view| view.frame())
+            .collect();
+        frames.sort_by(|a, b| a.origin.x.total_cmp(&b.origin.x));
+        frames
+            .windows(2)
+            .find(|pair| pair[0].origin.x + pair[0].size.width > pair[1].origin.x + 0.5)
+            .map(|pair| (pair[0], pair[1]))
+    }
+
+    #[cfg(feature = "e2e-driver")]
+    /// バーの左端より左にはみ出した部品があるか。
+    pub(crate) fn clipped(&self) -> bool {
+        self.view
+            .subviews()
+            .iter()
+            .any(|view| !view.isHidden() && view.frame().origin.x < 0.0)
+    }
+}
+
+/// ステータスバーの表示の設定のポップアップ。名前はツールチップと読み上げに使う。
+fn status_option_popup(mtm: MainThreadMarker, option: StatusOption) -> Retained<NSPopUpButton> {
+    let tag = tag_of(&STATUS_OPTIONS, &option);
+    let action = sel!(changeSessionOption:);
+    let (popup, name) = match option {
+        StatusOption::FontSize => {
+            let titles = FONT_SIZES.map(|size| format!("{size} pt"));
+            (
+                popup(mtm, titles.each_ref().map(String::as_str), action, tag),
+                "文字の大きさ",
+            )
+        }
+        StatusOption::RenderWhitespace => {
+            let popup = popup(mtm, RENDER_WHITESPACES.map(|(_, title)| title), action, tag);
+            explain_render_whitespace(&popup);
+            (popup, "空白文字の表示")
+        }
+        StatusOption::Indent => (
+            popup(mtm, INDENTS.map(|(_, title)| title), action, tag),
+            "インデント",
+        ),
+        StatusOption::TabSize => {
+            let titles = TAB_SIZES.map(|size| size.to_string());
+            (
+                popup(mtm, titles.each_ref().map(String::as_str), action, tag),
+                "インデントの幅",
+            )
+        }
+    };
+    name_control(&popup, name);
+    popup
+}
+
+/// ステータスバーの右の部品を、右から設定ボタン・言語・インデント・空白文字の表示・文字の大きさの順に
+/// 置く（現行のフッターと同じ並び）。
+fn place_status_controls(
+    mtm: MainThreadMarker,
+    bar: &NSView,
+    options: &[Retained<NSPopUpButton>; 4],
+    language: &NSPopUpButton,
+    settings: &NSButton,
+) {
+    // 空白文字の表示だけは、選んだ項目の名前（「すべて」など）では何の設定か分からないので見出しを付ける
+    // （現行のフッターの「空白文字:」）。ほかは項目の名前で分かる。
+    let whitespace_label = label(mtm, "空白:");
+    whitespace_label.setTextColor(Some(&NSColor::secondaryLabelColor()));
+    whitespace_label.sizeToFit();
+    let [font_size, render_whitespace, indent, tab_size] = options;
+    let mut right = bar.frame().size.width - PADDING;
+    right = place_right(bar, settings, right) - GAP;
+    right = place_right(bar, language, right) - GROUP_GAP;
+    right = place_right(bar, tab_size, right) - PAIR_GAP;
+    right = place_right(bar, indent, right) - GROUP_GAP;
+    right = place_right(bar, render_whitespace, right) - PAIR_GAP;
+    right = place_right(bar, &whitespace_label, right) - GROUP_GAP;
+    place_right(bar, font_size, right);
 }
 
 /// e2e の台本が確かめる、ステータスバーの見えている文字。
@@ -756,6 +974,13 @@ fn bar_view(mtm: MainThreadMarker, height: f64) -> Retained<NSView> {
     );
     view.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
     view
+}
+
+/// 部品の名前を、ツールチップと読み上げの名前に付ける。
+fn name_control(control: &NSControl, name: &str) {
+    let name = NSString::from_str(name);
+    control.setToolTip(Some(&name));
+    control.setAccessibilityLabel(Some(&name));
 }
 
 fn label(mtm: MainThreadMarker, text: &str) -> Retained<NSTextField> {

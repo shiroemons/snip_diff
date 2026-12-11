@@ -339,6 +339,17 @@ define_class!(
         }
 
         // SAFETY: 上のとおり。
+        /// ステータスバーの文字の大きさ・空白文字の表示・インデントのポップアップ。どれかは部品のタグで分かる。
+        #[unsafe(method(changeSessionOption:))]
+        fn change_session_option(&self, sender: Option<&AnyObject>) {
+            guarded("changeSessionOption:", || {
+                if let Some(sender) = sender {
+                    app::change_session_option(self.ivars(), sender);
+                }
+            });
+        }
+
+        // SAFETY: 上のとおり。
         #[unsafe(method(showShortcuts:))]
         fn show_shortcuts(&self, _sender: Option<&AnyObject>) {
             guarded("showShortcuts:", || {

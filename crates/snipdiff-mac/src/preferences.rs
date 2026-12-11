@@ -18,9 +18,8 @@ use objc2_foundation::{MainThreadMarker, NSArray, NSPoint, NSRect, NSSize, NSStr
 use snipdiff_core::highlight::Language;
 use snipdiff_core::session::{DefaultEol, FONT_SIZE_MAX, FONT_SIZE_MIN, FONT_SIZE_STEP, ViewMode};
 use snipdiff_core::settings::{Change, Settings, TAB_SIZES};
-use snipdiff_core::view::RenderWhitespace;
 
-use crate::chrome::{self, LANGUAGES, THEMES};
+use crate::chrome::{self, INDENTS, LANGUAGES, RENDER_WHITESPACES, THEMES, tag_of_value};
 use crate::ffi;
 
 /// 開発者向けタブを出すか。現行と同じく開発中のビルドだけに出す。台本のビルドにも出し、タブの切り替えを
@@ -64,16 +63,6 @@ pub(crate) const ITEMS: [Item; 11] = [
     Item::DevMode,
 ];
 
-/// 空白文字の表示の選択肢（現行の設定画面の順）。タグはこの添字。
-const RENDER_WHITESPACE: [(RenderWhitespace, &str); 5] = [
-    (RenderWhitespace::None, "表示しない"),
-    (RenderWhitespace::Boundary, "単語間の 1 個以外"),
-    (RenderWhitespace::Selection, "選択範囲だけ"),
-    (RenderWhitespace::Trailing, "行末だけ"),
-    (RenderWhitespace::All, "すべて"),
-];
-/// インデントの方式の選択肢（設定の insertSpaces）。タグはこの添字。
-const INDENTS: [(bool, &str); 2] = [(true, "スペース"), (false, "タブ")];
 /// 改行コードの選択肢（設定の defaultEOL）。タグはこの添字。
 const EOLS: [(DefaultEol, &str); 3] = [
     (DefaultEol::Auto, "Auto"),
@@ -133,7 +122,7 @@ impl Preferences {
             .selectItemWithTag(isize::from(options.font_size));
         defaults
             .render_whitespace
-            .selectItemWithTag(tag_of_value(&RENDER_WHITESPACE, options.render_whitespace));
+            .selectItemWithTag(tag_of_value(&RENDER_WHITESPACES, options.render_whitespace));
         defaults
             .indent
             .selectItemWithTag(tag_of_value(&INDENTS, options.insert_spaces));
@@ -252,8 +241,9 @@ impl DefaultControls {
             mtm,
             Item::RenderWhitespace,
             "空白文字の表示",
-            (0..).zip(RENDER_WHITESPACE.map(|(_, title)| title)),
+            (0..).zip(RENDER_WHITESPACES.map(|(_, title)| title)),
         );
+        chrome::explain_render_whitespace(&render_whitespace);
         let indent = popup(
             mtm,
             Item::Indent,
@@ -358,7 +348,7 @@ pub(crate) fn change_of(sender: &AnyObject) -> Option<Change> {
         Item::AutoUpdate => Change::AutoUpdate(checked()?),
         Item::FontSize => Change::FontSize(u8::try_from(chosen()?).ok()?),
         Item::RenderWhitespace => {
-            Change::RenderWhitespace(RENDER_WHITESPACE.get(value_at(chosen()?)?)?.0)
+            Change::RenderWhitespace(RENDER_WHITESPACES.get(value_at(chosen()?)?)?.0)
         }
         Item::Indent => Change::InsertSpaces(INDENTS.get(value_at(chosen()?)?)?.0),
         Item::TabSize => Change::TabSize(u8::try_from(chosen()?).ok()?),
@@ -369,14 +359,6 @@ pub(crate) fn change_of(sender: &AnyObject) -> Option<Change> {
         Item::DevMode => Change::DevMode(checked()?),
     };
     Some(change)
-}
-
-/// 選択肢の並び `choices` の中で、値が `value` の項目のタグ（添字）。
-fn tag_of_value<T: PartialEq + Copy>(choices: &[(T, &str)], value: T) -> isize {
-    (0..)
-        .zip(choices)
-        .find_map(|(tag, (choice, _))| (*choice == value).then_some(tag))
-        .unwrap_or(-1)
 }
 
 fn set_checked(button: &NSButton, on: bool) {

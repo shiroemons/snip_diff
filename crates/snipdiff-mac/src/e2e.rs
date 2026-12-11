@@ -29,6 +29,7 @@
 //! | `SNIPDIFF_E2E=remap` | 差分を計算し直したときに、差分ペインの選択と表示の上端を保つかを確かめる。右の差分ペインを 100.4 段までスクロールして 1 行を選び、表示より上に行を足す・選んだ行を書き換える・左の上に行を足す（Side by Side）、Unified にして上に行を足す。見えていた行と段の中の位置、選んだ文字列、左右の上端がそろうかを見る |
 //! | `SNIPDIFF_E2E=restyle` | 外観や文字の大きさを変えても、ハイライトの解析を送り直さないかを確かめる。左右を名前のないペーストボードから置き換えて言語を JavaScript にし、解析し終えてから、表示 > テーマ（ダーク・ライト・システム）と ⌘+・⌘-・⌘0 を 1 手ごとに実行ループを挟んで行う。手ごとに、外観か文字の大きさが変わったこと、ハイライトのワーカーへの送信が増えていないこと、解析の結果が残っていることを見る。最後に Plain Text にして送り直すことを見る。手ごとに 1 か 0 を出し（`RESTYLE_*`）、全部が 1 なら `RESTYLE_SCENARIO=1` を出して終了する |
 //! | `SNIPDIFF_E2E=settings` | 設定ウィンドウと設定ファイルを確かめる。`SNIPDIFF_E2E_CONFIG_DIR` に設定ファイルの置き場を渡す。起動時に読んだ設定（テーマ・既定値・改行コード）で始まるかを見る（空の置き場なら既定値。設定ファイルを置いた置き場でも回す）。SnipDiff > 設定… で開き、タブと「今すぐ確認」の状態、開いただけでは書かないことを見る。部品を選んだときと同じく値を変えてアクションをレスポンダーチェーンに送り、テーマ・文字の大きさ（36 を選び、⌘- の後の ⌘0 で選んだ大きさに戻るか）・言語・改行コード（Auto で変えないか）・インデント・空白文字の表示・比較の方式・Compact が今のセッションに、自動更新と開発者モードがアプリの設定に反映されるかを見る。待ちの後に設定ファイルを読み直して同じ内容か、表示 > テーマ で変えた値が設定ウィンドウに写るか、esc と ⌘W で閉じるか（メインのウィンドウは ⌘W で閉じない）、変えた直後に終了時の書き出しを呼ぶと書くかを見る。どの手の後も、設定ウィンドウの表示が設定と合うかを見る。手ごとに 1 か 0 を出し（`SETTINGS_*`）、全部が 1 なら `SETTINGS_SCENARIO=1` を出して終了する |
+//! | `SNIPDIFF_E2E=status` | ステータスバーの表示の設定と差分ペインの空白の印を確かめる。両側を名前のないペーストボードから置き換え（単語の間の 1 個のスペース・連続する 2 個・行末の 1 個・行頭のタブ）、文字の大きさ・インデントの方式と幅・空白文字の表示（5 種）のポップアップで、部品を選んだときと同じく値を変えてアクションをレスポンダーチェーンに送る。session の値とポップアップの選択がそろうか（⌘+ で変えた大きさも写るか）、差分ペインがその設定で描くかを、見えている範囲を描かせて空白の印を数えて見る（選択範囲だけのモードでは、選んだ後の描き直しで印が出るかも見る）。設定ボタンで設定ウィンドウが開くか、ここで変えた値が設定に入らないか、ウィンドウを最小の大きさにしたときに部品が重ならないか（統計が長いときは状態の文字の末尾を省くか）を見る。手ごとに 1 か 0 を出し（`STATUS_*`）、全部が 1 なら `STATUS_SCENARIO=1` を出して終了する |
 //! | `SNIPDIFF_COMPACT=1` | 読み込みの前に Compact にする。読み込みの時間（`DIFF_MS`）が、貼り付けから Compact の強調が描かれるまでになる |
 //! | `SNIPDIFF_LANGUAGE=javascript` | `highlight` 以外の台本で、読み込みの後に言語を JavaScript にしてから進める |
 //! | `SNIPDIFF_APPEARANCE=dark` / `light` | 読み込みの前に、アプリの外観をダークかライトに固定する（システムの設定は変えない） |
@@ -88,6 +89,7 @@ mod panel;
 mod remap;
 mod restyle;
 mod settings;
+mod status;
 mod unicode;
 mod view;
 
@@ -134,8 +136,74 @@ enum Scenario {
     Remap,
     Restyle,
     Settings,
+    Status,
     /// 全面置換などの読み込みの後に Compact をオンにし、強調が描かれるまでを測る。
     CompactOn,
+}
+
+impl Scenario {
+    /// `SNIPDIFF_E2E` の値の台本。知らない値なら、読み込みを測るだけにする。
+    fn named(name: &str) -> Self {
+        match name {
+            "typing" => Self::Typing,
+            "align" => Self::Align,
+            "snapshot" => Self::Snapshot,
+            "highlight" => Self::Highlight,
+            "crlf" => Self::Crlf,
+            "ime" => Self::Ime,
+            "scroll" => Self::Scroll,
+            "cancel" => Self::Cancel,
+            "commands" => Self::Commands,
+            "chrome" => Self::Chrome,
+            "view" => Self::View,
+            "fold" => Self::Fold,
+            "panel" => Self::Panel,
+            "overview" => Self::Overview,
+            "edit" => Self::Edit,
+            "unicode" => Self::Unicode,
+            "controls" => Self::Controls,
+            "menus" => Self::Menus,
+            "compact" => Self::Compact,
+            "compact-on" => Self::CompactOn,
+            "remap" => Self::Remap,
+            "restyle" => Self::Restyle,
+            "settings" => Self::Settings,
+            "status" => Self::Status,
+            _ => Self::Load,
+        }
+    }
+
+    /// 読み込みの差分が描かれた後に始める処理。読み込みだけの台本と、打鍵の台本（読み込みの後も
+    /// 打鍵の後も同じく次の打鍵へ進む）は `None`。
+    fn start_after_load(self) -> Option<fn()> {
+        let start: fn() = match self {
+            Self::Load | Self::Typing => return None,
+            Self::Align => check_alignment,
+            Self::Snapshot => start_snapshot,
+            Self::Scroll => || scroll_step(ScrollPhase::Lines(SCROLL_LINE_STEPS)),
+            Self::Highlight => start_highlight,
+            Self::Crlf => paste_crlf,
+            Self::Ime => start_ime,
+            Self::Cancel => start_cancel,
+            Self::Commands => commands::start,
+            Self::Chrome => chrome::start,
+            Self::CompactOn => start_compact_on,
+            Self::Compact => compact::start,
+            Self::Overview => overview::start,
+            Self::Edit => edit::start,
+            Self::Unicode => unicode::start,
+            Self::Controls => controls::start,
+            Self::Menus => menus::start,
+            Self::Remap => remap::start,
+            Self::Restyle => restyle::start,
+            Self::Settings => settings::start,
+            Self::Status => status::start,
+            Self::Panel => panel::start,
+            Self::Fold => fold::start,
+            Self::View => view::start,
+        };
+        Some(start)
+    }
 }
 
 /// スクロールの台本の段階。
@@ -290,32 +358,7 @@ pub(crate) fn start(mtm: MainThreadMarker) {
     };
     // この環境変数の名前は、製品のビルドに台本実行機能が入っていないことの目印にもなる
     // （scripts/verify-migration.sh が実行ファイルにこの文字列がないことを確かめる）。台本の外では使わない。
-    let scenario = match std::env::var("SNIPDIFF_E2E").as_deref() {
-        Ok("typing") => Scenario::Typing,
-        Ok("align") => Scenario::Align,
-        Ok("snapshot") => Scenario::Snapshot,
-        Ok("highlight") => Scenario::Highlight,
-        Ok("crlf") => Scenario::Crlf,
-        Ok("ime") => Scenario::Ime,
-        Ok("scroll") => Scenario::Scroll,
-        Ok("cancel") => Scenario::Cancel,
-        Ok("commands") => Scenario::Commands,
-        Ok("chrome") => Scenario::Chrome,
-        Ok("view") => Scenario::View,
-        Ok("fold") => Scenario::Fold,
-        Ok("panel") => Scenario::Panel,
-        Ok("overview") => Scenario::Overview,
-        Ok("edit") => Scenario::Edit,
-        Ok("unicode") => Scenario::Unicode,
-        Ok("controls") => Scenario::Controls,
-        Ok("menus") => Scenario::Menus,
-        Ok("compact") => Scenario::Compact,
-        Ok("compact-on") => Scenario::CompactOn,
-        Ok("remap") => Scenario::Remap,
-        Ok("restyle") => Scenario::Restyle,
-        Ok("settings") => Scenario::Settings,
-        _ => Scenario::Load,
-    };
+    let scenario = Scenario::named(&std::env::var("SNIPDIFF_E2E").unwrap_or_default());
     let (left, right) = match (
         std::fs::read_to_string(&left),
         std::fs::read_to_string(&right),
@@ -427,6 +470,11 @@ pub(crate) fn highlight_submitted() {
     restyle::highlight_submitted();
 }
 
+/// 差分ペインが空白の印を `count` 個描いた。
+pub(crate) fn whitespace_drawn(side: Side, count: usize) {
+    status::whitespace_drawn(side, count);
+}
+
 /// 世代を差し替えた直後に呼ばれる。待っている世代なら、差分ペインの描画を待つ。
 pub(crate) fn applied(report: &ApplyReport) {
     compact::applied(report);
@@ -507,81 +555,14 @@ fn finish_measurement(drawing: Drawing) {
     {
         with_current(|controller| controller.set_language(Some(Language::JavaScript)));
     }
-    match scenario {
-        Some(Scenario::Typing) => after(delay, next_stroke),
-        Some(Scenario::Align) if waiting.kind == WaitingKind::Load => {
-            after(SETTLE, check_alignment);
-        }
-        Some(Scenario::Snapshot) if waiting.kind == WaitingKind::Load => {
-            after(SETTLE, start_snapshot);
-        }
-        Some(Scenario::Scroll) if waiting.kind == WaitingKind::Load => {
-            after(SETTLE, || {
-                scroll_step(ScrollPhase::Lines(SCROLL_LINE_STEPS));
-            });
-        }
-        Some(Scenario::Highlight) if waiting.kind == WaitingKind::Load => {
-            after(SETTLE, start_highlight);
-        }
-        Some(Scenario::Crlf) if waiting.kind == WaitingKind::Load => {
-            after(SETTLE, paste_crlf);
-        }
-        Some(Scenario::Ime) if waiting.kind == WaitingKind::Load => {
-            after(SETTLE, start_ime);
-        }
-        Some(Scenario::Cancel) if waiting.kind == WaitingKind::Load => {
-            after(SETTLE, start_cancel);
-        }
-        Some(Scenario::Cancel) if waiting.kind == WaitingKind::Cancel => {
-            after(delay, finish_cancel);
-        }
-        Some(Scenario::Commands) if waiting.kind == WaitingKind::Load => {
-            after(SETTLE, commands::start);
-        }
-        Some(Scenario::Chrome) if waiting.kind == WaitingKind::Load => {
-            after(SETTLE, chrome::start);
-        }
-        Some(Scenario::CompactOn) if waiting.kind == WaitingKind::Load => {
-            after(SETTLE, start_compact_on);
-        }
-        Some(Scenario::CompactOn) if waiting.kind == WaitingKind::CompactOn => {
-            after(delay, finish_cancel);
-        }
-        Some(Scenario::Compact) if waiting.kind == WaitingKind::Load => {
-            after(SETTLE, compact::start);
-        }
-        Some(Scenario::Overview) if waiting.kind == WaitingKind::Load => {
-            after(SETTLE, overview::start);
-        }
-        Some(Scenario::Edit) if waiting.kind == WaitingKind::Load => {
-            after(SETTLE, edit::start);
-        }
-        Some(Scenario::Unicode) if waiting.kind == WaitingKind::Load => {
-            after(SETTLE, unicode::start);
-        }
-        Some(Scenario::Controls) if waiting.kind == WaitingKind::Load => {
-            after(SETTLE, controls::start);
-        }
-        Some(Scenario::Menus) if waiting.kind == WaitingKind::Load => {
-            after(SETTLE, menus::start);
-        }
-        Some(Scenario::Remap) if waiting.kind == WaitingKind::Load => {
-            after(SETTLE, remap::start);
-        }
-        Some(Scenario::Restyle) if waiting.kind == WaitingKind::Load => {
-            after(SETTLE, restyle::start);
-        }
-        Some(Scenario::Settings) if waiting.kind == WaitingKind::Load => {
-            after(SETTLE, settings::start);
-        }
-        Some(Scenario::Panel) if waiting.kind == WaitingKind::Load => {
-            after(SETTLE, panel::start);
-        }
-        Some(Scenario::Fold) if waiting.kind == WaitingKind::Load => {
-            after(SETTLE, fold::start);
-        }
-        Some(Scenario::View) if waiting.kind == WaitingKind::Load => {
-            after(SETTLE, view::start);
+    match (scenario, waiting.kind) {
+        (Some(Scenario::Typing), _) => after(delay, next_stroke),
+        (Some(Scenario::Cancel), WaitingKind::Cancel)
+        | (Some(Scenario::CompactOn), WaitingKind::CompactOn) => after(delay, finish_cancel),
+        (Some(scenario), WaitingKind::Load) => {
+            if let Some(start) = scenario.start_after_load() {
+                after(SETTLE, start);
+            }
         }
         _ => {}
     }

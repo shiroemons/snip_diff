@@ -711,10 +711,16 @@ pub(crate) fn draw_whitespace(context: &DrawContext<'_>, glyphs: NSRange) {
     let dots = NSBezierPath::bezierPath();
     let arrows = NSBezierPath::bezierPath();
     let mut spans: Option<LineSpans<'_>> = None;
+    #[cfg(feature = "e2e-driver")]
+    let mut drawn = 0_usize;
     for mark in &list.whitespace {
         let line_spans = spans_of(&mut spans, geometry, mark.line);
         if !line_spans.is_drawn(mark.offset, context.drawing) {
             continue;
+        }
+        #[cfg(feature = "e2e-driver")]
+        {
+            drawn += 1;
         }
         let (x, width) = line_spans.span(mark.offset..mark.offset + 1);
         let center_y = geometry.line_top(mark.line) + geometry.line_height / 2.0;
@@ -742,6 +748,8 @@ pub(crate) fn draw_whitespace(context: &DrawContext<'_>, glyphs: NSRange) {
     dots.fill();
     color.setStroke();
     arrows.stroke();
+    #[cfg(feature = "e2e-driver")]
+    crate::e2e::whitespace_drawn(geometry.render.model.side(), drawn);
 }
 
 #[cfg(test)]
