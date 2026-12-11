@@ -18,6 +18,8 @@ repo=$(cd "$(dirname "$0")/../.." && pwd)
 exe=${1:-$repo/target/release/SnipDiff}
 data=$repo/scripts/bench/data
 work=$(mktemp -d "${TMPDIR:-/tmp}/snipdiff-welcome.XXXXXX")
+# Dock に製品と同じアイコンを出すため、.app に包んで起動する。
+exe=$("$repo/scripts/bench/e2e-app.sh" "$exe" "$work/SnipDiffE2E.app") || exit 1
 failed=0
 
 # Electron 版の残り（一覧の一部）と、Electron 版の更新の残りを置く

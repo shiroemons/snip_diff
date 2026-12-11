@@ -103,23 +103,7 @@ if [ -z "${RUST_EXE:-}" ]; then
 fi
 [ -x "$RUST_EXE" ] || { echo "RUST_EXE が実行できない: $RUST_EXE" >&2; exit 1; }
 rust_app=$out/SnipDiffE2E.app
-rust_exe=$rust_app/Contents/MacOS/SnipDiff
-rm -rf "$rust_app"
-mkdir -p "$rust_app/Contents/MacOS"
-cp "$RUST_EXE" "$rust_exe"
-cat > "$rust_app/Contents/Info.plist" <<'PLIST'
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>CFBundleExecutable</key><string>SnipDiff</string>
-  <key>CFBundleIdentifier</key><string>dev.local.snipdiff-e2e-bench</string>
-  <key>CFBundleName</key><string>SnipDiffE2E</string>
-  <key>CFBundlePackageType</key><string>APPL</string>
-  <key>NSHighResolutionCapable</key><true/>
-</dict>
-</plist>
-PLIST
+rust_exe=$("$repo/scripts/bench/e2e-app.sh" "$RUST_EXE" "$rust_app") || exit 1
 
 # --- .app の大きさ ---
 if [ "$hidden" != 1 ] && [ "$size" = 1 ]; then

@@ -22,6 +22,9 @@ Rust 移行の候補（現行の Electron 版と、AppKit・GPUI・wry の試作
 | `run_all.sh` | 全候補を同じ条件で順に計る。`measure.sh` と Playwright を呼ぶ |
 | `gen-data.sh` | 2 万行の入力データ（`data/`）を作り直す |
 | `stage1.sh` | 段階 1 の判定の計測。Rust 版と Electron 版を同じ回に交互に測る |
+| `scenarios.sh` | 正しさを確かめる台本を、透明なウィンドウのモードですべて回す |
+| `welcome.sh` | 台本 `welcome` を、同じ置き場で起動を重ねて 4 つの場面で回す |
+| `e2e-app.sh` | 台本のビルドを、製品と同じアイコンの `.app` に包む |
 | `pw/playwright.config.ts` | Playwright の設定。`pw/*.bench.ts` を 1 並列で走らせる |
 | `pw/electron.bench.ts` | Electron 版の TTI・差分・編集・Compact の計測（初版） |
 | `pw/electron-uptodate.bench.ts` | 同（改訂版）。差分が最新の入力に一致するまでと、全面置換を測る |
@@ -73,7 +76,7 @@ SNIPDIFF_E2E=align \
 
 台本の一覧は `crates/snipdiff-mac/src/e2e.rs` の冒頭にあります。
 
-画面を使わずに正しさだけを確かめるときは、`SNIPDIFF_E2E_HIDDEN=1` を付けます。ウィンドウが透明になり、クリックも素通りし、前面にも出ません。行揃え（`align`）・CRLF（`crlf`）・変換中の入力（`ime`）・貼り付けて置換とクリアと入替（`commands`）・入力ペインの上のバーとステータスバーとツールバー（`chrome`）・行番号のガターと変更箇所の移動と表示メニュー（`view`）・画像（`snapshot`）・設定ウィンドウ（`settings`。`SNIPDIFF_E2E_CONFIG_DIR` に設定ファイルの置き場を渡す）・ステータスバーの表示の設定と空白の印（`status`）・設定の「デフォルトに戻す…」（`reset`）・Electron 版から更新した起動の後始末と案内のシート（`welcome`。`scripts/bench/welcome.sh` で 4 つの場面を回す）の確認に使えます。前面にないアプリは計算も描画も遅くなるので、時間の値は判定に使いません。メモリは前面より小さく出ます（2 万行の読み込みのピークで 110 MiB と 255 MiB）。差の大半は前面でだけ確保されるウィンドウの描画用のメモリなので、ピークの予算はこのモードの値で判定します（設計書 16 章、`stage1.sh` の `HIDDEN=1`）。
+画面を使わずに正しさだけを確かめるときは、`SNIPDIFF_E2E_HIDDEN=1` を付けます。ウィンドウが透明になり、クリックも素通りし、前面にも出ません。行揃え（`align`）・CRLF（`crlf`）・変換中の入力（`ime`）・貼り付けて置換とクリアと入替（`commands`）・入力ペインの上のバーとステータスバーとツールバー（`chrome`）・行番号のガターと変更箇所の移動と表示メニュー（`view`）・画像（`snapshot`）・設定ウィンドウ（`settings`。`SNIPDIFF_E2E_CONFIG_DIR` に設定ファイルの置き場を渡す）・ステータスバーの表示の設定と空白の印（`status`）・設定の「デフォルトに戻す…」（`reset`）・Electron 版から更新した起動の後始末と案内のシート（`welcome`。`scripts/bench/welcome.sh` で 4 つの場面を回す）の確認に使えます。これらの台本は `scripts/bench/scenarios.sh` でまとめて回せます。前面にないアプリは計算も描画も遅くなるので、時間の値は判定に使いません。メモリは前面より小さく出ます（2 万行の読み込みのピークで 110 MiB と 255 MiB）。差の大半は前面でだけ確保されるウィンドウの描画用のメモリなので、ピークの予算はこのモードの値で判定します（設計書 16 章、`stage1.sh` の `HIDDEN=1`）。
 
 ## 計測の実行
 
