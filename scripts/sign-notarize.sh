@@ -37,10 +37,11 @@ sign_app() {
     framework="$app/Contents/Frameworks/Sparkle.framework"
     version_dir="$(sparkle_version_dir "$framework")"
 
-    # 内側から外側へ。Autoupdate → Updater.app → Sparkle.framework → 本体。
+    # 内側から外側へ。Autoupdate → Updater.app → Sparkle.framework → Squirrel.framework → 本体。
     sign "$version_dir/Autoupdate"
     sign "$version_dir/Updater.app"
     sign "$framework"
+    sign "$app/Contents/Frameworks/Squirrel.framework"
     sign "$app"
 }
 

@@ -241,6 +241,20 @@ else
     fail "Sparkle.framework/Versions/Current がシンボリックリンクでない（.app）"
 fi
 
+# check_shipit_shim <.app> <どこの .app か>: Electron 版の Squirrel が置き換えの後にアプリの起動を任せる
+# ファイルが、実行できる形であるか。ないと、更新の後にアプリが起動し直さない（packaging/squirrel-shim/ShipIt）。
+check_shipit_shim() {
+    local shim="$1/Contents/Frameworks/Squirrel.framework/Resources/ShipIt"
+    if [[ -f "$shim" && -x "$shim" ]]; then
+        pass "Squirrel の起動の代わり（ShipIt）が実行できる（$2）"
+    else
+        fail "Squirrel の起動の代わり（ShipIt）がないか、実行できない（$2）"
+    fi
+}
+
+echo "--- Squirrel の起動の代わり"
+check_shipit_shim "$app" ".app"
+
 echo "--- zip"
 zip_tmp="$(mktemp -d)"
 trap 'rm -rf "$zip_tmp"' EXIT
@@ -253,6 +267,7 @@ if ditto -x -k "$zip" "$zip_tmp"; then
     else
         fail "Sparkle.framework/Versions/Current がシンボリックリンクでない（zip）"
     fi
+    check_shipit_shim "$unzipped" "zip"
     if codesign --verify --strict --deep "$unzipped" 2>&1; then
         pass "zip を展開した .app の署名"
     else

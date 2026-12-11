@@ -487,10 +487,16 @@ session のコマンドが改行コードと文字の大きさをどう変える
 - Rust 版も識別子 `com.snipdiff.app`、Team ID U4Y9MKZ4GZ の Developer ID で署名し、Electron 版の electron-updater（Squirrel.Mac）から更新できるようにする。
 - Rust 版のリリースにも latest-mac.yml を載せ続ける。書式は現行に合わせる: version、files[]（url・sha512・size。zip と dmg）、path、sha512、releaseDate（ISO 8601）、minimumSystemVersion: 22.0.0。sha512 は `openssl dgst -sha512 -binary | base64`。ステープル後の最終 zip から計算する。
 - zip は `ditto -c -k --keepParent` で作り、名前は SnipDiff-<ver>-universal-mac.zip。直下に .app、Sparkle.framework のシンボリックリンクを保つ。blockmap は作らない（なしで更新できることを試験で確認）。
+- Rust 版の .app に、Squirrel の ShipIt の代わりを入れる（Contents/Frameworks/Squirrel.framework/Resources/ShipIt。中身は packaging/squirrel-shim/ShipIt）。
+  - macOS 11 以降の ShipIt は、置き換えの後に、新しいアプリの中の同じパスを `___launch___ <アプリのパス>` の引数で起動し、アプリの起動を任せる（Squirrel.Mac の ShipIt-main.m）。
+  - このファイルがないと、置き換えは済んでもアプリが起動し直さない。段階 0 の試験で、利用者が「再起動してインストール」を押すとアプリが閉じたままになることを確かめた。
+  - 代わりのファイルは `open` でアプリを開くだけのシェルスクリプトにする。codesign が .framework を入れ子のバンドルとして扱うので、実行ファイルのない最小のフレームワークの形にして、Sparkle.framework の後、本体の前に署名する。
+  - latest-mac.yml を載せ続ける間は、すべての版に入れる（Electron 版の利用者は、どの版にでも飛んで上がるため）。
 - 機械検査（scripts/verify-migration.sh、CI で実行）:
   - 旧版（2026.10.1）の designated requirement で新版を検証する（`codesign --verify -R="<旧 DR>" SnipDiff.app`）。Squirrel.Mac の検証に最も近い。
   - codesign --verify --strict --deep、spctl -a。
   - Sparkle.framework に XPCServices が残っていないこと。
+  - .app と zip の両方に、ShipIt の代わりが実行できる形であること。
   - 最終 zip から sha512 と EdDSA 署名を再計算し、latest-mac.yml と appcast.xml の両方と一致すること。
   - CFBundleVersion が直前の版より大きいこと。latest-mac.yml の version、CFBundleShortVersionString、appcast の sparkle:shortVersionString が一致すること。
 - 版番号（0 埋めなしの CalVer）と最小 OS（13.0 と、latest-mac.yml 用の Darwin 版 22.0.0）は、スクリプトの 1 つの変数から作る。

@@ -86,5 +86,15 @@ plutil -lint "$SNIPDIFF_APP_PATH/Contents/Info.plist"
 # 拡張属性やリソースフォークの扱いまで含めて macOS 標準の ditto に揃える。
 ditto "$SPARKLE_DIR/Sparkle.framework" "$SNIPDIFF_APP_PATH/Contents/Frameworks/Sparkle.framework"
 
+# Electron 版の Squirrel は、置き換えた後のアプリの中の Squirrel.framework/Resources/ShipIt に、アプリの起動を
+# 任せる（packaging/squirrel-shim/ShipIt）。.framework のフォルダーは codesign が入れ子のバンドルとして
+# 扱うので、実行ファイルのない最小のフレームワークの形にする。
+squirrel="$SNIPDIFF_APP_PATH/Contents/Frameworks/Squirrel.framework"
+mkdir -p "$squirrel/Versions/A/Resources"
+cp packaging/squirrel-shim/Info.plist packaging/squirrel-shim/ShipIt "$squirrel/Versions/A/Resources/"
+chmod 755 "$squirrel/Versions/A/Resources/ShipIt"
+ln -s A "$squirrel/Versions/Current"
+ln -s Versions/Current/Resources "$squirrel/Resources"
+
 echo "組み立てた: $SNIPDIFF_APP_PATH"
 lipo -archs "$SNIPDIFF_APP_PATH/Contents/MacOS/$SNIPDIFF_APP_NAME"
