@@ -245,10 +245,34 @@ fn 文字種を置き換えた構文は_日本語の識別子を含む_js_を元
          let $変数2 = /[\\p{L}_]+/u.test(`あ${名前}`);\n\
          export { 部品 as Ünicode, 定数A };\n"
     );
-    let mut approximated = Harness::new();
+    assert_same_colors_as_original(&text);
+}
+
+#[test]
+fn 識別子の始まりに後読みを足した構文は_識別子で始まる規則の文脈を元の構文と同じ色で塗る() {
+    // 後読みを足した正規表現が使われる文脈（関数の代入・宣言、呼び出し、プロパティ、オブジェクトの
+    // キー、分割代入、クラスのフィールド、ラベル、タグ付きテンプレート）と、数字や記号の直後の識別子。
+    let text = "outer: for (const x of xs) { break outer; }\n\
+         const f = function () {}, g = async (a) => a, h = function* named() {};\n\
+         obj.method = async function () {}; obj.arrow = () => 1;\n\
+         function declared({ key: renamed, other = 1 }, [first, ...rest]) { return first; }\n\
+         const { a: { b: deep }, c } = source;\n\
+         const literal = { get value() { return 1; }, set value(v) {}, async *gen() {}, key: 1, [computed]: 2, short };\n\
+         class Widget extends Base { static count = 0; #secret = 1; get size() { return this.#secret; } constructor() { super(); } }\n\
+         const html = tag`a${value}b`; const nested = obj.tag`x`; new Foo().bar(baz)(qux);\n\
+         const escaped = \\u0061bc + a\\u0062c; const n = 1e3 + 0x1f + 10n; x = 1ab;\n\
+         const 名前 = 名前2.値(引数); label名: 名前;\n\
+         s = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n\
+         t = \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\" + ccccccccccccccccccccccccccccc;\n";
+    assert_same_colors_as_original(text);
+}
+
+/// アプリの構文（build.rs が書き換えたもの）と、書き換える前の two-face の構文で、`text` の各行を同じ色で塗る。
+fn assert_same_colors_as_original(text: &str) {
+    let mut rewritten = Harness::new();
     let mut original = Harness::using(&FIXTURE.original);
-    let (after, before) = (approximated.fresh(&text), original.fresh(&text));
-    let (after_table, before_table) = (approximated.table(), original.table());
+    let (after, before) = (rewritten.fresh(text), original.fresh(text));
+    let (after_table, before_table) = (rewritten.table(), original.table());
     for (number, (line, (after, before))) in
         text.split('\n').zip(after.iter().zip(&before)).enumerate()
     {

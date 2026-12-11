@@ -21,7 +21,10 @@ mod theme_vs;
 #[cfg(test)]
 mod tests;
 
-// build.rs が使う文字種の置き換え。中身を試すために、テストでだけ取り込む。
+// build.rs が使う正規表現の書き換え。中身を試すために、テストでだけ取り込む。
+#[cfg(test)]
+#[path = "../build/identifier_guard.rs"]
+mod identifier_guard;
 #[cfg(test)]
 #[path = "../build/unicode_classes.rs"]
 mod unicode_classes;
