@@ -136,49 +136,12 @@ jobs:
           CSC_LINK: ${{ secrets.CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: |
-          keychain="$RUNNER_TEMP/signing.keychain-db"
-          password="$(uuidgen)"
-          cert="$RUNNER_TEMP/cert.p12"
-          # electron-builder と同じく、CSC_LINK は p12 を base64 にした値として扱う。
-          printf '%s' "$CSC_LINK" | base64 --decode > "$cert"
-          security create-keychain -p "$password" "$keychain"
-          security set-keychain-settings -lut 21600 "$keychain"
-          security unlock-keychain -p "$password" "$keychain"
-          security import "$cert" -k "$keychain" -P "$CSC_KEY_PASSWORD" -T /usr/bin/codesign
-          rm -f "$cert"
-          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" > /dev/null
-          # codesign が見つけられるよう、検索の一覧の先頭に足す（既定のキーチェーンは変えない）。
-          existing=()
-          while IFS= read -r line; do
-            line="${line#"${line%%[![:space:]]*}"}"
-            existing+=("${line//\"/}")
-          done < <(security list-keychains -d user)
-          security list-keychains -d user -s "$keychain" "${existing[@]}"
-          identity="$(security find-identity -v -p codesigning "$keychain" \
-            | awk -F'"' -v team="($APPLE_TEAM_ID)" '/Developer ID Application/ && index($2, team) { print $2; exit }')"
-          if [[ -z "$identity" ]]; then
-            echo "Team ID ${APPLE_TEAM_ID} の Developer ID Application の証明書が見つからない" >&2
-            exit 1
-          fi
-          echo "署名の ID: $identity"
-          echo "CODESIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
-          echo "SIGNING_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
+        run: scripts/ci/import-signing-certificate.sh
 
       - name: Create Sparkle test key
-        # 本番と同じ手順（Sparkle の generate_keys と sign_update）で、この実行だけの検証用の鍵を作る。
-        # 本番の鍵とは混ぜない（設計書 13 章）。
+        # 鍵の生成で確認の画面が出て止まったときに、早く打ち切る。
         timeout-minutes: 5
-        run: |
-          scripts/fetch-sparkle.sh
-          source scripts/config.sh
-          account="snipdiff-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          "$SPARKLE_DIR/bin/generate_keys" --account "$account" > /dev/null
-          public_key="$("$SPARKLE_DIR/bin/generate_keys" --account "$account" -p)"
-          key_file="$RUNNER_TEMP/sparkle-ed-key"
-          "$SPARKLE_DIR/bin/generate_keys" --account "$account" -x "$key_file"
-          echo "SPARKLE_PUBLIC_ED_KEY=$public_key" >> "$GITHUB_ENV"
-          echo "SPARKLE_ED_KEY_FILE=$key_file" >> "$GITHUB_ENV"
+        run: scripts/ci/create-sparkle-test-key.sh
 
       - name: Build app
         run: scripts/build-app.sh
