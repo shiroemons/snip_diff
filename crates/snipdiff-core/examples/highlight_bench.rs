@@ -2,11 +2,13 @@
 //!
 //! ```text
 //! scripts/bench/gen-data.sh
-//! cargo run --release -p snipdiff-core --example highlight_bench [左の JS] [右の JS]
+//! cargo run --release -p snipdiff-core --example highlight_bench [左のファイル] [右のファイル]
+//! LANGUAGE=typescript cargo run --release -p snipdiff-core --example highlight_bench 左.ts 右.ts
 //! ```
 //!
 //! 左の既定は scripts/bench/data/real20k.js（react-dom の先頭 2 万行）、右の既定は左と同じ。
-//! 1% の行を変えた右は real20k-edited.js、全面置換は other20k.js を右に渡す。測るもの:
+//! 1% の行を変えた右は real20k-edited.js、全面置換は other20k.js を右に渡す。言語は環境変数 `LANGUAGE` に
+//! 設定ファイルと同じ ID（`typescript` など）で渡す。既定は `javascript`。測るもの:
 //! - `visible-top` / `visible-end`: 言語を選んでから、表示範囲（先頭か末尾の 40 行）の結果が届くまで。
 //! - `full`: 言語を選んでから、左右とも全行を先頭から解析し終えるまで。
 //! - `edit-top`: 全行を解析した後、左の先頭近くに 1 行足してから、解析し終えるまで（収束の速さ）。
@@ -70,9 +72,12 @@ fn main() {
     let mut args = env::args().skip(1).map(PathBuf::from);
     let left_path = args.next().unwrap_or_else(default_input);
     let right_path = args.next().unwrap_or_else(|| left_path.clone());
+    let id = env::var("LANGUAGE").unwrap_or_else(|_| Language::JavaScript.id().to_owned());
+    let language =
+        Language::from_id(&id).unwrap_or_else(|| panic!("LANGUAGE={id} は言語の ID ではない"));
     let inputs = [Input::read(&left_path), Input::read(&right_path)];
     println!(
-        "left={} right={} lines={}/{}",
+        "language={id} left={} right={} lines={}/{}",
         left_path.display(),
         right_path.display(),
         inputs[0].index.line_count(),
@@ -84,6 +89,7 @@ fn main() {
     let started = Instant::now();
     run(
         &mut Session::new(ScopedThreads),
+        language,
         [&tiny, &tiny],
         [0..1, 0..1],
     );
@@ -96,7 +102,7 @@ fn main() {
         let started = Instant::now();
         let mut first = None;
         let request = HighlightRequest {
-            language: Some(Language::JavaScript),
+            language: Some(language),
             original: Arc::clone(&inputs[0].text),
             modified: Arc::clone(&inputs[1].text),
             visible: [vec![left_chars.clone()], vec![right_chars.clone()]],
@@ -130,6 +136,7 @@ fn main() {
             let started = Instant::now();
             run(
                 &mut session,
+                language,
                 [&edited, &inputs[1].text],
                 [left_chars, right_chars],
             );
@@ -138,10 +145,15 @@ fn main() {
     }
 }
 
-fn run(session: &mut Session, texts: [&Arc<[u16]>; 2], visible: [Range<usize>; 2]) {
+fn run(
+    session: &mut Session,
+    language: Language,
+    texts: [&Arc<[u16]>; 2],
+    visible: [Range<usize>; 2],
+) {
     let [original, modified] = texts.map(Arc::clone);
     let request = HighlightRequest {
-        language: Some(Language::JavaScript),
+        language: Some(language),
         original,
         modified,
         visible: visible.map(|chars| vec![chars]),
