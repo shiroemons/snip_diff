@@ -10,7 +10,7 @@ unit	app/renderer/App.test.tsx	App > Rendering > should render main components	d
 unit	app/renderer/App.test.tsx	App > Rendering > should initialize session on mount	core	snipdiff_core::session::tests::a_new_session_with_the_initial_defaults_is_plain_text_and_lf	session: 起動時に空のセッションが1つ作られる
 unit	app/renderer/App.test.tsx	App > Theme management > should apply dark theme by default in auto mode	scenario	e2e::menus::MENUS_THEME_SYSTEM	テーマ自動でシステムがダークなら暗い配色になる
 unit	app/renderer/App.test.tsx	App > Theme management > should apply light theme when system uses light colors	scenario	e2e::menus::MENUS_THEME_SYSTEM	テーマ自動でシステムがライトなら明るい配色になる
-unit	app/renderer/App.test.tsx	App > Theme management > should apply explicit theme when set	scenario		設定で明示したテーマが起動時に適用される
+unit	app/renderer/App.test.tsx	App > Theme management > should apply explicit theme when set	scenario	e2e::settings::SETTINGS_LOADED	設定で明示したテーマが起動時に適用される
 unit	app/renderer/App.test.tsx	App > Theme management > should handle theme changes	scenario	e2e::menus::MENUS_THEME_SYSTEM	システムのテーマ変更に追従して配色が切り替わる
 unit	app/renderer/App.test.tsx	App > Theme management > should handle missing Electron API gracefully	drop		ブラウザー実行モード向けの分岐で Rust 版に無い
 unit	app/renderer/App.test.tsx	App > Theme management > should apply explicit theme in browser mode when theme is not auto	drop		ブラウザー実行モード向けの分岐で Rust 版に無い
@@ -18,7 +18,7 @@ unit	app/renderer/App.test.tsx	App > Theme management > should handle theme.get 
 unit	app/renderer/App.test.tsx	App > Theme management > should handle theme.get error gracefully when switching to auto mode	drop		IPC の取得エラー処理（Electron 固有）
 unit	app/renderer/App.test.tsx	App > Header integration > should call handleSwap when Header swap button is clicked	scenario	e2e::commands::COMMANDS_SWAP	入替ボタンで左右の内容が入れ替わる
 unit	app/renderer/App.test.tsx	App > Header integration > should call handleClear when Header clear button is clicked	scenario	e2e::commands::COMMANDS_CLEAR	クリアボタンで左右とも空になる
-unit	app/renderer/App.test.tsx	App > Menu events > should handle settings.onOpen event	scenario		メニューから設定画面が開く
+unit	app/renderer/App.test.tsx	App > Menu events > should handle settings.onOpen event	scenario	e2e::settings::SETTINGS_OPEN	メニューから設定画面が開く
 unit	app/renderer/App.test.tsx	App > Menu events > should handle view.onModeChange event for unified mode	scenario	e2e::compact::COMPACT_UNIFIED	メニューで統合表示に切り替わる
 unit	app/renderer/App.test.tsx	App > Menu events > should handle view.onModeChange event for side-by-side mode	scenario	e2e::compact::COMPACT_SIDE_BY_SIDE	メニューで左右並べ表示に切り替わる
 unit	app/renderer/App.test.tsx	App > Menu events > should handle view.onToggleCompact event	scenario	e2e::compact::COMPACT_OFF_AGAIN	メニューで Compact モードが切り替わる
@@ -37,7 +37,7 @@ unit	app/renderer/App.test.tsx	App > Cleanup - window.electron listeners > shoul
 unit	app/renderer/App.test.tsx	App > Cleanup - window.electron listeners > should remove settings and view listeners on unmount	drop		IPC リスナー解除の検査（Electron 固有）
 unit	app/renderer/App.test.tsx	App > Cleanup - window.electron listeners > should remove window maximized listener on unmount	drop		IPC リスナー解除の検査（Electron 固有）
 unit	app/renderer/App.test.tsx	App > Cleanup - window.electron listeners > should handle window maximized state changes	drop		最大化状態の IPC 通知。ネイティブのタイトルバーを使う
-unit	app/renderer/App.test.tsx	App > Menu event handling > should handle settings modal open from menu	scenario		メニューから設定画面が開く
+unit	app/renderer/App.test.tsx	App > Menu event handling > should handle settings modal open from menu	scenario	e2e::settings::SETTINGS_OPEN	メニューから設定画面が開く
 unit	app/renderer/App.test.tsx	App > Menu event handling > should handle view mode change from menu	scenario	e2e::compact::COMPACT_UNIFIED	メニューで表示モードが切り替わる
 unit	app/renderer/App.test.tsx	App > Menu event handling > should handle compact mode toggle from menu	scenario	e2e::compact::COMPACT_OFF_AGAIN	メニューで Compact モードが切り替わる
 unit	app/renderer/components/Footer.test.tsx	Footer > Rendering > should return null when no active session	drop		React の null 返却のみで、Rust のステータスバーは常に存在する
@@ -94,19 +94,19 @@ unit	app/renderer/components/Header.test.tsx	Header > Theme icon edge cases > sh
 unit	app/renderer/components/Header.test.tsx	Header > System theme changes > should update system theme when electron theme changes	drop		何も検査していない
 unit	app/renderer/components/Header.test.tsx	Header > System theme changes > should remove theme listener on unmount	drop		Electron のリスナー解除で対応物なし
 unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Rendering > should not render when modal is closed	drop		設定ウィンドウは常に別ウィンドウで、閉じた状態の描画は無い
-unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Rendering > should render when modal is open	scenario		設定メニューで設定ウィンドウが開く
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Rendering > should render when modal is open	scenario	e2e::settings::SETTINGS_OPEN	設定メニューで設定ウィンドウが開く
 unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Rendering > should display category navigation	drop		React のカテゴリ要素の有無のみ
-unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Font size selection > should display current font size	scenario		設定画面に現在のフォントサイズが出る
-unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Font size selection > should support maximum font size of 36	scenario		フォントサイズ36を選ぶと即時に反映され保存される
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Font size selection > should display current font size	scenario	e2e::settings::SETTINGS_OPEN	設定画面に現在のフォントサイズが出る
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Font size selection > should support maximum font size of 36	scenario	e2e::settings::SETTINGS_FONT_SIZE	フォントサイズ36を選ぶと即時に反映され保存される
 unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Font size selection > should have all font size options from 10 to 36	core	snipdiff_core::session::tests::the_font_size_steps_through_the_choices_and_stops_at_the_ends	constants: フォントサイズ選択肢は10から36の偶数
-unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Theme selection > should display current theme	scenario		設定画面に現在のテーマが出る
-unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Theme selection > should change theme when selected	scenario		設定画面でテーマを変えると即時に適用される
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Theme selection > should display current theme	scenario	e2e::settings::SETTINGS_OPEN	設定画面に現在のテーマが出る
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Theme selection > should change theme when selected	scenario	e2e::settings::SETTINGS_THEME_DARK	設定画面でテーマを変えると即時に適用される
 unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Modal actions > should close modal when cancel button is clicked	drop		即時適用で、キャンセル操作が無い
 unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Modal actions > should save settings when save button is clicked	drop		即時適用で、保存ボタンが無い
-unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Modal actions > should close modal on Escape key	scenario		Escape で設定ウィンドウが閉じる
-unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > View mode selection > should change view mode	scenario		設定で既定の比較方式を変更できる
-unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Language selection > should change default language	scenario		既定言語を設定画面で変更できる
-unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Language selection > should save language setting and update store	scenario		既定言語の変更が即時に反映され保存される
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Modal actions > should close modal on Escape key	scenario	e2e::settings::SETTINGS_ESCAPE	Escape で設定ウィンドウが閉じる
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > View mode selection > should change view mode	scenario	e2e::settings::SETTINGS_VIEW_MODE	設定で既定の比較方式を変更できる
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Language selection > should change default language	scenario	e2e::settings::SETTINGS_LANGUAGE	既定言語を設定画面で変更できる
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Language selection > should save language setting and update store	scenario	e2e::settings::SETTINGS_SAVED	既定言語の変更が即時に反映され保存される
 unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Description texts > should display theme description	drop		説明文の文言のみ（React マークアップ）
 unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Description texts > should display font size description	drop		説明文の文言のみ（React マークアップ）
 unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Description texts > should display view mode description	drop		説明文の文言のみ（React マークアップ）
@@ -115,19 +115,19 @@ unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Description 
 unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Description texts > should display indent size description	drop		説明文の文言のみ（React マークアップ）
 unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Description texts > should display EOL description	drop		説明文の文言のみ（React マークアップ）
 unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Description texts > should display language mode description	drop		説明文の文言のみ（React マークアップ）
-unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Compact mode toggle > should toggle compact mode checkbox	scenario		Compact モードの切替が設定画面に反映される
-unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Compact mode toggle > should save compact mode setting	scenario		Compact モードの変更が即時に反映され保存される
-unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Indent settings > should change indent method from space to tab	scenario		既定のインデント方式を変更できる
-unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Indent settings > should save indent method setting	scenario		インデント方式の変更が即時に反映され保存される
-unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Indent settings > should change tab size	scenario		既定のインデント幅を変更できる
-unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Indent settings > should save tab size setting	scenario		インデント幅の変更が即時に反映され保存される
-unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > EOL settings > should change EOL setting	scenario		既定の改行コードを変更できる
-unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > EOL settings > should save EOL setting	scenario		既定の改行コードの変更が即時に反映され保存される
-unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > EOL settings > should save EOL setting and update store	scenario		既定の改行コードの変更が現在の状態に即時反映される
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Compact mode toggle > should toggle compact mode checkbox	scenario	e2e::settings::SETTINGS_COMPACT	Compact モードの切替が設定画面に反映される
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Compact mode toggle > should save compact mode setting	scenario	e2e::settings::SETTINGS_SAVED	Compact モードの変更が即時に反映され保存される
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Indent settings > should change indent method from space to tab	scenario	e2e::settings::SETTINGS_INDENT_TAB	既定のインデント方式を変更できる
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Indent settings > should save indent method setting	scenario	e2e::settings::SETTINGS_SAVED	インデント方式の変更が即時に反映され保存される
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Indent settings > should change tab size	scenario	e2e::settings::SETTINGS_TAB_SIZE	既定のインデント幅を変更できる
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Indent settings > should save tab size setting	scenario	e2e::settings::SETTINGS_SAVED	インデント幅の変更が即時に反映され保存される
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > EOL settings > should change EOL setting	scenario	e2e::settings::SETTINGS_EOL_CRLF	既定の改行コードを変更できる
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > EOL settings > should save EOL setting	scenario	e2e::settings::SETTINGS_SAVED	既定の改行コードの変更が即時に反映され保存される
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > EOL settings > should save EOL setting and update store	scenario	e2e::settings::SETTINGS_EOL_CRLF	既定の改行コードの変更が現在の状態に即時反映される
 unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Reset button > should render reset button	drop		リセットボタンの有無とツールチップのみ
 unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Reset button > should show confirmation dialog when reset button is clicked	scenario		リセット時に確認ダイアログが出る
 unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Reset button > should not reset settings when user cancels confirmation	scenario		確認でキャンセルするとリセットされない
-unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Reset button > should reset all settings to defaults when user confirms	core		settings: リセットで全設定が既定値に戻る（自動更新含む）
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Reset button > should reset all settings to defaults when user confirms	core	snipdiff_core::settings::tests::reset_changes_only_the_keys_of_the_tab	settings: リセットで全設定が既定値に戻る（自動更新含む）
 unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Reset button > should require save button click to persist reset changes	drop		即時適用で、保存ボタンが無い
 unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Reset button > should discard reset changes when cancel button is clicked	drop		即時適用で、キャンセル操作が無い
 unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Update check functionality > should display checking message when checking for updates	drop		更新確認の UI は Sparkle が担う
@@ -381,15 +381,15 @@ unit	app/renderer/stores/diffStore.test.ts	diffStore > updateOptions > should up
 unit	app/renderer/stores/diffStore.test.ts	diffStore > updateOptions > should update renderWhitespace option	core	snipdiff_core::session::tests::the_whitespace_mode_redraws	session: 空白の描画モード変更が反映される
 unit	app/renderer/stores/diffStore.test.ts	diffStore > updateOptions > should update multiple options including renderWhitespace	core	snipdiff_core::session::tests::apply_defaults_replaces_the_options_language_and_fixed_eol	session: 複数の設定を同時に変更できる
 unit	app/renderer/stores/diffStore.test.ts	diffStore > updateStats > should update diff statistics	core	snipdiff_core::compute::tests::stats_count_a_rewritten_line_as_both_added_and_removed	stats: 差分の結果から追加・削除の行数とハンク数を数える
-unit	app/renderer/stores/diffStore.test.ts	diffStore > setTheme > should update theme setting	core		session: テーマ設定の変更が反映される
-unit	app/renderer/stores/diffStore.test.ts	diffStore > setTheme > should handle all theme values	core		settings: テーマ設定の取りうる値（auto・light・dark）
+unit	app/renderer/stores/diffStore.test.ts	diffStore > setTheme > should update theme setting	core	snipdiff_core::settings::tests::app_wide_changes_do_not_touch_the_session	session: テーマ設定の変更が反映される
+unit	app/renderer/stores/diffStore.test.ts	diffStore > setTheme > should handle all theme values	core	snipdiff_core::settings::tests::reads_and_writes_every_theme	settings: テーマ設定の取りうる値（auto・light・dark）
 unit	app/renderer/stores/diffStore.test.ts	diffStore > updateLeftBufferEOL > should update left buffer EOL setting	core	snipdiff_core::session::tests::set_eol_changes_only_that_side	session: 左側の改行コード設定を更新できる
 unit	app/renderer/stores/diffStore.test.ts	diffStore > updateRightBufferEOL > should update right buffer EOL setting	core	snipdiff_core::session::tests::set_eol_changes_only_that_side	session: 右側の改行コード設定を更新できる
 unit	app/renderer/stores/diffStore.test.ts	diffStore > updateBuffersLang > should update both buffers language	core	snipdiff_core::session::tests::changing_the_language_rehighlights_and_choosing_it_again_does_nothing	session: 言語の変更が左右の両方に反映される
 unit	app/renderer/stores/diffStore.test.ts	diffStore > getActiveSession > should return active session	drop		単一セッション前提の取得関数。Rust 版は常に1つ
 unit	app/renderer/stores/diffStore.test.ts	diffStore > getActiveSession > should return undefined when no active session	drop		単一セッション前提の取得関数。Rust 版は常に1つ
 unit	app/renderer/stores/diffStore.test.ts	diffStore > setActiveSession > should change active session	out-of-scope		setActiveSession は製品コードから呼ばれない
-unit	app/renderer/stores/diffStore.test.ts	diffStore > loadSettings > should load all settings	core		settings: 設定の読み込みで全項目が状態に反映される
+unit	app/renderer/stores/diffStore.test.ts	diffStore > loadSettings > should load all settings	core	snipdiff_core::settings::tests::reads_every_item_the_app_uses	settings: 設定の読み込みで全項目が状態に反映される
 unit	app/renderer/stores/diffStore.test.ts	diffStore > resetSettings > should reset all settings to initial defaults	out-of-scope		resetSettings は製品コードから呼ばれない
 unit	app/renderer/stores/diffStore.test.ts	diffStore > resetSettings > should reset theme to auto	out-of-scope		resetSettings は製品コードから呼ばれない
 unit	app/renderer/stores/diffStore.test.ts	diffStore > resetSettings > should reset language to plaintext	out-of-scope		resetSettings は製品コードから呼ばれない
@@ -405,8 +405,8 @@ unit	app/renderer/stores/diffStore.test.ts	diffStore > Edge cases - no active se
 unit	app/renderer/stores/diffStore.test.ts	diffStore > Edge cases - no active session > should not update buffers lang when no active session	drop		セッション無しの状態が Rust 版に無い
 unit	app/renderer/stores/diffStore.test.ts	diffStore > Edge cases - no active session > should return undefined when getting active session with null activeSessionId	drop		セッション無しの状態が Rust 版に無い
 unit	app/renderer/stores/diffStore.test.ts	diffStore > Edge cases - no active session > should return undefined when activeSessionId does not match any session	drop		セッション無しの状態が Rust 版に無い
-unit	app/renderer/stores/diffStore.test.ts	diffStore > devMode setting > should default devMode to false when not provided in loadSettings	core		settings: devMode が未指定なら false になる
-unit	app/renderer/stores/diffStore.test.ts	diffStore > devMode setting > should set devMode to true when provided in loadSettings	core		settings: devMode を true で読み込める
+unit	app/renderer/stores/diffStore.test.ts	diffStore > devMode setting > should default devMode to false when not provided in loadSettings	core	snipdiff_core::settings::tests::missing_items_take_the_defaults	settings: devMode が未指定なら false になる
+unit	app/renderer/stores/diffStore.test.ts	diffStore > devMode setting > should set devMode to true when provided in loadSettings	core	snipdiff_core::settings::tests::reads_every_item_the_app_uses	settings: devMode を true で読み込める
 unit	app/shared/constants.test.ts	constants > SUPPORTED_LANGUAGES > should be an array	out-of-scope		SUPPORTED_LANGUAGES は製品のコードから参照されていない
 unit	app/shared/constants.test.ts	constants > SUPPORTED_LANGUAGES > should have at least one language	out-of-scope		SUPPORTED_LANGUAGES は製品のコードから参照されていない
 unit	app/shared/constants.test.ts	constants > SUPPORTED_LANGUAGES > should have Plain Text as the first language	out-of-scope		SUPPORTED_LANGUAGES は製品のコードから参照されていない
@@ -517,7 +517,7 @@ e2e	tests/e2e/app/performance.spec.ts	Performance Tests > should handle long lin
 e2e	tests/e2e/app/performance.spec.ts	Performance Tests > should handle rapid content changes	drop		性能は設計書 16 章の予算と scripts/bench/ で検査する
 e2e	tests/e2e/app/performance.spec.ts	Performance Tests > should handle switching between medium and small content	drop		性能は設計書 16 章の予算と scripts/bench/ で検査する
 e2e	tests/e2e/app/performance.spec.ts	Performance Tests > should not crash with empty content	drop		何も検査していない（エディターの可視確認のみ）
-e2e	tests/e2e/app/settings.spec.ts	Settings > should open settings modal	scenario		設定ウィンドウを開いて閉じられる
+e2e	tests/e2e/app/settings.spec.ts	Settings > should open settings modal	scenario	e2e::settings::SETTINGS_ESCAPE	設定ウィンドウを開いて閉じられる
 e2e	tests/e2e/app/settings.spec.ts	Settings > should close settings modal with Escape key (skipped - stopPropagation blocks Escape)	drop		常に skip。React の stopPropagation の不具合に固有
 e2e	tests/e2e/app/settings.spec.ts	Settings > should change theme setting	drop		何も検査していない（テーマ選択が無く何も検証しない）
 e2e	tests/e2e/app/settings.spec.ts	Settings > should toggle ignore whitespace option	drop		何も検査していない（対象のチェックボックスが現行にない）

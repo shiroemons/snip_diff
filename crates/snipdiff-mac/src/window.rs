@@ -717,6 +717,8 @@ pub(crate) struct WindowController {
     syncing: Cell<bool>,
     /// 言語・改行コード・表示の設定の正本（設計書 2.2 節）。AppKit を呼ぶ間は借用を持たない。
     session: RefCell<Session>,
+    /// 表示 > 文字を標準の大きさに で戻す大きさ（設定の defaultOptions.fontSize）。
+    default_font_size: Cell<u8>,
     highlight: Highlighting,
     /// 不可視・紛らわしい文字の検出（設計書 8 章）。
     unicode: UnicodeState,
@@ -851,15 +853,18 @@ impl Highlighting {
 }
 
 impl WindowController {
-    /// ウィンドウの中身を組み立て、差分のワーカーを起動する。
+    /// ウィンドウの中身を組み立て、差分のワーカーを起動する。セッションは設定の既定値 `defaults` で始める。
     ///
     /// # Errors
     ///
     /// ワーカーのスレッドを作れなかったときは、そのエラーを返す。
-    pub(crate) fn new(mtm: MainThreadMarker, window: Retained<NSWindow>) -> io::Result<Rc<Self>> {
+    pub(crate) fn new(
+        mtm: MainThreadMarker,
+        window: Retained<NSWindow>,
+        defaults: &Defaults,
+    ) -> io::Result<Rc<Self>> {
         let engine = Engine::spawn("snipdiff-diff", compute::compute, deliver)?;
-        // 設定ファイルの読み込み（段階 3）までは、現行の初期の既定値で始める。
-        let session = Session::new(&Defaults::default());
+        let session = Session::new(defaults);
         let style = style_for(session.options());
         let palette = Rc::new(Palette::new());
         let colors = Rc::new(StyleColors::default());
@@ -931,6 +936,7 @@ impl WindowController {
                 displayed: Cell::new(Generation(0)),
                 syncing: Cell::new(false),
                 session: RefCell::new(session),
+                default_font_size: Cell::new(defaults.options.font_size),
                 highlight: Highlighting::new(Rc::clone(&colors)),
                 unicode: UnicodeState {
                     worker: UnicodeWorker::new(deliver_unicode),
@@ -953,6 +959,11 @@ impl WindowController {
         // 組み立ての間の分割ビューの通知は、ウィンドウを引けずに捨てられているので、ここで一度合わせる。
         controller.panels_resized();
         controller.show_settings();
+        // 設定の defaultEOL が CRLF なら、セッションは CRLF で始まる。ペインのコピーは LF で作られるので、
+        // 最初に一度合わせる（合わせないと、バーは CRLF なのにコピーは LF になる）。
+        for side in SIDES {
+            controller.show_eol(side);
+        }
         controller.refresh_status();
         Ok(controller)
     }
@@ -1211,7 +1222,7 @@ impl WindowController {
 
     /// 文字の大きさが標準か。
     pub(crate) fn has_default_font_size(&self) -> bool {
-        self.session.borrow().options().font_size == default_font_size()
+        self.session.borrow().options().font_size == self.default_font_size.get()
     }
 
     /// 表示 > 文字を大きく / 小さく / 標準の大きさ。`None` は標準。
@@ -1219,9 +1230,20 @@ impl WindowController {
         let command = match larger {
             Some(true) => Command::LargerFont,
             Some(false) => Command::SmallerFont,
-            None => Command::SetFontSize(default_font_size()),
+            None => Command::SetFontSize(self.default_font_size.get()),
         };
         self.run(command, &[]);
+    }
+
+    /// 設定ウィンドウで既定値を変えた。`commands` は今のセッションに及ぼす変更（core の
+    /// `Settings::change`）。
+    pub(crate) fn apply_changed_default(&self, defaults: &Defaults, commands: &[Command]) {
+        self.default_font_size.set(defaults.options.font_size);
+        for &command in commands {
+            self.run(command, &[]);
+        }
+        // 改行コードの変更は取り消せる（入力ペインの上のバーで選んだときと同じ）。ほかの変更は積まない。
+        self.name_undo("改行コードの変更");
     }
 
     /// 差分パネルの畳み方。仕切りの位置から読むので、利用者が仕切りを動かして畳んだときも合う。
@@ -2849,12 +2871,6 @@ fn style_for(options: &Options) -> TextStyle {
         u32::from(options.tab_size),
         options.render_control_characters,
     )
-}
-
-/// 表示 > 文字を標準の大きさに で戻す大きさ。設定ファイルの読み込み（段階 3）までは、現行の初期の
-/// 既定値にする。
-fn default_font_size() -> u8 {
-    Defaults::default().options.font_size
 }
 
 /// 左右の配列の添字（`SIDES` の並びと同じ）。

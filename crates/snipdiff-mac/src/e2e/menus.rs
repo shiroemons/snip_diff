@@ -432,7 +432,7 @@ fn expect_focus(controller: &WindowController, expected: Focus) -> Result<(), St
 }
 
 /// アプリの外観・ツールバーのポップアップ・表示メニューの印が、`tag` のテーマにそろっているか。
-fn expect_theme(controller: &WindowController, tag: isize) -> Result<(), String> {
+pub(super) fn expect_theme(controller: &WindowController, tag: isize) -> Result<(), String> {
     let mtm = MainThreadMarker::new().ok_or("メインスレッドでない")?;
     let appearance = NSApplication::sharedApplication(mtm)
         .appearance()

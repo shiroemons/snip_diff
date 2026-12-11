@@ -18,6 +18,7 @@ pub(crate) mod notify;
 pub(crate) mod overview;
 pub(crate) mod paint;
 pub(crate) mod pasteboard;
+pub(crate) mod preferences_window;
 pub(crate) mod ruler;
 #[cfg(feature = "e2e-driver")]
 pub(crate) mod snapshot;

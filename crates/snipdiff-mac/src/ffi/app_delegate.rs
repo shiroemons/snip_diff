@@ -40,6 +40,11 @@ define_class!(
         fn should_terminate_after_last_window_closed(&self, _sender: &NSApplication) -> bool {
             true
         }
+
+        #[unsafe(method(applicationWillTerminate:))]
+        fn will_terminate(&self, _notification: &NSNotification) {
+            guarded("applicationWillTerminate:", || app::will_terminate(self.ivars()));
+        }
     }
 
     // SAFETY: 実装したメソッドのシグネチャは AppKit の宣言と一致している。
@@ -315,6 +320,25 @@ define_class!(
         }
 
         // SAFETY: 上のとおり。
+        #[unsafe(method(showPreferences:))]
+        fn show_preferences(&self, _sender: Option<&AnyObject>) {
+            guarded("showPreferences:", || {
+                app::show_preferences(self.ivars(), self.mtm());
+            });
+        }
+
+        // SAFETY: 上のとおり。
+        /// 設定ウィンドウの部品。どの項目かは部品のタグで分かる。
+        #[unsafe(method(changePreference:))]
+        fn change_preference(&self, sender: Option<&AnyObject>) {
+            guarded("changePreference:", || {
+                if let Some(sender) = sender {
+                    app::change_preference(self.ivars(), self.mtm(), sender);
+                }
+            });
+        }
+
+        // SAFETY: 上のとおり。
         #[unsafe(method(showShortcuts:))]
         fn show_shortcuts(&self, _sender: Option<&AnyObject>) {
             guarded("showShortcuts:", || {
@@ -355,4 +379,12 @@ impl AppDelegate {
         // SAFETY: NSObject の init は引数なしで自身を返す。
         unsafe { msg_send![super(this), init] }
     }
+}
+
+/// アプリのデリゲートが持つ状態を読む（台本用）。
+#[cfg(feature = "e2e-driver")]
+pub(crate) fn with_state<R>(mtm: MainThreadMarker, read: impl FnOnce(&AppState) -> R) -> Option<R> {
+    let delegate = NSApplication::sharedApplication(mtm).delegate()?;
+    let delegate: &AnyObject = delegate.as_ref();
+    Some(read(delegate.downcast_ref::<AppDelegate>()?.ivars()))
 }

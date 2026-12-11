@@ -18,6 +18,7 @@ use objc2_app_kit::{
 use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize, NSString};
 use snipdiff_core::compute::DiffStats;
 use snipdiff_core::highlight::Language;
+use snipdiff_core::settings::Theme;
 use snipdiff_core::status::DiffStatus;
 use snipdiff_core::text::Eol;
 use snipdiff_core::unicode::Crowded;
@@ -58,33 +59,23 @@ pub(crate) const EOLS: [Eol; 2] = [Eol::Lf, Eol::Crlf];
 pub(crate) const EOL_HELP: &str = "貼り付けのときに改行を LF にそろえ、コピーのときにこの改行コードにします。\
      貼り付けボタンと『貼り付けて置換』は、貼った文章の改行コードにこの設定を合わせます。\
      ⌘V は設定を変えません。Unified のコピーは After の設定に従います";
-/// テーマのポップアップの項目の並び。タグはこの添字。
-pub(crate) const THEMES: [Theme; 3] = [Theme::System, Theme::Light, Theme::Dark];
+/// テーマのポップアップと、表示 > テーマ と、設定ウィンドウのテーマの項目の並び。タグはこの添字。
+pub(crate) const THEMES: [Theme; 3] = [Theme::Auto, Theme::Light, Theme::Dark];
 
-/// アプリの外観。設定ファイル（段階 3）までは保存せず、起動のたびにシステムに戻る。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Theme {
-    System,
-    Light,
-    Dark,
+pub(crate) const fn theme_title(theme: Theme) -> &'static str {
+    match theme {
+        Theme::Auto => "システム",
+        Theme::Light => "ライト",
+        Theme::Dark => "ダーク",
+    }
 }
 
-impl Theme {
-    pub(crate) const fn title(self) -> &'static str {
-        match self {
-            Self::System => "システム",
-            Self::Light => "ライト",
-            Self::Dark => "ダーク",
-        }
-    }
-
-    /// ダークにするか。`None` はシステムの設定に従う。
-    pub(crate) const fn dark(self) -> Option<bool> {
-        match self {
-            Self::System => None,
-            Self::Light => Some(false),
-            Self::Dark => Some(true),
-        }
+/// ダークにするか。`None` はシステムの設定に従う。
+pub(crate) const fn theme_dark(theme: Theme) -> Option<bool> {
+    match theme {
+        Theme::Auto => None,
+        Theme::Light => Some(false),
+        Theme::Dark => Some(true),
     }
 }
 
@@ -662,7 +653,7 @@ impl ToggleButton {
 
 impl Toolbar {
     pub(crate) fn new(mtm: MainThreadMarker) -> Self {
-        let theme = popup(mtm, THEMES.map(Theme::title), sel!(selectTheme:), 0);
+        let theme = popup(mtm, THEMES.map(theme_title), sel!(selectTheme:), 0);
         theme.setToolTip(Some(&NSString::from_str("テーマ")));
         let theme_item = toolbar_item(mtm, "theme", "テーマ");
         theme_item.setView(Some(&theme));

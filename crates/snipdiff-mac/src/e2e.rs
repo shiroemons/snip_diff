@@ -28,6 +28,7 @@
 //! | `SNIPDIFF_E2E=compact-on` | 読み込みの後に、Compact をオンにしてから（表示中の差分を使い回す）、Compact の強調が描かれるまでを `COMPACT_ON_MS` に出して終了する。内訳の `COMPACT_ON_CORE_COMPACT_MS` が Compact の文字範囲の計算 |
 //! | `SNIPDIFF_E2E=remap` | 差分を計算し直したときに、差分ペインの選択と表示の上端を保つかを確かめる。右の差分ペインを 100.4 段までスクロールして 1 行を選び、表示より上に行を足す・選んだ行を書き換える・左の上に行を足す（Side by Side）、Unified にして上に行を足す。見えていた行と段の中の位置、選んだ文字列、左右の上端がそろうかを見る |
 //! | `SNIPDIFF_E2E=restyle` | 外観や文字の大きさを変えても、ハイライトの解析を送り直さないかを確かめる。左右を名前のないペーストボードから置き換えて言語を JavaScript にし、解析し終えてから、表示 > テーマ（ダーク・ライト・システム）と ⌘+・⌘-・⌘0 を 1 手ごとに実行ループを挟んで行う。手ごとに、外観か文字の大きさが変わったこと、ハイライトのワーカーへの送信が増えていないこと、解析の結果が残っていることを見る。最後に Plain Text にして送り直すことを見る。手ごとに 1 か 0 を出し（`RESTYLE_*`）、全部が 1 なら `RESTYLE_SCENARIO=1` を出して終了する |
+//! | `SNIPDIFF_E2E=settings` | 設定ウィンドウと設定ファイルを確かめる。`SNIPDIFF_E2E_CONFIG_DIR` に設定ファイルの置き場を渡す。起動時に読んだ設定（テーマ・既定値・改行コード）で始まるかを見る（空の置き場なら既定値。設定ファイルを置いた置き場でも回す）。SnipDiff > 設定… で開き、タブと「今すぐ確認」の状態、開いただけでは書かないことを見る。部品を選んだときと同じく値を変えてアクションをレスポンダーチェーンに送り、テーマ・文字の大きさ（36 を選び、⌘- の後の ⌘0 で選んだ大きさに戻るか）・言語・改行コード（Auto で変えないか）・インデント・空白文字の表示・比較の方式・Compact が今のセッションに、自動更新と開発者モードがアプリの設定に反映されるかを見る。待ちの後に設定ファイルを読み直して同じ内容か、表示 > テーマ で変えた値が設定ウィンドウに写るか、esc と ⌘W で閉じるか（メインのウィンドウは ⌘W で閉じない）、変えた直後に終了時の書き出しを呼ぶと書くかを見る。どの手の後も、設定ウィンドウの表示が設定と合うかを見る。手ごとに 1 か 0 を出し（`SETTINGS_*`）、全部が 1 なら `SETTINGS_SCENARIO=1` を出して終了する |
 //! | `SNIPDIFF_COMPACT=1` | 読み込みの前に Compact にする。読み込みの時間（`DIFF_MS`）が、貼り付けから Compact の強調が描かれるまでになる |
 //! | `SNIPDIFF_LANGUAGE=javascript` | `highlight` 以外の台本で、読み込みの後に言語を JavaScript にしてから進める |
 //! | `SNIPDIFF_APPEARANCE=dark` / `light` | 読み込みの前に、アプリの外観をダークかライトに固定する（システムの設定は変えない） |
@@ -86,6 +87,7 @@ mod overview;
 mod panel;
 mod remap;
 mod restyle;
+mod settings;
 mod unicode;
 mod view;
 
@@ -131,6 +133,7 @@ enum Scenario {
     Compact,
     Remap,
     Restyle,
+    Settings,
     /// 全面置換などの読み込みの後に Compact をオンにし、強調が描かれるまでを測る。
     CompactOn,
 }
@@ -310,6 +313,7 @@ pub(crate) fn start(mtm: MainThreadMarker) {
         Ok("compact-on") => Scenario::CompactOn,
         Ok("remap") => Scenario::Remap,
         Ok("restyle") => Scenario::Restyle,
+        Ok("settings") => Scenario::Settings,
         _ => Scenario::Load,
     };
     let (left, right) = match (
@@ -566,6 +570,9 @@ fn finish_measurement(drawing: Drawing) {
         }
         Some(Scenario::Restyle) if waiting.kind == WaitingKind::Load => {
             after(SETTLE, restyle::start);
+        }
+        Some(Scenario::Settings) if waiting.kind == WaitingKind::Load => {
+            after(SETTLE, settings::start);
         }
         Some(Scenario::Panel) if waiting.kind == WaitingKind::Load => {
             after(SETTLE, panel::start);

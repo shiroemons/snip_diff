@@ -24,6 +24,8 @@ mod highlight;
 mod input;
 mod large_paste;
 mod overview;
+mod preferences;
+mod settings_store;
 mod shortcuts;
 mod text_style;
 mod unicode;

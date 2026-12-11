@@ -81,6 +81,16 @@ impl Updater {
         // SAFETY: canCheckForUpdates の型は SPUUpdater.h の宣言（読み取り専用の BOOL）と一致する。
         unsafe { updater.can_check_for_updates() }
     }
+
+    /// 設定の autoUpdate を変えたときに、自動の確認の有無を合わせる（設計書 12 章）。
+    pub(crate) fn set_automatically_checks(&self, on: bool) {
+        // SAFETY: updater の型は SPUStandardUpdaterController.h の宣言と一致し、コントローラーが
+        // 生きている間有効。
+        let updater = unsafe { self.0.updater() };
+        // SAFETY: setAutomaticallyChecksForUpdates: の型は SPUUpdater.h と一致し、
+        // 呼び出しはメインスレッド（MainThreadOnly の型が保証する）。
+        unsafe { updater.set_automatically_checks_for_updates(on) };
+    }
 }
 
 /// Sparkle.framework を読み込み、更新を始める。

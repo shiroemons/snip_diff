@@ -1,11 +1,11 @@
 //! アプリの起動と、ウィンドウ・メニューの組み立て。
 
-use std::cell::{Cell, OnceCell};
+use std::cell::{OnceCell, RefCell};
 use std::rc::Rc;
 use std::time::Instant;
 
 use objc2::rc::Retained;
-use objc2::runtime::{ProtocolObject, Sel};
+use objc2::runtime::{AnyObject, ProtocolObject, Sel};
 use objc2::{MainThreadOnly as _, sel};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSColor, NSDownArrowFunctionKey,
@@ -15,11 +15,14 @@ use objc2_app_kit::{
 use objc2_foundation::{MainThreadMarker, NSSize, NSString};
 use snipdiff_core::highlight::Language;
 use snipdiff_core::session::ViewMode;
+use snipdiff_core::settings::{Change, Settings};
 use snipdiff_core::view::{Direction, Side};
 
-use crate::chrome::{self, Theme};
+use crate::chrome::{self, THEMES};
 use crate::ffi;
 use crate::ffi::sparkle::Updater;
+use crate::preferences::{self, Preferences};
+use crate::settings_store::SettingsStore;
 use crate::shortcuts;
 use crate::updater;
 use crate::window::{FocusTarget, PanelLayout, WindowController};
@@ -30,17 +33,24 @@ pub(crate) struct AppState {
     window: OnceCell<Rc<WindowController>>,
     /// アプリの終了まで持つ。drop すると更新のスケジュールが止まる。
     updater: OnceCell<Updater>,
-    /// 選んでいるテーマ。表示メニューとツールバーのポップアップの両方から変わるので、アプリが持つ。
-    theme: Cell<Theme>,
+    /// 設定（config.json）。テーマ・既定値・自動更新の正本（設計書 2.2 節）。テーマは表示メニュー・
+    /// ツールバー・設定ウィンドウのどれからも変わるので、アプリが持つ。
+    settings: RefCell<Settings>,
+    /// 設定ファイルの書き出し。置き場がない（台本のビルドで指定しなかった）ときは持たず、書かない。
+    store: OnceCell<SettingsStore>,
+    /// 設定ウィンドウ。起動を遅くしないよう、最初に開くときに作る。
+    preferences: OnceCell<Preferences>,
 }
 
 impl AppState {
-    pub(crate) const fn new(started: Instant) -> Self {
+    pub(crate) fn new(started: Instant) -> Self {
         Self {
             started,
             window: OnceCell::new(),
             updater: OnceCell::new(),
-            theme: Cell::new(Theme::System),
+            settings: RefCell::new(Settings::default()),
+            store: OnceCell::new(),
+            preferences: OnceCell::new(),
         }
     }
 }
@@ -61,12 +71,26 @@ pub(crate) fn run(mtm: MainThreadMarker, started: Instant) {
 /// applicationDidFinishLaunching: から呼ばれる。
 pub(crate) fn did_finish_launching(state: &AppState, delegate: &ffi::app_delegate::AppDelegate) {
     let mtm = MainThreadMarker::from(delegate);
+    let (settings, store) = SettingsStore::open();
+    // 外観はウィンドウを出す前に決める（システムの外観で出してから変わる一瞬を避ける）。
+    if let Some(dark) = chrome::theme_dark(settings.theme) {
+        ffi::controls::set_app_appearance(mtm, Some(dark));
+    }
+    let theme_tag = chrome::tag_of(&THEMES, &settings.theme);
+    let defaults = settings.session_defaults();
+    *state.settings.borrow_mut() = settings;
+    if let Some(store) = store
+        && state.store.set(store).is_err()
+    {
+        // applicationDidFinishLaunching: は 1 回しか呼ばれないので、ここには来ない。
+        crate::diag::log!("設定ファイルを 2 回開こうとした");
+    }
     let window = ffi::appkit::new_window(mtm, NSSize::new(1400.0, 900.0));
     window.setTitle(&NSString::from_str("SnipDiff"));
     window.setContentMinSize(NSSize::new(800.0, 600.0));
     // 起動時の白い一瞬を避けるため、外観に合わせた背景色を先に設定する（設計書 5 章）。
     window.setBackgroundColor(Some(&NSColor::windowBackgroundColor()));
-    let controller = match WindowController::new(mtm, window) {
+    let controller = match WindowController::new(mtm, window, &defaults) {
         Ok(controller) => controller,
         Err(error) => {
             // ワーカーがないと差分を出せないので、起動をやめる。
@@ -75,6 +99,7 @@ pub(crate) fn did_finish_launching(state: &AppState, delegate: &ffi::app_delegat
             return;
         }
     };
+    controller.show_theme(theme_tag);
     // ツールバーを付けるとウィンドウの枠の大きさが変わるので、組み立てた後に中央へ置く。
     controller.window().center();
     #[cfg(feature = "e2e-driver")]
@@ -105,7 +130,8 @@ pub(crate) fn first_frame_committed(state: &AppState, mtm: MainThreadMarker) {
     if std::env::var_os("SNIPDIFF_PRINT_READY").is_some() {
         crate::diag::metric("READY_MS", state.started.elapsed().as_secs_f64() * 1000.0);
     }
-    if let Some(started_updater) = updater::start_after_first_frame(mtm)
+    let automatically_checks = state.settings.borrow().auto_update;
+    if let Some(started_updater) = updater::start_after_first_frame(mtm, automatically_checks)
         && state.updater.set(started_updater).is_err()
     {
         // 最初のフレームの通知は 1 回しか来ないので、ここには来ない。
@@ -159,6 +185,8 @@ fn app_menu(mtm: MainThreadMarker, app: &NSApplication) -> Retained<NSMenu> {
     ));
     // Sparkle を読み込めたときだけ選べる（開発中の実行と台本のビルドには Sparkle がない）。
     app_menu.addItem(&menu_item(mtm, "更新を確認…", sel!(checkForUpdates:), ""));
+    app_menu.addItem(&NSMenuItem::separatorItem(mtm));
+    app_menu.addItem(&menu_item(mtm, "設定…", sel!(showPreferences:), ","));
     app_menu.addItem(&NSMenuItem::separatorItem(mtm));
     let services = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str("サービス"));
     add_submenu(mtm, &app_menu, &services);
@@ -231,8 +259,8 @@ fn view_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
     add_submenu(mtm, &view_menu, &language_menu);
     let theme_menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str("テーマ"));
     // 項目のタグを chrome::THEMES の添字にする（ツールバーのポップアップと同じ）。
-    for (tag, theme) in (0..).zip(chrome::THEMES) {
-        let item = menu_item(mtm, theme.title(), sel!(selectTheme:), "");
+    for (tag, theme) in (0..).zip(THEMES) {
+        let item = menu_item(mtm, chrome::theme_title(theme), sel!(selectTheme:), "");
         item.setTag(tag);
         theme_menu.addItem(&item);
     }
@@ -593,23 +621,100 @@ pub(crate) fn toggle_word_wrap(state: &AppState) {
     }
 }
 
-/// 表示 > テーマ の項目か、ツールバーのテーマ。`tag` は `chrome::THEMES` の添字。
+/// 表示 > テーマ の項目か、ツールバーのテーマ。`tag` は `chrome::THEMES` の添字。設定ウィンドウで
+/// 選んだときと同じく、設定に保存する（テーマの正本は設定。設計書 2.2 節）。
 pub(crate) fn select_theme(state: &AppState, mtm: MainThreadMarker, tag: isize) {
-    let Some(theme) = chrome::item_at(&chrome::THEMES, tag) else {
+    let Some(theme) = chrome::item_at(&THEMES, tag) else {
         crate::diag::log!("テーマのタグが不正: {tag}");
         return;
     };
-    state.theme.set(theme);
-    ffi::controls::set_app_appearance(mtm, theme.dark());
-    // メニューから選んだときに、ツールバーのポップアップの表示を合わせる。
-    if let Some(window) = state.window.get() {
-        window.show_theme(tag);
-    }
+    change_setting(state, mtm, Change::Theme(theme));
 }
 
 /// 表示 > テーマ の項目に、選んでいるテーマの印を付ける。
 pub(crate) fn theme_checked(state: &AppState, tag: isize) -> bool {
-    chrome::item_at(&chrome::THEMES, tag) == Some(state.theme.get())
+    chrome::item_at(&THEMES, tag) == Some(state.settings.borrow().theme)
+}
+
+/// SnipDiff > 設定…（⌘,）。
+pub(crate) fn show_preferences(state: &AppState, mtm: MainThreadMarker) {
+    let preferences = state.preferences.get_or_init(|| {
+        let preferences = Preferences::new(mtm, state.updater.get().is_some());
+        // 台本の透明なモードでは、設定ウィンドウも利用者の画面に出さない。
+        #[cfg(feature = "e2e-driver")]
+        crate::e2e::hide_window_if_requested(preferences.window());
+        preferences
+    });
+    preferences.show(&state.settings.borrow());
+    preferences.window().makeKeyAndOrderFront(None);
+}
+
+/// 設定ウィンドウの部品で値を変えた。`sender` はその部品。
+pub(crate) fn change_preference(state: &AppState, mtm: MainThreadMarker, sender: &AnyObject) {
+    let Some(change) = preferences::change_of(sender) else {
+        crate::diag::log!("設定ウィンドウの部品の値を読めなかった");
+        return;
+    };
+    change_setting(state, mtm, change);
+}
+
+/// 設定を 1 項目変えて保存し、アプリと今のセッションに反映する（設計書 11 章）。
+fn change_setting(state: &AppState, mtm: MainThreadMarker, change: Change) {
+    let mut settings = state.settings.borrow_mut();
+    let commands = settings.change(change);
+    if let Some(store) = state.store.get() {
+        store.save(&settings);
+    }
+    let defaults = settings.session_defaults();
+    drop(settings);
+    match change {
+        Change::Theme(theme) => {
+            ffi::controls::set_app_appearance(mtm, chrome::theme_dark(theme));
+            if let Some(window) = state.window.get() {
+                window.show_theme(chrome::tag_of(&THEMES, &theme));
+            }
+        }
+        Change::AutoUpdate(on) => {
+            if let Some(updater) = state.updater.get() {
+                updater.set_automatically_checks(on);
+            }
+        }
+        _ => {}
+    }
+    if !commands.is_empty()
+        && let Some(window) = state.window.get()
+    {
+        window.apply_changed_default(&defaults, &commands);
+    }
+    // メニューやツールバーで変えたときも、開いている設定ウィンドウの表示を合わせる。
+    if let Some(preferences) = state.preferences.get() {
+        preferences.show(&state.settings.borrow());
+    }
+}
+
+#[cfg(feature = "e2e-driver")]
+impl AppState {
+    /// 今の設定（台本用）。
+    pub(crate) fn settings(&self) -> Settings {
+        self.settings.borrow().clone()
+    }
+
+    /// 設定ウィンドウ（台本用）。まだ開いていなければ `None`。
+    pub(crate) fn preferences(&self) -> Option<&Preferences> {
+        self.preferences.get()
+    }
+
+    /// Sparkle を読み込めたか（台本用）。
+    pub(crate) fn updater_available(&self) -> bool {
+        self.updater.get().is_some()
+    }
+}
+
+/// 終了の直前。まだ書いていない設定の変更を書く。
+pub(crate) fn will_terminate(state: &AppState) {
+    if let Some(store) = state.store.get() {
+        store.flush();
+    }
 }
 
 fn side_of(tag: isize) -> Option<Side> {

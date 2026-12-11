@@ -65,6 +65,8 @@ features = [
     # 変更箇所の移動の読み上げ（NSAccessibilityAnnouncementRequestedNotification）。
     "NSAccessibility",
     "NSAccessibilityConstants",
+    # 設定ウィンドウの部品の読み上げの名前（setAccessibilityLabel:）。
+    "NSAccessibilityProtocols",
     # 大きな文字列を貼り付ける前の確認（設計書 6 章の 5）。
     "NSAlert",
     "NSAppearance",
@@ -90,6 +92,9 @@ features = [
     "NSFontDescriptor",
     "NSGraphics",
     "NSGraphicsContext",
+    # 設定ウィンドウのフォーム（設計書 9 章）。fittingSize は NSLayoutConstraint の機能で宣言されている。
+    "NSGridView",
+    "NSLayoutConstraint",
     # ボタンの SF Symbols。
     "NSImage",
     "NSLayoutManager",
@@ -123,6 +128,10 @@ features = [
     "NSTextContainer",
     # バーの見出しとステータスバーの文字。
     "NSTextField",
+    # 設定ウィンドウのツールバー式のタブ（設計書 9 章）。
+    "NSTabView",
+    "NSTabViewController",
+    "NSTabViewItem",
     # 編集メニューの検索（find bar の操作の種類）。
     "NSTextFinder",
     "NSTextInputClient",
@@ -137,6 +146,7 @@ features = [
     "NSTrackingArea",
     "NSUserInterfaceValidation",
     "NSView",
+    "NSViewController",
     "NSWindow",
     # 画面読み上げの使用中は、幅による Unified への自動切替をしない（Monaco と同じ）。NSWorkspace の
     # isVoiceOverEnabled は NSAccessibility の機能で宣言されている。
