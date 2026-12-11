@@ -52,6 +52,20 @@ impl Language {
         }
     }
 
+    /// 設定ファイルの `defaultLanguage` に書く ID（Monaco の言語 ID。現行の `LANGUAGES` と同じ）。
+    #[must_use]
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::JavaScript => "javascript",
+        }
+    }
+
+    /// ID から言語を引く。`plaintext` と、まだハイライトできない言語は `None`。
+    #[must_use]
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|language| language.id() == id)
+    }
+
     /// two-face の構文の名前。
     const fn syntax_name(self) -> &'static str {
         match self {

@@ -19,7 +19,11 @@ pub mod edit;
 pub mod engine;
 pub mod highlight;
 pub mod session;
+pub mod settings;
 pub mod status;
 pub mod text;
 pub mod unicode;
 pub mod view;
+
+#[cfg(test)]
+mod test_support;
