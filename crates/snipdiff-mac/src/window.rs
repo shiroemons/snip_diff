@@ -972,6 +972,12 @@ impl WindowController {
             *slot = Arc::from(units);
         }
         self.submit_diff();
+        // 送った時刻はここで取る。この後の行の索引の作り直しと Unicode の送信は、差分の計算と並行して
+        // 終わるので、「送るまで」に入れると内訳の和が打鍵の全体を超える。
+        cfg_select! {
+            feature = "e2e-driver" => { crate::e2e::submitted(self); }
+            _ => {}
+        }
         // 行番号の索引は、差分の計算を始めた後で作り直す（計算の始まりを遅らせない）。描画の前なので、
         // Enter の直後のフレームから新しい行番号が出る。
         let text = {
@@ -988,10 +994,6 @@ impl WindowController {
             self.submit_highlight();
         }
         self.submit_unicode();
-        cfg_select! {
-            feature = "e2e-driver" => { crate::e2e::submitted(self); }
-            _ => {}
-        }
     }
 
     /// 最後に写した左右の入力と今の設定で、差分をワーカーに送る。
