@@ -67,8 +67,8 @@ pub(crate) const ITEMS: [Item; 11] = [
 /// 空白文字の表示の選択肢（現行の設定画面の順）。タグはこの添字。
 const RENDER_WHITESPACE: [(RenderWhitespace, &str); 5] = [
     (RenderWhitespace::None, "表示しない"),
-    (RenderWhitespace::Boundary, "単語の間だけ"),
-    (RenderWhitespace::Selection, "選択したところだけ"),
+    (RenderWhitespace::Boundary, "単語間の 1 個以外"),
+    (RenderWhitespace::Selection, "選択範囲だけ"),
     (RenderWhitespace::Trailing, "行末だけ"),
     (RenderWhitespace::All, "すべて"),
 ];

@@ -17,7 +17,7 @@ use objc2_foundation::{
     MainThreadMarker, NSAttributedStringKey, NSDictionary, NSInteger, NSObject, NSObjectProtocol,
     NSPoint, NSRange, NSRect, NSSize, NSUInteger,
 };
-use snipdiff_core::view::{ColorRole, DrawOptions};
+use snipdiff_core::view::{ColorRole, DrawOptions, RenderWhitespace};
 
 use super::guarded;
 use crate::colors::Palette;
@@ -49,7 +49,7 @@ impl DiffLayoutIvars {
         render: Rc<PaneRender>,
         palette: Rc<Palette>,
         style: &TextStyle,
-        options: DrawOptions,
+        render_whitespace: RenderWhitespace,
         painter: Rc<Painter>,
     ) -> Self {
         let band = style.attributes_with_color(palette.color(ColorRole::FoldBand));
@@ -59,8 +59,8 @@ impl DiffLayoutIvars {
             metrics: Cell::new(style.metrics),
             controls: Cell::new(style.controls),
             options: Cell::new(DrawOptions {
+                render_whitespace,
                 tab_size: style.tab_size,
-                ..options
             }),
             band: RefCell::new(band),
             painter,
@@ -274,6 +274,21 @@ impl DiffLayoutManager {
             style.attributes_with_color(ivars.palette.color(ColorRole::FoldBand));
     }
 
+    /// 空白の表示のモードを差し替える。再描画は呼び出し側が頼む。
+    pub(crate) fn set_render_whitespace(&self, render_whitespace: RenderWhitespace) {
+        let options = &self.ivars().options;
+        options.set(DrawOptions {
+            render_whitespace,
+            ..options.get()
+        });
+    }
+
+    /// 描くときに使う設定（台本用）。
+    #[cfg(feature = "e2e-driver")]
+    pub(crate) fn draw_options(&self) -> DrawOptions {
+        self.ivars().options.get()
+    }
+
     /// 表示中の世代。借用はここで手放し、AppKit を呼ぶ間は `Rc` の複製を使う。
     pub(crate) fn render(&self) -> Rc<PaneRender> {
         Rc::clone(&self.ivars().render.borrow())
@@ -332,6 +347,17 @@ impl DiffLayoutManager {
         let view_width = view.bounds().size.width;
         let drawing = bounds_being_drawn(&view);
         let ivars = self.ivars();
+        let options = ivars.options.get();
+        // 選択範囲の印は、選択が変わったときにテキストビューが選択の前後の範囲を描き直すので、描くたびに
+        // 今の選択を読めば足りる。
+        let selections: Vec<_> = if options.render_whitespace == RenderWhitespace::Selection {
+            super::appkit::selected_ranges(&view)
+                .into_iter()
+                .map(|range| range.location..range.end())
+                .collect()
+        } else {
+            Vec::new()
+        };
         // 描く間は借用を持たない（AppKit を呼ぶ間の決まり）。複製は参照を数えるだけ。
         let band = ivars.band.borrow().clone();
         self.with_geometry(origin, |geometry| {
@@ -339,7 +365,8 @@ impl DiffLayoutManager {
                 geometry,
                 palette: &ivars.palette,
                 band_attributes: &band,
-                options: ivars.options.get(),
+                options,
+                selections: &selections,
                 view_width,
                 drawing,
             });

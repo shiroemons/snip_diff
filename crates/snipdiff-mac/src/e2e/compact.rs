@@ -23,7 +23,6 @@ use super::fold::{SIDE_BY_SIDE_TAG, UNIFIED_TAG, click_view_mode};
 use super::view::{click_menu_item, find_menu_item, paste, read, when_settled};
 use super::{SETTLE, after, metric, post_event_boundary, report_check, terminate};
 use crate::chrome::{COMPACT_SIMPLIFIED_TOOLTIP, SIDES};
-use crate::diff_view::DEFAULT_DRAW_OPTIONS;
 use crate::ffi;
 use crate::window::{WindowController, with_current};
 
@@ -392,7 +391,7 @@ fn backgrounds(controller: &WindowController, side: Side) -> Vec<BackgroundComma
         render.pane_text(),
         lines,
         &[],
-        DEFAULT_DRAW_OPTIONS,
+        controller.diff_draw_options(side),
     )
     .backgrounds
 }

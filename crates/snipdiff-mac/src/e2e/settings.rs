@@ -30,7 +30,7 @@ use super::menus::{expect_theme, perform_nested_item};
 use super::view::{MenuKey, expect_key_handled, press, read};
 use super::{SETTLE, after, metric, report_check, terminate};
 use crate::app::AppState;
-use crate::chrome::{LANGUAGES, THEMES, tag_of};
+use crate::chrome::{LANGUAGES, SIDES, THEMES, tag_of};
 use crate::ffi;
 use crate::preferences::{self, ITEMS, Item};
 use crate::window::{WindowController, with_current};
@@ -189,10 +189,7 @@ fn default_steps() -> [Step; 10] {
         step(
             "SETTINGS_WHITESPACE",
             Action::Choose(Item::RenderWhitespace, 4),
-            |controller, _| {
-                let shown = controller.session_options().render_whitespace;
-                expect_setting(shown == RenderWhitespace::All, "空白文字の表示")
-            },
+            |controller, _| expect_render_whitespace(controller, RenderWhitespace::All),
         ),
         step(
             "SETTINGS_VIEW_MODE",
@@ -427,7 +424,24 @@ fn expect_loaded(controller: &WindowController, state: &AppState) -> Result<(), 
             settings.options, settings.default_language
         ));
     }
-    expect_font_size(controller, settings.options.font_size)
+    expect_font_size(controller, settings.options.font_size)?;
+    expect_render_whitespace(controller, settings.options.render_whitespace)
+}
+
+/// 空白文字の表示が、session と左右の差分ペインの描き方の両方で `expected` か。
+fn expect_render_whitespace(
+    controller: &WindowController,
+    expected: RenderWhitespace,
+) -> Result<(), String> {
+    let session = controller.session_options().render_whitespace;
+    let drawn = SIDES.map(|side| controller.diff_draw_options(side).render_whitespace);
+    if session == expected && drawn == [expected; 2] {
+        Ok(())
+    } else {
+        Err(format!(
+            "空白文字の表示が違う: 期待 {expected:?}、session {session:?}、差分ペイン {drawn:?}"
+        ))
+    }
 }
 
 fn expect_open(state: &AppState) -> Result<(), String> {

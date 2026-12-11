@@ -33,8 +33,8 @@ use snipdiff_core::text::{self, Eol};
 use snipdiff_core::unicode::{PaneMarks, UnicodeScan};
 use snipdiff_core::view::{
     Anchor, Direction, FoldState, Hunk, Layout, LineMap, OverviewSpan, PaneModel, Projection,
-    REVEAL_LINES, Side, SideText, UnchangedRegion, announcement, diff_pane, gutter_redraw,
-    map_range, map_row, overview_spans, project, step,
+    REVEAL_LINES, RenderWhitespace, Side, SideText, UnchangedRegion, announcement, diff_pane,
+    gutter_redraw, map_range, map_row, overview_spans, project, step,
 };
 
 use crate::chrome::{
@@ -42,7 +42,7 @@ use crate::chrome::{
 };
 use crate::colors::Palette;
 use crate::compute::{self, DiffInput};
-use crate::diff_view::{self, Geometry, PaneRender};
+use crate::diff_view::{Geometry, PaneRender};
 use crate::ffi;
 use crate::ffi::diff_layout::{DiffLayoutIvars, DiffLayoutManager};
 use crate::ffi::input_delegate::{InputDelegate, InputIvars};
@@ -490,6 +490,7 @@ impl DiffPane {
         palette: &Rc<Palette>,
         colors: &Rc<StyleColors>,
         side: Side,
+        render_whitespace: RenderWhitespace,
     ) -> Self {
         let painter = Rc::new(Painter::new(Rc::clone(colors)));
         let layout = DiffLayoutManager::new(
@@ -498,7 +499,7 @@ impl DiffPane {
                 Rc::new(PaneRender::empty(side)),
                 Rc::clone(palette),
                 style,
-                diff_view::DEFAULT_DRAW_OPTIONS,
+                render_whitespace,
                 Rc::clone(&painter),
             ),
         );
@@ -894,8 +895,9 @@ impl WindowController {
                 &palette,
                 &colors,
             );
-            let original = DiffPane::new(mtm, &style, &palette, &colors, Side::Original);
-            let modified = DiffPane::new(mtm, &style, &palette, &colors, Side::Modified);
+            let render_whitespace = session.options().render_whitespace;
+            let [original, modified] = SIDES
+                .map(|side| DiffPane::new(mtm, &style, &palette, &colors, side, render_whitespace));
             let diff_header = DiffHeader::new(mtm);
             let overview = overview::new_view(mtm, 0.0);
             let (content, panels, diff_split) = layout(
@@ -1917,7 +1919,16 @@ impl WindowController {
     /// 空白・制御文字・Unicode の印の設定が変わった。検出の設定が変わったなら前の結果の枠を消して
     /// 調べ直し、どの場合も 4 枚のペインを描き直す。
     fn redraw_marks(&self) {
-        let options = self.session.borrow().options().unicode_highlight;
+        let (options, render_whitespace) = {
+            let session = self.session.borrow();
+            let options = session.options();
+            (options.unicode_highlight, options.render_whitespace)
+        };
+        for side in SIDES {
+            self.diff_pane(side)
+                .layout
+                .set_render_whitespace(render_whitespace);
+        }
         let stale = self
             .unicode
             .latest
@@ -2598,6 +2609,11 @@ impl WindowController {
     /// 今の表示の設定。
     pub(crate) fn session_options(&self) -> Options {
         *self.session.borrow().options()
+    }
+
+    /// `side` の差分ペインが描くときに使う設定。
+    pub(crate) fn diff_draw_options(&self, side: Side) -> snipdiff_core::view::DrawOptions {
+        self.diff_pane(side).layout.draw_options()
     }
 
     /// session にコマンドを通す（メニューやボタンのない設定を変えるため）。

@@ -41,12 +41,6 @@ const DOT_RADIUS: f64 = 1.0;
 /// 縁に 1px ほどの線として見える。
 const FOLD_BAND_EDGE: f64 = 1.0;
 
-/// 現行の既定の描画の設定（renderWhitespace は all、tabSize は 4）。
-pub(crate) const DEFAULT_DRAW_OPTIONS: DrawOptions = DrawOptions {
-    render_whitespace: RenderWhitespace::All,
-    tab_size: 4,
-};
-
 /// 差分ペイン 1 枚の、ある世代の表示のデータ。
 ///
 /// 世代ごとに丸ごと差し替え、読む側は `Rc` を複製して使う。AppKit を呼んでいる間に
@@ -173,12 +167,18 @@ impl PaneRender {
         first..end
     }
 
-    fn draw_list(&self, chars: NSRange, options: DrawOptions) -> DrawList {
+    /// `selections` はテキストビューの選択範囲で、空白の表示が「選択範囲だけ」のときだけ使う。
+    fn draw_list(
+        &self,
+        chars: NSRange,
+        selections: &[Range<usize>],
+        options: DrawOptions,
+    ) -> DrawList {
         draw_pane(
             &self.model,
             self.pane_text(),
             self.lines_for(chars),
-            &[],
+            selections,
             options,
         )
     }
@@ -446,6 +446,8 @@ pub(crate) struct DrawContext<'a> {
     /// 折りたたみの帯の文字の書式。
     pub(crate) band_attributes: &'a NSDictionary<NSAttributedStringKey, AnyObject>,
     pub(crate) options: DrawOptions,
+    /// テキストビューの選択範囲（UTF-16）。空白の表示が「選択範囲だけ」でなければ空。
+    pub(crate) selections: &'a [Range<usize>],
     /// テキストビューの幅。行の背景とすき間は、この幅いっぱいに塗る。
     pub(crate) view_width: f64,
     /// いま描いている矩形（テキストビューの座標）。分からなければ `None`。
@@ -467,7 +469,12 @@ impl DrawContext<'_> {
 pub(crate) fn draw_background(context: &DrawContext<'_>, glyphs: NSRange) {
     let geometry = &context.geometry;
     let chars = layout_ffi::char_range_for_glyphs(geometry.layout, glyphs);
-    let list = geometry.render.draw_list(chars, context.options);
+    // 空白の印は文字の後に描く（`draw_whitespace`）ので、ここでは求めない。
+    let options = DrawOptions {
+        render_whitespace: RenderWhitespace::None,
+        ..context.options
+    };
+    let list = geometry.render.draw_list(chars, &[], options);
     let mut spans: Option<LineSpans<'_>> = None;
     for command in &list.backgrounds {
         // 文書の端のすき間は、テキストビューの背景の描画で描く（`draw_edge_gaps`）。
@@ -695,7 +702,9 @@ fn spans_of<'s, 'g>(
 pub(crate) fn draw_whitespace(context: &DrawContext<'_>, glyphs: NSRange) {
     let geometry = &context.geometry;
     let chars = layout_ffi::char_range_for_glyphs(geometry.layout, glyphs);
-    let list = geometry.render.draw_list(chars, context.options);
+    let list = geometry
+        .render
+        .draw_list(chars, context.selections, context.options);
     if list.whitespace.is_empty() {
         return;
     }
