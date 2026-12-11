@@ -77,6 +77,8 @@ pub(crate) fn did_finish_launching(state: &AppState, delegate: &ffi::app_delegat
     };
     // ツールバーを付けるとウィンドウの枠の大きさが変わるので、組み立てた後に中央へ置く。
     controller.window().center();
+    #[cfg(feature = "e2e-driver")]
+    crate::e2e::move_to_main_display(controller.window());
     cfg_select! {
         feature = "e2e-driver" => {
             let hidden = crate::e2e::hide_window_if_requested(controller.window());

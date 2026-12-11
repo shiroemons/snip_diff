@@ -50,6 +50,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use dispatch2::{DispatchQueue, DispatchTime};
+use objc2::MainThreadOnly as _;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_app_kit::{
@@ -246,6 +247,30 @@ pub(crate) fn hide_window_if_requested(window: &NSWindow) -> bool {
     window.setAlphaValue(0.0);
     window.setIgnoresMouseEvents(true);
     true
+}
+
+/// `center()` で置いたウィンドウを、メニューバーのある主ディスプレイの同じ位置（左右の中央で、上端からの
+/// 間隔が同じ所）へ移す。
+///
+/// `center()` は、利用者が今使っているディスプレイ（キーウィンドウのある画面）の中央に置く。利用者が別の
+/// ディスプレイで作業していると、倍率や更新の間隔の違う画面で測ることになり、計測のスクリプトはその回を
+/// 捨てる（`WINDOW_ON_MAIN_DISPLAY`）。利用者が別の画面にいても前面で測れるように、主ディスプレイにそろえる。
+pub(crate) fn move_to_main_display(window: &NSWindow) {
+    let mtm = window.mtm();
+    let Some(main) = NSScreen::screens(mtm).firstObject() else {
+        return;
+    };
+    let Some(placed) = window.screen().or_else(|| NSScreen::mainScreen(mtm)) else {
+        return;
+    };
+    if placed == main {
+        return;
+    }
+    let (from, to, frame) = (placed.visibleFrame(), main.visibleFrame(), window.frame());
+    let top_gap = (from.origin.y + from.size.height) - (frame.origin.y + frame.size.height);
+    let x = to.origin.x + (to.size.width - frame.size.width) / 2.0;
+    let y = (to.origin.y + to.size.height - top_gap - frame.size.height).max(to.origin.y);
+    window.setFrameOrigin(NSPoint::new(x, y));
 }
 
 /// 最初のフレームの後に呼ばれる。読み込むデータがなければ何もしない。
