@@ -197,6 +197,7 @@ session のコマンドが改行コードと文字の大きさをどう変える
 - 外観が変わったときに描き直しを求める経路（viewDidChangeEffectiveAppearance）は作らない。AppKit が外観の変わったビューを描き直し、色はすべて動的な NSColor なので、付け直しも要らない。
   - 台本 menus のテーマの手で、自前で描くビュー（入力と差分のテキスト、4 つの行番号、帯）のうち見えているものが、どれも新しい外観で描き直されたかを確かめる。描いたときの外観は e2e-driver だけが記録する。
   - システムに従うときは、システムの今の外観で描かれていればよい。システムの設定は台本から変えない。
+  - 外観や文字の大きさを変えても、ハイライトの解析は送り直さない。解析の結果は色の組の ID で、外観にも文字の大きさにもよらないため。台本 restyle で、解析し終えた後のテーマと文字の大きさの変更の手ごとに、ワーカーへの送信の数が増えないことを確かめる。文字の大きさの変更で送り直す版では、この台本が落ちた。
 - 色の役割と NSColor（ライト / ダーク）の対応表は 1 か所に置き、単体テストで上の表の値（Monaco 0.54 の既定値と現行の CSS）と比べる。描画命令のスナップショットは役割しか見ないので、役割と色の対応のずれはこのテストで見つける。
 - アイコンは SF Symbols（lucide との対応表を作る: Clipboard→doc.on.clipboard、Trash2→trash、ChevronDown/Up→chevron.down/up、Maximize2/Minimize2→arrow.up.left.and.arrow.down.right / arrow.down.right.and.arrow.up.left、Settings→gearshape、Sun/Moon→sun.max/moon、入替→arrow.left.arrow.right）。
   - ツールバーのトグルは、オンの間に塗りつぶしの版を出す。space と arrow.turn.down.left には塗りつぶしの版がない。
