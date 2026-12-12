@@ -45,7 +45,8 @@
 #   FOOTPRINT_MIB      前面のモードで、footprint の予算があるケース（hl-top・hl-end・hl-replace）だけ、
 #                      台本を終えた 10 秒後に測る
 #   IOSURFACE_MIB      FOOTPRINT_MIB と同じ時点の、テキストのビューの表示用のバッファー（vmmap の IOSurface の
-#                      DIRTY）。量はデータではなくウィンドウの大きさで決まる（前面で 38.7 MiB）
+#                      DIRTY）。量はデータではなく、ウィンドウの大きさと画面で決まる（HDR の画面の前面で、
+#                      形式を 1 画素 4 バイトにする前は 38.7 MiB。設計書 16 章）
 #   FOOTPRINT_DATA_MIB FOOTPRINT_MIB から IOSURFACE_MIB を引いた値。footprint の予算はこの値で判定する
 #                      （設計書 16 章）
 #   PEAK_MIB           プロセスの生涯のピーク（phys_footprint_peak）。予算は透明なウィンドウのモードの値で判定する

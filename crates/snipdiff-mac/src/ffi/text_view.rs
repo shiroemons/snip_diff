@@ -22,7 +22,8 @@ use objc2_app_kit::{
     NSTrackingAreaOptions, NSView,
 };
 use objc2_foundation::{
-    MainThreadMarker, NSArray, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize,
+    MainThreadMarker, NSArray, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString,
+    ns_string,
 };
 
 use super::diff_layout::DiffLayoutManager;
@@ -203,6 +204,15 @@ define_class!(
             // SAFETY: 親クラスの同じメソッドを、受け取った引数のまま呼ぶ。
             unsafe { msg_send![super(self), drawViewBackgroundInRect: rect] }
             guarded("drawViewBackgroundInRect:", || self.draw_edge_gaps());
+        }
+
+        // 描く前に、表示範囲を描く内部のレイヤーの形式を 1 画素 4 バイトにする（`limit_backing_format`）。
+        // AppKit が形式を選び直したとき（画面を移ったときなど）にも戻せるよう、描くたびに確かめる。
+        #[unsafe(method(viewWillDraw))]
+        fn view_will_draw(&self) {
+            // SAFETY: 親クラスの同じメソッドを呼ぶ。
+            unsafe { msg_send![super(self), viewWillDraw] }
+            guarded("viewWillDraw", || limit_backing_format(self));
         }
 
         // 文字を描いた後に、不可視・紛らわしい文字の枠を描く。計測用のビルドでは、入力ペインに文字が
@@ -439,4 +449,53 @@ impl SnipTextView {
         unsafe { pboard.declareTypes_owner(&types, None) };
         pboard.setString_forType(&text, string_type)
     }
+}
+
+/// テキストのビューの表示範囲を描く内部のレイヤーを、1 成分 8 ビット（1 画素 4 バイト）の形式にする。
+///
+/// AppKit は、ビューが描く中身を、ビューのレイヤーの下の内部のレイヤーに描き、その形式を自動にする。
+/// 自動の形式は画面が対応する形式から選ばれ、HDR の画面（Pro Display XDR や、ノート型の内蔵の XDR の画面）では
+/// 1 成分 16 ビットの浮動小数点（1 画素 8 バイト）になる。テキストのビューが描くのは EDR の明るさを使わない
+/// 色だけなので、8 ビットで足りる。ウィンドウの大きさで決まる表示用のバッファー（4 枚のペインで約 35 MiB）が
+/// 半分になる（設計書 16 章）。
+///
+/// 描く色、ウィンドウの色の深さと色空間、ビューのレイヤーの形式とダイナミックレンジを変えても、この形式は
+/// 変わらなかった。公開 API でこの形式を指定する方法はない。そこで、自動の形式になっている下のレイヤーの
+/// うち、サブビューのものでない（delegate がない）ものにだけ、公開の `CALayer` の API で形式を指定する。
+/// 将来の macOS で内部の作りが変わったときは、何もせず、今の形式のまま描く。
+fn limit_backing_format(view: &NSView) {
+    for layer in automatic_backing_layers(view) {
+        // SAFETY: CALayer の contentsFormat の setter で、引数は CA の形式の名前の文字列。
+        // kCAContentsFormatRGBA8Uint の値は "RGBA8"。
+        let _: () = unsafe { msg_send![&*layer, setContentsFormat: ns_string!("RGBA8")] };
+    }
+}
+
+/// ビューのレイヤーの直下で、AppKit の自動の形式のままになっている内部のレイヤー。
+pub(crate) fn automatic_backing_layers(view: &NSView) -> Vec<Retained<AnyObject>> {
+    // SAFETY: NSView の layer は CALayer か nil を返す。
+    let layer: Option<Retained<AnyObject>> = unsafe { msg_send![view, layer] };
+    let Some(layer) = layer else {
+        return Vec::new();
+    };
+    // SAFETY: CALayer の sublayers は CALayer の配列か nil を返す。
+    let sublayers: Option<Retained<NSArray<AnyObject>>> = unsafe { msg_send![&*layer, sublayers] };
+    let Some(sublayers) = sublayers else {
+        return Vec::new();
+    };
+    sublayers
+        .iter()
+        .filter(|sublayer| {
+            // サブビューのレイヤーは、delegate にそのビューを持つ。
+            // SAFETY: CALayer の delegate は CALayerDelegate か nil を返す。
+            let delegate: Option<Retained<AnyObject>> = unsafe { msg_send![&**sublayer, delegate] };
+            // SAFETY: CALayer の contentsFormat は形式の名前の文字列を返す。
+            let format: Option<Retained<NSString>> =
+                unsafe { msg_send![&**sublayer, contentsFormat] };
+            // AppKit が内部のレイヤーに付ける自動の形式の名前。描く画面が対応する形式から選ぶ。
+            delegate.is_none()
+                && format
+                    .is_some_and(|format| format.isEqualToString(ns_string!("AutomaticAppKit")))
+        })
+        .collect()
 }

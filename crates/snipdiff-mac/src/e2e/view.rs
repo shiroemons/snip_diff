@@ -16,7 +16,7 @@ use objc2::runtime::Sel;
 use objc2::sel;
 use objc2_app_kit::{
     NSApplication, NSControlStateValueOn, NSDownArrowFunctionKey, NSEvent, NSEventModifierFlags,
-    NSEventType, NSF7FunctionKey, NSMenu, NSScrollView, NSUpArrowFunctionKey,
+    NSEventType, NSF7FunctionKey, NSMenu, NSScrollView, NSUpArrowFunctionKey, NSView,
 };
 use objc2_foundation::{MainThreadMarker, NSPoint, NSRange, NSString};
 use snipdiff_core::view::{ChangeSign, MIN_GUTTER_DIGITS, Side, gutter_digits};
@@ -121,6 +121,8 @@ pub(super) fn start() {
 fn gutter_steps() -> Vec<Entry> {
     vec![
         ("VIEW_GUTTER_LOADED", Action::Keep, expect_tiled),
+        // 読み込んだ入力と差分を描いた後に、表示用のバッファーの形式を確かめる。
+        ("VIEW_BACKING_FORMAT", Action::Keep, expect_backing_format),
         ("VIEW_GUTTER", Action::Setup, |controller| {
             for side in SIDES {
                 expect_input_rows(controller, side)?;
@@ -838,6 +840,27 @@ fn expect_evenly_spaced(controller: &WindowController, rows: &[GutterRow]) -> Re
         Some(pair) => Err(format!("行の間隔が行の高さと違う: {pair:?}")),
         None => Ok(()),
     }
+}
+
+/// 4 枚のテキストのビューの表示範囲を描く内部のレイヤーが、AppKit の自動の形式のまま残っていないか。
+/// 描く前に 1 画素 4 バイトの形式にしている（`ffi::text_view` の `limit_backing_format`）。自動の形式のまま
+/// だと、HDR の画面では表示用のバッファーが倍になる（設計書 16 章）。
+fn expect_backing_format(controller: &WindowController) -> Result<(), String> {
+    for side in SIDES {
+        let views: [(&str, &NSView); 2] = [
+            ("入力", &controller.input_pane(side).pane.view),
+            ("差分", controller.diff_text_view(side)),
+        ];
+        for (kind, view) in views {
+            let left = ffi::text_view::automatic_backing_layers(view).len();
+            if left > 0 {
+                return Err(format!(
+                    "{side:?} の{kind}ペインに、自動の形式のレイヤーが {left} 枚残っている"
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// 4 枚のペインで、本文の表示領域がガターの右に並び、ガターに隠れていないか（ガターの幅が変わった後も）。
