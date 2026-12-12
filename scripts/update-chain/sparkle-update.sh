@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Squirrel で入った Rust 版の 1 つ目から、Sparkle の標準の画面で 2 つ目へ更新する（設計書 13 章）。
+# /Applications で動いている Rust 版の 1 つ目から、Sparkle の標準の画面で 2 つ目へ更新する（設計書 13 章）。
 #
-# 使い方: scripts/update-chain/sparkle-update.sh
-# 前提: 1 つ目が /Applications で起動していて、2 つ目と appcast.xml が最新のリリースにある。
+# 使い方: scripts/update-chain/sparkle-update.sh [--no-welcome]
+#   --no-welcome  Electron 版から上がっていない起動（案内のシートが出ない）。DMG から入れた利用者と同じ
+# 前提: 1 つ目が /Applications で起動していて、2 つ目を指す appcast.xml が最新のリリースにある。
 #
 # 利用者と同じ操作をする: 案内のシートを閉じる → SnipDiff > 更新を確認… → 「アップデートをインストール」→
 # 「インストールして再起動」。Info.plist で自動の更新を許していない（SUAllowsAutomaticUpdates が false）ので、
@@ -101,10 +102,12 @@ until_clicked() {
     done
 }
 
-# Electron 版から上がった最初の起動なので、案内のシートが出る。閉じるまで Sparkle は始まらない。
-until_clicked 90 "案内のシートを閉じる" click_button "OK"
-wait_defaults MigrationWelcomed 1 10
-screenshot "sparkle-0-welcome-closed"
+if [[ "${1:-}" != --no-welcome ]]; then
+    # Electron 版から上がった最初の起動なので、案内のシートが出る。閉じるまで Sparkle は始まらない。
+    until_clicked 90 "案内のシートを閉じる" click_button "OK"
+    wait_defaults MigrationWelcomed 1 10
+    screenshot "sparkle-0-welcome-closed"
+fi
 
 # Sparkle が始まるまで、更新を確認… は押せない。
 until_clicked 120 "更新を確認…を押す" click_app_menu_item "更新を確認…"

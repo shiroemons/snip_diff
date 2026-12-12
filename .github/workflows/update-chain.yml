@@ -1,5 +1,7 @@
 # 更新の連鎖の試験（設計書 13 章・計画書の段階 0）。
 # 直前の Electron 版 → Squirrel で Rust 版の 1 つ目 → Sparkle で Rust 版の 2 つ目、と利用者と同じ操作で上げる。
+# 続けて、本番の appcast の手順の予行をする（最新の Electron 版のリリースに appcast.xml を足し、ベータを
+# プレリリースに置く）。
 # 配信先だけを検証用の公開リポジトリ（shiroemons/snipdiff-update-test）に向けた、本番と同じ証明書のビルドで試す。
 # ランナーは毎回まっさらな VM なので、設計書が求める「新しい macOS のユーザーか VM で試す」を満たす。
 name: Update chain
@@ -134,6 +136,24 @@ jobs:
       - name: Update from Rust to Rust (Sparkle)
         timeout-minutes: 20
         run: scripts/update-chain/sparkle-update.sh
+
+      # 切り替えの前に本番の appcast を確かめる手順の予行（計画書の段階 0 と段階 4）。最新のリリースは
+      # Electron 版のままで、その資産の appcast.xml がプレリリースのベータを指す。
+      - name: Publish an Electron release that carries a beta appcast
+        env:
+          GH_TOKEN: ${{ secrets.UPDATE_TEST_TOKEN }}
+        run: |
+          scripts/update-chain/releases.sh reset
+          scripts/update-chain/releases.sh prerelease "$RUST_V2"
+          scripts/update-chain/releases.sh publish-electron electron-last "$RUST_V2"
+
+      - name: Electron ignores the beta appcast
+        timeout-minutes: 10
+        run: scripts/update-chain/beta-feed.sh electron electron-last
+
+      - name: Update a Rust beta through the appcast (Sparkle)
+        timeout-minutes: 20
+        run: scripts/update-chain/beta-feed.sh rust
 
       - name: Collect logs
         if: always()

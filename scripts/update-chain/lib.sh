@@ -30,6 +30,26 @@ fail() {
     exit 1
 }
 
+# reset_installed_state: 動いている SnipDiff を止め、両方のアプリが使う場所を消す。古いキャッシュや設定で
+# 偽の成功にならないように、各試験の前に呼ぶ（設計書 13 章）。ランナーは毎回まっさらだが、同じジョブの中で
+# 試験を続けるので、前の試験の残りを消す。
+reset_installed_state() {
+    local deadline=$((SECONDS + 30))
+    pkill -f "^$INSTALLED_APP/Contents/MacOS/SnipDiff" 2>/dev/null || true
+    while app_running; do
+        if ((SECONDS > deadline)); then
+            fail "30 秒たっても SnipDiff が終わらない"
+        fi
+        sleep 1
+    done
+    rm -rf "$INSTALLED_APP" \
+        "$HOME/Library/Application Support/SnipDiff" \
+        "$HOME/Library/Caches/snipdiff-updater" \
+        "$HOME/Library/Caches/com.snipdiff.app.ShipIt" \
+        "$HOME/Library/Caches/com.snipdiff.app"
+    defaults delete com.snipdiff.app >/dev/null 2>&1 || true
+}
+
 # installed_version: /Applications の SnipDiff の版。なければ空。
 installed_version() {
     plutil -extract CFBundleShortVersionString raw "$INSTALLED_APP/Contents/Info.plist" 2>/dev/null || true

@@ -6,11 +6,19 @@
 #     リリースとタグをすべて消す（前の試験の残りで、偽の成功や失敗にならないように）
 #   scripts/update-chain/releases.sh publish <版> [--with-appcast]
 #     target/chain/<版>/ の zip・DMG・latest-mac.yml（と appcast.xml）で、最新のリリースを作る
+#   scripts/update-chain/releases.sh prerelease <版>
+#     target/chain/<版>/ の zip・DMG で、プレリリースを作る（ベータの置き場）
+#   scripts/update-chain/releases.sh publish-electron <v2026.10.1 のチェックアウト先> <appcast の版>
+#     検証用の Electron 版の zip・latest-mac.yml に、target/chain/<appcast の版>/appcast.xml を足して、
+#     最新のリリースを作る
 # 環境変数: GH_TOKEN（検証用リポジトリだけに書けるトークン）
 #
-# 設計書 13 章の順に従う。まず 1 つ目だけを公開して Squirrel を確かめ、次に 2 つ目と appcast を公開して
-# Sparkle を確かめる（最初から 2 つ置くと、Electron 版が新しい方へ飛ぶ）。draft やプレリリースにはしない
-# （electron-updater は、どちらも更新として見ない）。
+# 更新の連鎖は、設計書 13 章の順に従う。まず 1 つ目だけを公開して Squirrel を確かめ、次に 2 つ目と appcast を
+# 公開して Sparkle を確かめる（最初から 2 つ置くと、Electron 版が新しい方へ飛ぶ）。連鎖のリリースは draft や
+# プレリリースにしない（electron-updater は、どちらも更新として見ない）。
+#
+# prerelease と publish-electron は、切り替えの前に本番の appcast を確かめる手順の予行に使う（計画書の段階 0
+# と段階 4）。最新のリリースは Electron 版のままで、その資産の appcast.xml がプレリリースのベータを指す。
 set -euo pipefail
 
 # shellcheck source=scripts/update-chain/lib.sh
@@ -21,6 +29,33 @@ latest_tag() {
     curl -fsSL -H 'Accept: application/json' "https://github.com/$TEST_REPO/releases/latest" 2>/dev/null |
         jq -r '.tag_name // empty' 2>/dev/null || true
 }
+
+# wait_latest <タグ>: electron-updater と Sparkle が読む /releases/latest が、そのタグを指すまで待つ。
+wait_latest() {
+    local tag="$1" deadline=$((SECONDS + 300))
+    until [[ "$(latest_tag)" == "$tag" ]]; do
+        if ((SECONDS > deadline)); then
+            echo "/releases/latest が ${tag} を指さない（今: $(latest_tag)）" >&2
+            exit 1
+        fi
+        sleep 5
+    done
+}
+
+# wait_appcast <版>: Sparkle が読む最新のリリースの appcast.xml が、その版の item を返すまで待つ。
+wait_appcast() {
+    local version="$1" deadline=$((SECONDS + 300))
+    local url="https://github.com/$TEST_REPO/releases/latest/download/appcast.xml"
+    until grep -q "<sparkle:shortVersionString>$version<" <<<"$(curl -fsSL "$url" 2>/dev/null)"; do
+        if ((SECONDS > deadline)); then
+            echo "$url が ${version} の appcast を返さない" >&2
+            exit 1
+        fi
+        sleep 5
+    done
+}
+
+notes="更新の連鎖の試験用のビルドです。本番の配布物ではありません。使わないでください。"
 
 case "${1:-}" in
     reset)
@@ -40,32 +75,37 @@ case "${1:-}" in
             assets+=("$dir/appcast.xml")
         fi
         gh release create "v$version" -R "$TEST_REPO" --latest \
-            --title "${version}（試験用）" \
-            --notes "更新の連鎖の試験用のビルドです。本番の配布物ではありません。使わないでください。" \
-            "${assets[@]}"
-        # electron-updater と Sparkle が読む /releases/latest が、作ったリリースを指すまで待つ。
-        deadline=$((SECONDS + 300))
-        until [[ "$(latest_tag)" == "v$version" ]]; do
-            if ((SECONDS > deadline)); then
-                echo "/releases/latest が v${version} を指さない（今: $(latest_tag)）" >&2
-                exit 1
-            fi
-            sleep 5
-        done
+            --title "${version}（試験用）" --notes "$notes" "${assets[@]}"
+        wait_latest "v$version"
         if [[ "$with_appcast" -eq 1 ]]; then
-            url="https://github.com/$TEST_REPO/releases/latest/download/appcast.xml"
-            until grep -q "<sparkle:shortVersionString>$version<" <<<"$(curl -fsSL "$url" 2>/dev/null)"; do
-                if ((SECONDS > deadline)); then
-                    echo "$url が ${version} の appcast を返さない" >&2
-                    exit 1
-                fi
-                sleep 5
-            done
+            wait_appcast "$version"
         fi
         echo "公開した: v$version"
         ;;
+    prerelease)
+        version="${2:?版を渡す}"
+        dir="$UPDATE_CHAIN_ROOT/target/chain/$version"
+        gh release create "v$version" -R "$TEST_REPO" --prerelease --latest=false \
+            --title "${version}（試験用のベータ）" --notes "$notes" \
+            "$dir/SnipDiff-$version-universal-mac.zip" "$dir/SnipDiff-$version-universal.dmg"
+        echo "プレリリースにした: v$version"
+        ;;
+    publish-electron)
+        src="${2:?v${ELECTRON_LAST_VERSION} のチェックアウト先を渡す}"
+        appcast_version="${3:?appcast の版を渡す}"
+        assets=("$src/release/SnipDiff-${ELECTRON_LAST_VERSION}-universal-mac.zip" "$src/release/latest-mac.yml"
+            "$UPDATE_CHAIN_ROOT/target/chain/$appcast_version/appcast.xml")
+        for asset in "${assets[@]}"; do
+            [[ -f "$asset" ]] || fail "資産がない: $asset"
+        done
+        gh release create "v$ELECTRON_LAST_VERSION" -R "$TEST_REPO" --latest \
+            --title "${ELECTRON_LAST_VERSION}（試験用）" --notes "$notes" "${assets[@]}"
+        wait_latest "v$ELECTRON_LAST_VERSION"
+        wait_appcast "$appcast_version"
+        echo "公開した: v${ELECTRON_LAST_VERSION}（appcast は ${appcast_version}）"
+        ;;
     *)
-        echo "使い方: $0 reset | publish <版> [--with-appcast]" >&2
+        echo "使い方: $0 reset | publish <版> [--with-appcast] | prerelease <版> | publish-electron <チェックアウト先> <appcast の版>" >&2
         exit 2
         ;;
 esac

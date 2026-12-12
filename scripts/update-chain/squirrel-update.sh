@@ -13,13 +13,7 @@ src="${1:?v${ELECTRON_LAST_VERSION} のチェックアウト先を渡す}"
 zip="$src/release/SnipDiff-${ELECTRON_LAST_VERSION}-universal-mac.zip"
 [[ -f "$zip" ]] || fail "検証用の Electron 版がない: $zip"
 
-# 古いキャッシュや設定で偽の成功にならないよう、両方のアプリが使う場所を消してから始める（設計書 13 章）。
-# ランナーは毎回まっさらだが、同じジョブの中で試験をやり直したときのために消す。
-rm -rf "$INSTALLED_APP" \
-    "$HOME/Library/Application Support/SnipDiff" \
-    "$HOME/Library/Caches/snipdiff-updater" \
-    "$HOME/Library/Caches/com.snipdiff.app.ShipIt"
-defaults delete com.snipdiff.app >/dev/null 2>&1 || true
+reset_installed_state
 
 # DMG から直接起動すると App Translocation で Squirrel の置き換えが失敗するので、/Applications に置く。
 ditto -x -k "$zip" /Applications
