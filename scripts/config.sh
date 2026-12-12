@@ -36,7 +36,7 @@ SNIPDIFF_RELEASE_BASE_URL="${SNIPDIFF_RELEASE_BASE_URL:-https://github.com/shiro
 # 本番の Sparkle の公開鍵（EdDSA）。秘密鍵は、承認者のいる environment の secret にだけ置く（設計書 12 章）。
 # 公開鍵はリポジトリに置き、差し替えを履歴で追えるようにする。秘密鍵との組は、verify-migration.sh が
 # Info.plist の公開鍵で appcast の署名を検証して確かめる。
-SNIPDIFF_SPARKLE_PUBLIC_KEY=""
+SNIPDIFF_SPARKLE_PUBLIC_KEY="rqt9vNw2VsQwViCBa8uWJ5uuFSQCoaxMUI/K8Zk5SEs="
 # appcast の enclosure（Sparkle が取る更新の資産）。通常は latest-mac.yml と同じ zip。
 # Info.plist で SUVerifyUpdateBeforeExtraction を有効にしているので、Sparkle は EdDSA の鍵の交換を、Developer ID で
 # 署名した DMG でしか受け付けない（設計書 12 章）。鍵を替えたら、新しい公開鍵と一緒に既定を dmg に変え、その後も
