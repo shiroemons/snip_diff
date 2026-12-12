@@ -26,9 +26,11 @@ case "${1:-}" in
         [[ "$(installed_version)" == "$ELECTRON_LAST_VERSION" ]] || fail "Electron 版を /Applications に置けなかった"
         # @playwright/test をチェックアウトの node_modules から読むため、チェックアウトの中に写して動かす。
         cp "$UPDATE_CHAIN_ROOT/scripts/update-chain/electron-no-update.mjs" "$src/update-chain-electron-no-update.mjs"
-        (cd "$src" && UPDATE_CHAIN_OUT="$UPDATE_CHAIN_OUT" ELECTRON_LAST_VERSION="$ELECTRON_LAST_VERSION" \
-            node update-chain-electron-no-update.mjs) ||
-            fail "Electron 版の更新の確認が「更新なし」で終わらなかった"
+        electron_no_update() {
+            (cd "$src" && UPDATE_CHAIN_OUT="$UPDATE_CHAIN_OUT" ELECTRON_LAST_VERSION="$ELECTRON_LAST_VERSION" \
+                node update-chain-electron-no-update.mjs)
+        }
+        retry_on_stale_latest "Electron 版の更新の確認が「更新なし」で終わらなかった" electron_no_update
         [[ "$(installed_version)" == "$ELECTRON_LAST_VERSION" ]] || fail "Electron 版が置き換わった（今: $(installed_version)）"
         ;;
     rust)

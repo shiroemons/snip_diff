@@ -30,12 +30,19 @@ latest_tag() {
         jq -r '.tag_name // empty' 2>/dev/null || true
 }
 
-# wait_latest <タグ>: electron-updater と Sparkle が読む /releases/latest が、そのタグを指すまで待つ。
+# wait_latest <タグ>: electron-updater と Sparkle が読む /releases/latest が、続けて 3 回そのタグを指すまで待つ。
+# 反映はサーバーごとにずれ、1 回受け取った直後でも古い応答が返ることがあるため（アプリの確認の側も、
+# lib.sh の retry_on_stale_latest と sparkle-update.sh でやり直す）。
 wait_latest() {
-    local tag="$1" deadline=$((SECONDS + 300))
-    until [[ "$(latest_tag)" == "$tag" ]]; do
+    local tag="$1" deadline=$((SECONDS + 300)) streak=0
+    while ((streak < 3)); do
+        if [[ "$(latest_tag)" == "$tag" ]]; then
+            streak=$((streak + 1))
+        else
+            streak=0
+        fi
         if ((SECONDS > deadline)); then
-            echo "/releases/latest が ${tag} を指さない（今: $(latest_tag)）" >&2
+            echo "/releases/latest が続けて ${tag} を指さない（今: $(latest_tag)）" >&2
             exit 1
         fi
         sleep 5

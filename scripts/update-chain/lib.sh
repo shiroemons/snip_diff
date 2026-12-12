@@ -34,6 +34,28 @@ fail() {
     exit 1
 }
 
+# retry_on_stale_latest <失敗の理由> <コマンド>...: コマンドが 75 で終わったら、待ってから最大 4 回まで
+# やり直す。75 は、アプリの更新の確認が最新のリリースを読めなかったこと（electron-update.mjs・
+# electron-no-update.mjs）。GitHub は公開したリリースの反映がサーバーごとにずれ、待ちの処理が新しい
+# リリースを受け取った後でも、アプリの確認が古い応答に当たることがある。ほかの終わり方は、すぐ失敗にする。
+retry_on_stale_latest() {
+    local reason="$1" attempt=1 status
+    shift
+    while true; do
+        status=0
+        "$@" || status=$?
+        if [[ "$status" -eq 0 ]]; then
+            return 0
+        fi
+        if [[ "$status" -ne 75 || "$attempt" -ge 4 ]]; then
+            fail "${reason}（終了コード ${status}、${attempt} 回目）"
+        fi
+        echo "更新の確認が最新のリリースを読めなかった（${attempt} 回目）。待ってから起動し直す"
+        attempt=$((attempt + 1))
+        sleep 20
+    done
+}
+
 # reset_installed_state: 動いている SnipDiff を止め、両方のアプリが使う場所を消す。古いキャッシュや設定で
 # 偽の成功にならないように、各試験の前に呼ぶ（設計書 13 章）。ランナーは毎回まっさらだが、同じジョブの中で
 # 試験を続けるので、前の試験の残りを消す。

@@ -21,8 +21,10 @@ ditto -x -k "$zip" /Applications
 
 # @playwright/test をチェックアウトの node_modules から読むため、チェックアウトの中に写して動かす。
 cp "$UPDATE_CHAIN_ROOT/scripts/update-chain/electron-update.mjs" "$src/update-chain-electron-update.mjs"
-(cd "$src" && UPDATE_CHAIN_OUT="$UPDATE_CHAIN_OUT" node update-chain-electron-update.mjs) ||
-    fail "Electron 版の更新の操作が終わらなかった"
+electron_update() {
+    (cd "$src" && UPDATE_CHAIN_OUT="$UPDATE_CHAIN_OUT" node update-chain-electron-update.mjs)
+}
+retry_on_stale_latest "Electron 版の更新の操作が終わらなかった" electron_update
 
 # Squirrel の ShipIt が置き換え、Rust 版を起動する。
 wait_installed "$RUST_V1" 300

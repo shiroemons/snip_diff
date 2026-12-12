@@ -8,7 +8,12 @@
 //
 // v2026.10.1 は起動の 3 秒後に更新を確かめ、結果をメインプロセスの標準出力・標準エラーに書く
 // （app/main/main.ts の update-not-available・update-available・error）。その行で判定する。
+// 確認がエラーで終わったときは、終了コード 75 で終わる。GitHub は公開したリリースの反映がサーバーごとに
+// ずれ、最新のリリースを読めないことがあるので、呼び出し側が待ってから起動し直す（lib.sh の
+// retry_on_stale_latest）。「更新あり」は確かめたいことの失敗なので、やり直さない。
 import { _electron as electron } from '@playwright/test';
+
+const RETRY_EXIT_CODE = 75;
 
 const executablePath = process.argv[2] ?? '/Applications/SnipDiff.app/Contents/MacOS/SnipDiff';
 const out = process.env.UPDATE_CHAIN_OUT;
@@ -34,9 +39,16 @@ const result = new Promise((resolve, reject) => {
         resolve(notAvailable[1]);
         return;
       }
-      if (/Update available:|Update error:|Failed to check for updates:/.test(line)) {
+      if (/Update available:/.test(line)) {
         clearTimeout(timer);
         reject(new Error(`更新なしにならなかった: ${line.trim()}`));
+        return;
+      }
+      if (/Update error:|Failed to check for updates:/.test(line)) {
+        clearTimeout(timer);
+        const error = new Error(`更新の確認がエラーで終わった: ${line.trim()}`);
+        error.retryable = true;
+        reject(error);
         return;
       }
     }
@@ -67,7 +79,11 @@ try {
   if (out) {
     await page.screenshot({ path: `${out}/electron-no-update-failure.png` }).catch(() => {});
   }
-  throw error;
+  if (!error.retryable) {
+    throw error;
+  }
+  console.error(error.message);
+  process.exitCode = RETRY_EXIT_CODE;
 } finally {
   await app.close().catch(() => {});
 }
