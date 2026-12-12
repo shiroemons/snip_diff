@@ -1,166 +1,339 @@
+# Rust 版のリリース（設計書 12〜14 章・計画書の段階 4）。手動で起動する。
+#
+# - channel: beta はプレリリースで、DMG を手動で配る。stable は最新のリリースで、Electron 版の electron-updater と
+#   Rust 版の Sparkle の両方が読む。
+# - target: test は、配信先だけを検証用の公開リポジトリに向け、検証用の Sparkle の鍵で同じ手順を通し、最後に
+#   そのリリースを消す。production は本番のリポジトリに出す。
+# - version: 空なら、日本時間の今日の年と月から作る（scripts/release/next-version.sh）。
+#
+# 本番の Sparkle の秘密鍵は、承認者のいる environment（release）の secret にだけ置く（設計書 12 章）。
+# 本番の正式版は main からだけ出す（切り替えのリリースは、移行のブランチを main に入れてから出すため）。
+#
+# Electron 版の release.yml（タグの push で動く）を、このファイルで置き換えた。main に残る Electron 版の
+# release.yml は、切り替えまで Electron 版のリリースに使える。このファイルはタグの push では動かない。
+# workflow_dispatch は既定のブランチにある同じパスのワークフローから起動するので、切り替えまでは
+# `gh workflow run release.yml --ref feat/rust-migration -f channel=... -f target=...` で起動する。
 name: Release Build
 
 on:
-  push:
-    tags:
-      - 'v*.*.*'
   workflow_dispatch:
     inputs:
+      channel:
+        description: 'beta（プレリリース）か stable（最新のリリース）'
+        type: choice
+        options:
+          - beta
+          - stable
+        required: true
+      target:
+        description: 'test（検証用リポジトリで試して消す）か production（本番）'
+        type: choice
+        options:
+          - test
+          - production
+        default: test
+        required: true
       version:
-        description: 'Version to release (e.g., v2025.10.0)'
-        required: false
+        description: '版（例 2026.12.0）。空なら日本時間の今日の年と月から作る'
         type: string
+        required: false
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  # test は、更新の連鎖の試験と同じ検証用リポジトリを使うので、同時に動かさない。本番も 1 つずつ出す
+  # （版番号を既存の版から作るので、並ぶと同じ版を作るため）。
+  group: ${{ inputs.target == 'test' && 'update-chain' || 'release-production' }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    # 既定の bash は pipefail なしで動くので、パイプの途中の失敗を見逃さないよう明示する。
+    shell: bash
 
 jobs:
   release:
-    runs-on: macos-latest
-
+    name: Release (${{ inputs.channel }}, ${{ inputs.target }})
+    # 署名の秘密の値を使うので、このリポジトリからの実行に限る。
+    if: github.repository == 'shiroemons/snip_diff'
+    runs-on: xcode-27
+    timeout-minutes: 120
+    # 本番だけ、承認者のいる environment で動かす。test は検証用の鍵を使うので environment を使わない。
+    environment: ${{ inputs.target == 'production' && 'release' || '' }}
+    permissions:
+      # 本番のリリースを作る。
+      contents: write
+      # environment の保護を読む。
+      actions: read
+    env:
+      CHANNEL: ${{ inputs.channel }}
+      TARGET: ${{ inputs.target }}
+      # 入力は式でスクリプトに埋めず、環境変数で渡す（シェルの注入を防ぐため）。
+      INPUT_VERSION: ${{ inputs.version }}
+      TEST_REPO: shiroemons/snipdiff-update-test
+      # DMG のアイコンの配置は Finder の自動操作を使う。ランナーでは許可を出せないので飛ばす。
+      SNIPDIFF_DMG_LAYOUT: '0'
     steps:
       - name: Checkout code
-        uses: actions/checkout@v5
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version-file: '.node-version'
-          cache: 'npm'
+          persist-credentials: false
 
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Run type check
-        run: npm run type-check
-
-      - name: Run tests
-        run: npm run test -- --run
-
-      - name: Build and package
-        run: npm run dist:mac -- --publish never --config.forceCodeSigning=true
+      - name: Check release conditions
         env:
-          GH_TOKEN: ${{ secrets.GH_TOKEN }}
-          # Code signing環境変数
+          GH_TOKEN: ${{ github.token }}
+          # environment の外（リポジトリの secret）に本番の鍵を置くと、承認を通らずに使える。test は
+          # environment の外で動くので、ここで鍵が見えたら、置き場が誤っている。
+          PRODUCTION_KEY_VISIBLE: ${{ inputs.target == 'test' && secrets.SPARKLE_ED_PRIVATE_KEY != '' }}
+        run: |
+          # environment がないまま参照すると、GitHub が保護なしで作る。承認を通らずに本番の鍵を使わないよう、
+          # 承認者がいることと、動かせるブランチを絞っていることを確かめる。test では結果を表示するだけにする。
+          env_status=0
+          env_json="$(gh api "repos/$GITHUB_REPOSITORY/environments/release" 2>&1)" || env_status=$?
+          reviewers=0
+          branch_policy=false
+          if [[ "$env_status" -eq 0 ]]; then
+            reviewers="$(jq '[.protection_rules[]? | select(.type == "required_reviewers") | .reviewers[]?] | length' <<<"$env_json")"
+            branch_policy="$(jq '.deployment_branch_policy != null' <<<"$env_json")"
+            echo "environment release: 承認者 ${reviewers} 人、ブランチの制限 ${branch_policy}"
+          else
+            echo "environment release を読めない（終了コード ${env_status}）: $env_json"
+          fi
+          case "$TARGET" in
+            production)
+              if [[ "$reviewers" -eq 0 || "$branch_policy" != true ]]; then
+                echo "environment release に承認者かブランチの制限がない。設定してから起動する" >&2
+                exit 1
+              fi
+              if [[ "$CHANNEL" == stable && "$GITHUB_REF" != refs/heads/main ]]; then
+                echo "本番の正式版は main からだけ出す（今: $GITHUB_REF）" >&2
+                exit 1
+              fi
+              echo "RELEASE_REPO=$GITHUB_REPOSITORY" >>"$GITHUB_ENV"
+              ;;
+            test)
+              if [[ "$PRODUCTION_KEY_VISIBLE" == true ]]; then
+                echo "SPARKLE_ED_PRIVATE_KEY が environment の外に置かれている。environment release の secret に移す" >&2
+                exit 1
+              fi
+              echo "RELEASE_REPO=$TEST_REPO" >>"$GITHUB_ENV"
+              ;;
+          esac
+
+      - name: Decide version
+        env:
+          GH_TOKEN: ${{ inputs.target == 'production' && github.token || secrets.UPDATE_TEST_TOKEN }}
+        run: |
+          args=(--repo "$RELEASE_REPO")
+          if [[ -n "$INPUT_VERSION" ]]; then
+            args+=(--version "$INPUT_VERSION")
+          fi
+          result="$(scripts/release/next-version.sh "${args[@]}")"
+          echo "$result"
+          version="$(sed -n 's/^version=//p' <<<"$result")"
+          previous="$(sed -n 's/^previous=//p' <<<"$result")"
+          {
+            echo "SNIPDIFF_VERSION=$version"
+            echo "PREVIOUS_VERSION=$previous"
+            echo "SNIPDIFF_FEED_URL=https://github.com/$RELEASE_REPO/releases/latest/download/appcast.xml"
+            echo "SNIPDIFF_RELEASE_BASE_URL=https://github.com/$RELEASE_REPO/releases/download/v$version"
+          } >>"$GITHUB_ENV"
+
+      - name: Select Xcode
+        # ランナーと Xcode の版は rust.yml と同じに固定する。
+        run: |
+          sudo xcode-select -s /Applications/Xcode_27.2.app
+          xcrun --show-sdk-version
+
+      - name: Install Rust toolchain
+        run: rustup toolchain install
+
+      # 証明書と本番の秘密鍵は、ビルドが終わってからランナーに置く。cargo build は依存のビルドスクリプトや
+      # 手続きマクロを同じユーザーで動かすので、その間に置くと、依存が 1 つ侵害されただけで持ち出されうるため。
+      - name: Create Sparkle test key
+        # 検証用の鍵は、この実行だけのもので、本番の鍵と混ぜない。
+        if: inputs.target == 'test'
+        timeout-minutes: 5
+        run: scripts/ci/create-sparkle-test-key.sh
+
+      - name: Use Sparkle production public key
+        if: inputs.target == 'production'
+        run: |
+          source scripts/config.sh
+          if [[ -z "$SNIPDIFF_SPARKLE_PUBLIC_KEY" ]]; then
+            echo "本番の Sparkle の公開鍵（scripts/config.sh の SNIPDIFF_SPARKLE_PUBLIC_KEY）が空" >&2
+            exit 1
+          fi
+          echo "SPARKLE_PUBLIC_ED_KEY=$SNIPDIFF_SPARKLE_PUBLIC_KEY" >>"$GITHUB_ENV"
+
+      - name: Build app
+        run: scripts/build-app.sh
+
+      - name: Import signing certificate
+        env:
           CSC_LINK: ${{ secrets.CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
-          # Apple ID for notarization
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: scripts/ci/import-signing-certificate.sh
+
+      - name: Sign, notarize and package
+        env:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_ID_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-
-      - name: Restrict automatic updates to macOS 13 or later
         run: |
-          node - release/latest-mac.yml <<'NODE'
-          const assert = require('node:assert/strict');
-          const fs = require('node:fs');
-          const yaml = require('js-yaml');
-          const file = process.argv[2];
-          const info = yaml.load(fs.readFileSync(file, 'utf8'));
-          assert.equal(info.version, require('./package.json').version);
-          assert.ok(info.files.some(file => file.url.endsWith('.zip')));
-          // 既存のelectron-updaterはOSのカーネル版を比較するため、macOS 13に対応するDarwin 22を指定する。
-          info.minimumSystemVersion = '22.0.0';
-          fs.writeFileSync(file, yaml.dump(info));
-          NODE
+          scripts/sign-notarize.sh app
+          scripts/make-zip.sh
+          scripts/make-dmg.sh
+          scripts/sign-notarize.sh dmg
+          scripts/make-latest-mac-yml.sh
+          # 署名はここで終わり。後の手順（brew が取ってくる gem など）の間に証明書を置かないよう、すぐ消す。
+          security delete-keychain "$SIGNING_KEYCHAIN"
+          echo "SIGNING_KEYCHAIN=" >>"$GITHUB_ENV"
 
-      - name: Verify build artifacts
-        run: |
-          echo "Checking for build artifacts in release directory..."
-          ls -lh release/
-          if [ ! -f release/*.dmg ]; then
-            echo "Error: No .dmg file found in release directory"
-            exit 1
-          fi
-          echo "Build artifacts verified successfully"
-
-      - name: Upload Release Assets
-        uses: softprops/action-gh-release@v2
-        with:
-          draft: false
-          make_latest: true
-          files: |
-            release/*.dmg
-            release/*.zip
-            release/*.blockmap
-            release/latest-mac.yml
+      - name: Get designated requirement of the last Electron release
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Upload artifacts
-        uses: actions/upload-artifact@v5
-        with:
-          name: release-artifacts
-          path: |
-            release/*.dmg
-            release/*.zip
-          retention-days: 7
-
-      - name: Calculate SHA256
-        id: sha256
+          GH_TOKEN: ${{ github.token }}
         run: |
-          DMG_FILE=$(ls release/*.dmg | head -n 1)
-          SHA256=$(shasum -a 256 "$DMG_FILE" | awk '{print $1}')
-          echo "sha256=$SHA256" >> $GITHUB_OUTPUT
-          echo "dmg_file=$DMG_FILE" >> $GITHUB_OUTPUT
-          echo "SHA256: $SHA256"
+          source scripts/config.sh
+          dir="$RUNNER_TEMP/electron"
+          zip="SnipDiff-${SNIPDIFF_ELECTRON_LAST_VERSION}-universal-mac.zip"
+          gh release download "v${SNIPDIFF_ELECTRON_LAST_VERSION}" -R "$GITHUB_REPOSITORY" -p "$zip" -D "$dir"
+          ditto -x -k "$dir/$zip" "$dir/app"
+          # 要件は標準出力、Executable= の行は標準エラーに出る。
+          codesign -d -r- "$dir/app/SnipDiff.app" 2>/dev/null >"$dir/old-dr.txt"
+          cat "$dir/old-dr.txt"
 
-      - name: Get version
-        id: version
+      - name: Make appcast and verify migration
+        # 本番の秘密鍵は、この手順の中だけで一時ファイルに書き、終わったら消す。
+        # --strict: 飛ばした検査も失敗にする。版は配信先にある最も大きい版（プレリリースを含む）と比べる。
+        env:
+          SPARKLE_ED_PRIVATE_KEY: ${{ inputs.target == 'production' && secrets.SPARKLE_ED_PRIVATE_KEY || '' }}
         run: |
-          VERSION=$(node -p "require('./package.json').version")
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
-          echo "Version: $VERSION"
+          source scripts/config.sh
+          if [[ "$TARGET" == production ]]; then
+            if [[ -z "$SPARKLE_ED_PRIVATE_KEY" ]]; then
+              echo "SPARKLE_ED_PRIVATE_KEY が environment release にない" >&2
+              exit 1
+            fi
+            # mktemp は所有者だけが読めるファイルを作る。
+            key_file="$(mktemp)"
+            trap 'rm -f "$key_file"' EXIT
+            printf '%s' "$SPARKLE_ED_PRIVATE_KEY" >"$key_file"
+            export SPARKLE_ED_KEY_FILE="$key_file"
+          fi
+          scripts/make-appcast.sh
+          scripts/verify-migration.sh --strict \
+            --old-dr-file "$RUNNER_TEMP/electron/old-dr.txt" \
+            --prev-bundle-version "$PREVIOUS_VERSION" \
+            | tee "$SNIPDIFF_OUT_DIR/verify-migration.txt"
 
-      - name: Generate Homebrew Cask
+      - name: Make Homebrew cask
         run: |
-          mkdir -p "$RUNNER_TEMP/cask"
-          cat > "$RUNNER_TEMP/cask/snip-diff.rb" << 'EOF'
-          cask "snip-diff" do
-            version "${{ steps.version.outputs.version }}"
-            sha256 "${{ steps.sha256.outputs.sha256 }}"
+          scripts/release/make-cask.sh
+          source scripts/config.sh
+          # Homebrew の書式の検査は tap の中の cask にしか効かないので、この実行だけの tap に入れて確かめる。
+          brew tap-new --no-git snipdiff/release-check
+          tap_dir="$(brew --repository snipdiff/release-check)"
+          mkdir -p "$tap_dir/Casks"
+          cp "$SNIPDIFF_OUT_DIR/snip-diff.rb" "$tap_dir/Casks/snip-diff.rb"
+          brew style snipdiff/release-check/snip-diff
+          cat "$SNIPDIFF_OUT_DIR/snip-diff.rb"
 
-            url "https://github.com/shiroemons/snip_diff/releases/download/v#{version}/SnipDiff-#{version}-universal.dmg"
-            name "SnipDiff"
-            desc "GitHub-like diff viewer for unsaved text"
-            homepage "https://github.com/shiroemons/snip_diff"
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ inputs.target == 'production' && github.token || secrets.UPDATE_TEST_TOKEN }}
+        run: |
+          args=(--repo "$RELEASE_REPO" --channel "$CHANNEL")
+          # 本番は、このワークフローを動かしたコミットにタグを付ける。検証用リポジトリにはそのコミットがないので
+          # 既定のブランチの先頭に付ける。
+          if [[ "$TARGET" == production ]]; then
+            args+=(--target "$GITHUB_SHA")
+          fi
+          scripts/release/publish.sh publish "${args[@]}"
 
-            livecheck do
-              url :url
-              strategy :github_latest
-            end
+      - name: Verify published release
+        env:
+          GH_TOKEN: ${{ inputs.target == 'production' && github.token || secrets.UPDATE_TEST_TOKEN }}
+        run: scripts/release/publish.sh verify --repo "$RELEASE_REPO" --channel "$CHANNEL"
 
-            depends_on macos: ">= :ventura"
+      - name: Publish stand-in Electron release
+        # 検証用リポジトリには Electron 版がないので、次の手順を試すために本番の Electron 版の資産で代わりを置く。
+        if: inputs.target == 'test' && inputs.channel == 'beta'
+        env:
+          GH_TOKEN: ${{ secrets.UPDATE_TEST_TOKEN }}
+          SOURCE_TOKEN: ${{ github.token }}
+        run: |
+          source scripts/config.sh
+          dir="$RUNNER_TEMP/electron"
+          GH_TOKEN="$SOURCE_TOKEN" gh release download "v${SNIPDIFF_ELECTRON_LAST_VERSION}" -R "$GITHUB_REPOSITORY" \
+            -p latest-mac.yml -D "$dir"
+          scripts/release/beta-feed.sh stand-in-electron --repo "$RELEASE_REPO" \
+            --zip "$dir/SnipDiff-${SNIPDIFF_ELECTRON_LAST_VERSION}-universal-mac.zip" --yml "$dir/latest-mac.yml"
 
-            app "SnipDiff.app"
+      - name: Feed beta through the production appcast
+        # ベータを、最新のリリース（Electron 版）に足した appcast.xml で配る。本番の SUFeedURL と本番の鍵で、
+        # ベータが次の版に上がれることを、切り替えの前に確かめるため（設計書 13 章）。
+        if: inputs.channel == 'beta'
+        env:
+          GH_TOKEN: ${{ inputs.target == 'production' && github.token || secrets.UPDATE_TEST_TOKEN }}
+        run: scripts/release/beta-feed.sh attach --repo "$RELEASE_REPO"
 
-            zap trash: [
-              "~/Library/Application Support/SnipDiff",
-              "~/Library/Preferences/com.snipdiff.app.plist",
-              "~/Library/Saved Application State/com.snipdiff.app.savedState",
-            ]
-          end
-          EOF
-          cat "$RUNNER_TEMP/cask/snip-diff.rb"
-
-      - name: Update Homebrew Tap
+      - name: Update Homebrew tap
+        # 正式版だけ。ベータは手動で配り、brew では配らない。
+        if: inputs.target == 'production' && inputs.channel == 'stable'
         env:
           GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
         run: |
+          source scripts/config.sh
           git config --global user.name "github-actions[bot]"
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
+          tap="$RUNNER_TEMP/homebrew-tap"
+          git clone "https://x-access-token:${GITHUB_TOKEN}@github.com/shiroemons/homebrew-tap.git" "$tap"
+          mkdir -p "$tap/Casks"
+          cp "$SNIPDIFF_OUT_DIR/snip-diff.rb" "$tap/Casks/snip-diff.rb"
+          git -C "$tap" add Casks/snip-diff.rb
+          # 変更がないとき（同じ版での再実行）だけ飛ばし、ほかの commit の失敗は隠さない。
+          if git -C "$tap" diff --cached --quiet; then
+            echo "cask に変更がない"
+          else
+            git -C "$tap" commit -m "chore: update snip-diff to $SNIPDIFF_VERSION"
+            git -C "$tap" push origin main
+          fi
 
-          # Clone tap repository
-          git clone https://x-access-token:${GITHUB_TOKEN}@github.com/shiroemons/homebrew-tap.git "$RUNNER_TEMP/homebrew-tap"
-          cd "$RUNNER_TEMP/homebrew-tap"
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-reports
+          # 署名した .app・zip・DMG は載せない（配布物はリリースの資産だけにするため）。
+          path: |
+            target/package/latest-mac.yml
+            target/package/appcast.xml
+            target/package/snip-diff.rb
+            target/package/verify-migration.txt
+          if-no-files-found: warn
+          retention-days: 14
 
-          # Create Casks directory if it doesn't exist
-          mkdir -p Casks
+      - name: Delete test release
+        # 検証用リポジトリを、更新の連鎖の試験が使う空の状態に戻す。
+        if: always() && inputs.target == 'test' && env.SNIPDIFF_VERSION != ''
+        env:
+          GH_TOKEN: ${{ secrets.UPDATE_TEST_TOKEN }}
+        run: |
+          # 途中で失敗して下書きが残った場合も消す。なければ何もしない。
+          status=0
+          scripts/release/publish.sh delete --repo "$TEST_REPO" || status=$?
+          scripts/release/beta-feed.sh delete-stand-in --repo "$TEST_REPO" || status=$?
+          exit "$status"
 
-          # Copy cask file
-          cp "$RUNNER_TEMP/cask/snip-diff.rb" Casks/snip-diff.rb
-
-          # Commit and push
-          git add Casks/snip-diff.rb
-          git commit -m "chore: update snip-diff to ${{ steps.version.outputs.version }}" || echo "No changes to commit"
-          git push origin main
+      - name: Delete signing keychain and key
+        if: always()
+        run: |
+          if [[ -n "${SIGNING_KEYCHAIN:-}" ]]; then
+            security delete-keychain "$SIGNING_KEYCHAIN"
+          fi
+          if [[ -n "${SPARKLE_ED_KEY_FILE:-}" ]]; then
+            rm -f "$SPARKLE_ED_KEY_FILE"
+          fi

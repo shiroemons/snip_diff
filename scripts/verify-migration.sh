@@ -13,8 +13,10 @@
 #     --old-dr STRING            同じものを文字列で渡す
 #     --no-old-dr                旧版の DR での検証を明示して飛ばす（ad-hoc 以外では、飛ばしたと失敗でなく
 #                                警告にするためのもの。本番の検査では使わない）
-#     --prev-bundle-version VER  直前の版の CFBundleVersion。これより大きいことを確かめる
+#     --prev-bundle-version VER  比べる版の CFBundleVersion。これより大きいことを確かめる。リリースでは、配信先にある
+#                                最も大きい版（プレリリースを含む。scripts/release/next-version.sh の previous）を渡す
 #     --arm64-only               arm64 だけのビルドを許す（動作確認用。配布物では使わない）
+#     --strict                   SKIP も失敗に数える（リリース用。飛ばした検査があると、本番の保証にならないため）
 #   環境変数:
 #     SPARKLE_ED_KEY_FILE        EdDSA 秘密鍵のファイル。あれば署名を再計算して比べる
 #
@@ -36,6 +38,7 @@ old_dr=""
 no_old_dr=0
 prev_bundle_version=""
 expected_archs="arm64 x86_64"
+strict=0
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -52,6 +55,7 @@ while [[ $# -gt 0 ]]; do
         --no-old-dr) no_old_dr=1; shift ;;
         --prev-bundle-version) prev_bundle_version="$2"; shift 2 ;;
         --arm64-only) expected_archs="arm64"; shift ;;
+        --strict) strict=1; shift ;;
         *)
             echo "不明な引数: $1" >&2
             exit 2
@@ -73,6 +77,10 @@ fail() {
     echo "FAIL $1"
 }
 skip() {
+    if [[ "$strict" -eq 1 ]]; then
+        fail "飛ばした（--strict では失敗）: $1"
+        return
+    fi
     skip_count=$((skip_count + 1))
     echo "SKIP $1"
 }
@@ -312,11 +320,21 @@ expect_equal "appcast の sparkle:shortVersionString と CFBundleShortVersionStr
     "$(xpath "$appcast" 'string(//*[local-name()="shortVersionString"])')"
 expect_equal "appcast の sparkle:minimumSystemVersion" "$SNIPDIFF_MIN_MACOS" \
     "$(xpath "$appcast" 'string(//*[local-name()="minimumSystemVersion"])')"
-expect_equal "appcast の enclosure の長さ" "$zip_size" "$enclosure_length"
-if [[ "$enclosure_url" == */"$zip_name" ]]; then
-    pass "appcast の enclosure が最終 zip を指す（${enclosure_url}）"
+# enclosure は通常は最終 zip。鍵を替える版だけ DMG を指す（config.sh の SNIPDIFF_APPCAST_ENCLOSURE）。
+case "$SNIPDIFF_APPCAST_ENCLOSURE" in
+    dmg) archive="$dmg" ;;
+    *) archive="$zip" ;;
+esac
+archive_name="$(basename "$archive")"
+if [[ -f "$archive" ]]; then
+    expect_equal "appcast の enclosure の長さ" "$(file_size "$archive")" "$enclosure_length"
 else
-    fail "appcast の enclosure が最終 zip を指さない: $enclosure_url"
+    fail "appcast の enclosure の資産がない: $archive"
+fi
+if [[ "$enclosure_url" == */"$archive_name" ]]; then
+    pass "appcast の enclosure が最終の ${SNIPDIFF_APPCAST_ENCLOSURE} を指す（${enclosure_url}）"
+else
+    fail "appcast の enclosure が最終の ${SNIPDIFF_APPCAST_ENCLOSURE}（${archive_name}）を指さない: $enclosure_url"
 fi
 
 echo "--- EdDSA 署名"
@@ -328,12 +346,12 @@ public_key_der="$zip_tmp/public.der"
     printf '\x30\x2a\x30\x05\x06\x03\x2b\x65\x70\x03\x21\x00'
     printf '%s' "$public_key" | base64 -D
 } >"$public_key_der" 2>/dev/null || true
-# クライアントと同じ向きの検証: Info.plist の公開鍵で、appcast の署名が zip に対して正しいか。
+# クライアントと同じ向きの検証: Info.plist の公開鍵で、appcast の署名が enclosure の資産に対して正しいか。
 openssl_status=0
 openssl_output="$(openssl pkeyutl -verify -pubin -inkey "$public_key_der" -keyform DER -rawin \
-    -in "$zip" -sigfile "$sig_file" 2>&1)" || openssl_status=$?
+    -in "$archive" -sigfile "$sig_file" 2>&1)" || openssl_status=$?
 if [[ "$openssl_status" -eq 0 ]]; then
-    pass "Info.plist の SUPublicEDKey で appcast の署名が zip に対して正しい"
+    pass "Info.plist の SUPublicEDKey で appcast の署名が ${archive_name} に対して正しい"
 elif grep -qi 'failure' <<<"$openssl_output"; then
     fail "Info.plist の SUPublicEDKey で appcast の署名を検証できない"
 else
@@ -341,8 +359,8 @@ else
 fi
 if [[ -n "${SPARKLE_ED_KEY_FILE:-}" ]]; then
     "$SNIPDIFF_REPO_ROOT/scripts/fetch-sparkle.sh" >/dev/null
-    recomputed="$("$SPARKLE_DIR/bin/sign_update" -p --ed-key-file "$SPARKLE_ED_KEY_FILE" "$zip" 2>/dev/null || true)"
-    # Ed25519 の署名は決定的なので、同じ鍵と同じ zip からは同じ署名になる。
+    recomputed="$("$SPARKLE_DIR/bin/sign_update" -p --ed-key-file "$SPARKLE_ED_KEY_FILE" "$archive" 2>/dev/null || true)"
+    # Ed25519 の署名は決定的なので、同じ鍵と同じ資産からは同じ署名になる。
     expect_equal "sign_update の再計算と appcast の署名" "$recomputed" "$enclosure_signature"
 else
     skip "秘密鍵（SPARKLE_ED_KEY_FILE）がないので、署名の再計算を飛ばした"

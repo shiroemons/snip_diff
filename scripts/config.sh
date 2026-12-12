@@ -14,6 +14,9 @@ SNIPDIFF_VERSION="${SNIPDIFF_VERSION:-2026.11.0}"
 # CFBundleVersion。Sparkle は sparkle:version とこの値を比べる。CalVer のまま同じ値にして、
 # 版の食い違いが起きる余地をなくす。
 SNIPDIFF_BUNDLE_VERSION="${SNIPDIFF_BUNDLE_VERSION:-$SNIPDIFF_VERSION}"
+# 直前の Electron 版。Rust 版の版番号はこれより大きくし、新しい版はこの版の designated requirement で検証できる
+# ようにする。
+SNIPDIFF_ELECTRON_LAST_VERSION="2026.10.1"
 
 # --- 最小 OS ---
 # Info.plist の LSMinimumSystemVersion と appcast の sparkle:minimumSystemVersion はこちら。
@@ -30,6 +33,14 @@ SNIPDIFF_BUNDLE_ID="com.snipdiff.app"
 SNIPDIFF_FEED_URL="${SNIPDIFF_FEED_URL:-https://github.com/shiroemons/snip_diff/releases/latest/download/appcast.xml}"
 # appcast の enclosure に入れる、最終 zip の絶対 URL の置き場。タグは v<版>。
 SNIPDIFF_RELEASE_BASE_URL="${SNIPDIFF_RELEASE_BASE_URL:-https://github.com/shiroemons/snip_diff/releases/download/v${SNIPDIFF_VERSION}}"
+# 本番の Sparkle の公開鍵（EdDSA）。秘密鍵は、承認者のいる environment の secret にだけ置く（設計書 12 章）。
+# 公開鍵はリポジトリに置き、差し替えを履歴で追えるようにする。秘密鍵との組は、verify-migration.sh が
+# Info.plist の公開鍵で appcast の署名を検証して確かめる。
+SNIPDIFF_SPARKLE_PUBLIC_KEY=""
+# appcast の enclosure（Sparkle が取る更新の資産）。通常は latest-mac.yml と同じ zip。鍵を替える版だけ dmg にする。
+# Info.plist で SUVerifyUpdateBeforeExtraction を有効にしているので、Sparkle は EdDSA の鍵の交換を、Developer ID で
+# 署名した DMG でしか受け付けない（設計書 12 章）。
+SNIPDIFF_APPCAST_ENCLOSURE="${SNIPDIFF_APPCAST_ENCLOSURE:-zip}"
 
 # --- Sparkle（cargo の管理外なので、版と sha256 をここで固定する）---
 # 上げるときは Renovate の通知を受けて、この 2 行を更新し、段階 0 の試験をやり直す

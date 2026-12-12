@@ -5,7 +5,8 @@ node_modules/
 
 # Build output
 dist/
-release/
+# electron-builder の出力先（リポジトリの直下だけ。scripts/release/ はリリースのスクリプト）
+/release/
 out/
 
 # Testing

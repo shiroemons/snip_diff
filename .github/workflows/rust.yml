@@ -130,13 +130,16 @@ jobs:
       - name: Install Rust toolchain
         run: rustup toolchain install
 
-      - name: Import signing certificate
-        # Electron 版のリリースと同じ Developer ID の証明書を、この実行だけの一時のキーチェーンに入れる。
+      - name: Check that the production Sparkle key is not a repository secret
+        # 本番の鍵は environment release の secret にだけ置く（設計書 12 章）。environment の外のこのジョブで
+        # 見えたら、承認を通らずに使える置き場にあるので止める。
         env:
-          CSC_LINK: ${{ secrets.CSC_LINK }}
-          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: scripts/ci/import-signing-certificate.sh
+          PRODUCTION_KEY_VISIBLE: ${{ secrets.SPARKLE_ED_PRIVATE_KEY != '' }}
+        run: |
+          if [[ "$PRODUCTION_KEY_VISIBLE" == true ]]; then
+            echo "SPARKLE_ED_PRIVATE_KEY が environment の外に置かれている。environment release の secret に移す" >&2
+            exit 1
+          fi
 
       - name: Create Sparkle test key
         # 鍵の生成で確認の画面が出て止まったときに、早く打ち切る。
@@ -145,6 +148,15 @@ jobs:
 
       - name: Build app
         run: scripts/build-app.sh
+
+      - name: Import signing certificate
+        # Electron 版のリリースと同じ Developer ID の証明書を、この実行だけの一時のキーチェーンに入れる。
+        # ビルドの後に入れる（cargo build は依存のビルドスクリプトを動かすので、その間に置かないため）。
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: scripts/ci/import-signing-certificate.sh
 
       - name: Sign, notarize and package
         env:
