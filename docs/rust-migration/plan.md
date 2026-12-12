@@ -213,9 +213,10 @@ CI、Homebrew cask、移行の後始末、版番号の生成を仕上げ、ベ�
 
 environment `release` は、手順書（release-operations.md）のとおりに作った。承認者は管理者 1 人で、自分の起動を自分で承認できる。動かせるブランチは `main` と `feat/rust-migration` である。手順書の確認のコマンドは `true` を出した。
 
+本番の Sparkle の鍵は、`scripts/create-sparkle-key.sh` で作った。秘密鍵は、ログインキーチェーンと 1Password の控えと environment `release` の secret にある。公開鍵は `scripts/config.sh` の `SNIPDIFF_SPARKLE_PUBLIC_KEY` に入れた。
+
 段階 4 の残りは次のとおり。
 
-- 管理者の用意: 本番の Sparkle の鍵。
 - 本番のベータを出し、手動で配る。
 - 設計書 12 章は、Developer ID の証明書も environment に置くとしている。今はリポジトリの secret にあり、Electron 版のリリースと Rust の CI の署名のジョブが使っている。切り替えの後に移すかを決める。
 
