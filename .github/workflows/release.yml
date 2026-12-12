@@ -266,7 +266,8 @@ jobs:
           SOURCE_TOKEN: ${{ github.token }}
         run: |
           source scripts/config.sh
-          dir="$RUNNER_TEMP/electron"
+          # 署名の要件を取る手順とは置き場を分け、この手順だけで資産をそろえる。
+          dir="$RUNNER_TEMP/electron-stand-in"
           GH_TOKEN="$SOURCE_TOKEN" gh release download "v${SNIPDIFF_ELECTRON_LAST_VERSION}" -R "$GITHUB_REPOSITORY" \
             -p latest-mac.yml -p "SnipDiff-${SNIPDIFF_ELECTRON_LAST_VERSION}-universal-mac.zip" -D "$dir"
           scripts/release/beta-feed.sh stand-in-electron --repo "$RELEASE_REPO" \
