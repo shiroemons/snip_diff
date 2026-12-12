@@ -983,6 +983,9 @@ impl WindowController {
     /// 起動の経路から外した部品（ステータスバーの右の部品）を置く。最初のフレームの後に呼ぶ。
     pub(crate) fn place_deferred_controls(&self, mtm: MainThreadMarker) {
         self.status_bar.place_controls(mtm);
+        // キーボードで移る順（nextKeyView の輪）は、AppKit がウィンドウを最初に表示したときに一度だけ
+        // 組み立てる。後から置いた部品はその輪に入らず、キーボードだけでは届かないので組み立て直す。
+        self.window.recalculateKeyViewLoop();
     }
 
     /// 入力が変わったとき（変換中でないとき）に呼ばれる。左右の写しをワーカーに送る。

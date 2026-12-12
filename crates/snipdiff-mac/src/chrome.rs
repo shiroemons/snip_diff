@@ -209,6 +209,8 @@ impl InputBar {
         eol.setToolTip(Some(&NSString::from_str(&format!(
             "{title} の改行コード。{EOL_HELP}"
         ))));
+        // ポップアップは選んだ項目（LF など）を読むだけなので、何の設定かを名前で示す。
+        eol.setAccessibilityLabel(Some(&NSString::from_str(&format!("{title} の改行コード"))));
         let mut right = width - PADDING;
         let controls: [&NSControl; 3] = [&clear, &paste, &eol];
         for control in controls {
@@ -295,6 +297,8 @@ impl DiffHeader {
             &["Unified", "Side by Side"],
             sel!(selectLayoutSegment:),
         );
+        // 読み上げは項目の名前（Unified など）だけでは何を選ぶ部品か分からないので、まとまりの名前を付ける。
+        layout.setAccessibilityLabel(Some(&NSString::from_str("差分の表示の形式")));
         layout.setControlSize(NSControlSize::Small);
         layout.setFont(Some(&NSFont::systemFontOfSize(
             NSFont::smallSystemFontSize(),
