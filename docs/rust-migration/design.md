@@ -481,7 +481,9 @@ session のコマンドが改行コードと文字の大きさをどう変える
 - 非サンドボックスなので、Sparkle.framework の XPCServices（Installer.xpc・Downloader.xpc）はすべて外す。Sparkle の公式ドキュメント（Sandboxing）に「サンドボックスでないアプリは XPC サービスを有効にせず、削除してよい」とある。残すのは Autoupdate と Updater.app。
 - appcast の enclosure は、latest-mac.yml と同じ最終 zip（公証・ステープル後）を指す。EdDSA 署名（sign_update）も sha512 もこの 1 つのファイルから計算する。sparkle:minimumSystemVersion=13.0 を入れる。リリース資産は公開後に差し替えない。
 - EdDSA 秘密鍵: オフラインの控えを持つ。GitHub の保護された environment（承認者あり）のリリースジョブだけに渡す。Developer ID の証明書も同じ environment に置き、同じ承認者の下で使う。鍵の交換手順（Developer ID が同じなら Sparkle は鍵の交換を許す）を運用文書に書く。
+  - 鍵の交換は、更新の資産を Developer ID で署名した DMG にしたときだけできる。Info.plist で SUVerifyUpdateBeforeExtraction を有効にしているため（Sparkle の文書の Rotating signing keys）。zip を指す通常の appcast のままでは鍵を替えられないので、交換する版だけ enclosure を DMG にする。
 - ベータは GitHub のプレリリースの DMG を手動で配る（latest/download はプレリリースを返さないため。ベータの利用者は正式版の appcast でそのまま正式版へ上がる）。
+  - ベータの appcast.xml は、最新のリリース（切り替えまでは Electron 版）に資産として足し、本番の SUFeedURL でベータどうしを上げる（13 章の (2)）。足すのはリリースのワークフローで、最新のリリースが直前の Electron 版で、ベータが公開済みのプレリリースのときだけにする。
 
 ## 13. 既存ユーザーの移行
 - Rust 版も識別子 `com.snipdiff.app`、Team ID U4Y9MKZ4GZ の Developer ID で署名し、Electron 版の electron-updater（Squirrel.Mac）から更新できるようにする。
@@ -518,6 +520,7 @@ session のコマンドが改行コードと文字の大きさをどう変える
   - symlink_metadata で確認し、シンボリックリンクは辿らずリンク自体だけ消す。失敗はログに残して続行する。config.json とほかのファイルには触らない。
   - ~/Library/Preferences/com.snipdiff.app.plist は消さない（Rust 版の UserDefaults の領域そのもの）。~/Library/HTTPStorages/com.snipdiff.app（Sparkle の通信が使う）と ~/Library/Saved Application State/com.snipdiff.app.savedState（ウィンドウの復元が使う）も、Rust 版が使うので消さない。
 - 版番号は CalVer（例 2027.1.0）を保ち、Electron 版より大きくする。
+  - 新しい版は、配信先にあるどの版（プレリリース・下書き・タグを含む）よりも大きくする。指定がなければ、日本時間の今日の年と月で、その月の連番を進めて作る（scripts/release/next-version.sh）。これで、ベータの版はベータの中で単調に増え、後から出す切り替えのリリースより必ず小さくなる。
 
 ## 14. 配布・署名・CI
 - GitHub Actions の macOS ランナーで aarch64 / x86_64 をビルドし lipo で universal にする。`cargo build --locked -p snipdiff-mac --profile dist`（fat LTO は配布用の dist プロファイルだけ）。
@@ -529,6 +532,11 @@ session のコマンドが改行コードと文字の大きさをどう変える
 - latest-mac.yml と appcast.xml を生成して添付する。LSApplicationCategoryType=public.app-category.developer-tools、アイコンは resources/icon.icns を引き継ぐ。
 - Homebrew cask（shiroemons/homebrew-tap の snip-diff）の更新は続ける。`auto_updates true` を足し（アプリが自分で更新するため、brew と二重にならないように）、zap の対象（Application Support/SnipDiff、Preferences の plist、Saved Application State）は維持する。HOMEBREW_TAP_TOKEN は tap リポジトリだけに書ける権限にする。
 - ワークフローの `permissions: contents: write` はリリースのジョブだけに付け、ほかは read にする。
+- リリースは `.github/workflows/release.yml` を手動で起動して行う（タグの push では動かさない）。入力は channel（beta か stable）、target（検証用リポジトリの test か本番の production）、版である。手順は release-operations.md に書く。
+  - production は environment `release` の中で動かす。environment がないまま参照すると GitHub が保護なしで作るので、最初の手順で承認者の設定を読み、なければ止める。
+  - 本番の正式版は main からだけ出す。資産を載せた下書きを作ってから公開し、公開した後に、利用者と同じ公開の URL から取り直して手元の資産と比べる。
+  - test は、配信先だけを検証用リポジトリに向け、検証用の鍵で同じ手順を通し、最後にリリースを消す。
+  - リリースの検査は `scripts/verify-migration.sh --strict` で、飛ばした検査も失敗にする。
 - CI: cargo fmt / clippy（-D warnings、unsafe_op_in_unsafe_fn、undocumented_unsafe_blocks）/ test、`cargo deny check advisories licenses bans sources`。Actions は commit SHA で固定する。既存のシークレットを再利用し、Sparkle の鍵を追加する。
 - unsafe の閉じ込めは仕組みで守る: snipdiff-core は `#![forbid(unsafe_code)]`、snipdiff-mac は `#![deny(unsafe_code)]` で `mod ffi` だけ許可する。define_class! はすべて ffi/ に置き、薄い踏み台にして中身は安全な側の関数に渡す。NSLayoutManager は objc2 では AnyThread 扱いなので、サブクラスは thread_kind = MainThreadOnly にする。Tab・Backspace・Enter の処理は textView:doCommandBySelector: で行う（このためのサブクラスは要らない）。NSTextView のサブクラスは、コピー時の改行コード（6 章の 8）と、貼り付けの代案（6 章の 7）のためだけに作る。
 - define_class! のメソッドは `extern "C-unwind"` で、panic が AppKit のフレームを突き抜けるので、踏み台の中で catch_unwind し、ログに残して既定の動作に戻す。core には「どんな入力でも panic しない」性質テストを置く。
