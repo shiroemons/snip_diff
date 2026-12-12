@@ -64,9 +64,8 @@ AppKit を選んだ主な根拠は、同じハーネスで測った試作のメ�
   - 試験で、Squirrel が置き換えた後に Rust 版が起動し直さないことが見つかったので直した（設計書 13 章）。
 - 公証は、Rust の CI の署名のジョブで確かめる。移行の検査（verify-migration.sh）がすべて通った。
 - Sparkle のありとなしを、透明なウィンドウで比べた（research/stage3-measurement.md）。Sparkle は最初のフレームの後に読み込むので、ウィンドウ表示には入らない。その後のメインスレッドの処理が約 3.4ms 増え、footprint の差は 0.1 MiB だった。
-- 残りは 2 つ。
-  - macOS 13 の動作。GitHub のランナーには macOS 15 より古い版がないので、管理者の VM で確かめる。
-  - 本番の appcast の手順の予行。
+- 本番の appcast の手順の予行も、更新の連鎖の試験の中で通った（2572732）。最新のリリースを Electron 版にし、その資産の appcast.xml がプレリリースのベータを指す形で試した。Electron 版は「更新なし」で終わり、Rust 版はその appcast.xml でベータに上がった。
+- 残りは、macOS 13 の動作である。GitHub のランナーには macOS 15 より古い版がないので、管理者の VM で確かめる。
 
 ### 段階 1: AppKit の判定
 
