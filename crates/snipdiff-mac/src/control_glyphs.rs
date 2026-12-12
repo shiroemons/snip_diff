@@ -248,67 +248,77 @@ mod tests {
 
     #[test]
     fn 改行扱いの文字でも行を分けず_設定によらず記号の_1_桁を取る() {
-        for render in [true, false] {
-            for separator in ['\u{0085}', '\u{2028}', '\u{2029}'] {
-                let laid = Laid::new(&format!("a{separator}b"), render);
-                assert!(
-                    near(laid.line_top(0), laid.line_top(2)),
-                    "U+{:04X} で改行した",
-                    u32::from(separator)
-                );
-                assert!(
-                    near(laid.columns_between(), 1.0),
-                    "U+{:04X}",
-                    u32::from(separator)
-                );
+        crate::test_support::with_appkit(|| {
+            for render in [true, false] {
+                for separator in ['\u{0085}', '\u{2028}', '\u{2029}'] {
+                    let laid = Laid::new(&format!("a{separator}b"), render);
+                    assert!(
+                        near(laid.line_top(0), laid.line_top(2)),
+                        "U+{:04X} で改行した",
+                        u32::from(separator)
+                    );
+                    assert!(
+                        near(laid.columns_between(), 1.0),
+                        "U+{:04X}",
+                        u32::from(separator)
+                    );
+                }
             }
-        }
+        });
     }
 
     #[test]
     fn c0_制御文字と_del_は表示するときだけ記号の_1_桁を取る() {
-        for control in ['\u{0001}', '\u{001B}', '\u{007F}'] {
-            assert!(near(
-                Laid::new(&format!("a{control}b"), true).columns_between(),
-                1.0
-            ));
-            assert!(near(
-                Laid::new(&format!("a{control}b"), false).columns_between(),
-                0.0
-            ));
-        }
-        // NUL は表示しないときも U+FFFD で描く（Monaco と同じ）。
-        assert!(near(Laid::new("a\u{0000}b", false).columns_between(), 1.0));
+        crate::test_support::with_appkit(|| {
+            for control in ['\u{0001}', '\u{001B}', '\u{007F}'] {
+                assert!(near(
+                    Laid::new(&format!("a{control}b"), true).columns_between(),
+                    1.0
+                ));
+                assert!(near(
+                    Laid::new(&format!("a{control}b"), false).columns_between(),
+                    0.0
+                ));
+            }
+            // NUL は表示しないときも U+FFFD で描く（Monaco と同じ）。
+            assert!(near(Laid::new("a\u{0000}b", false).columns_between(), 1.0));
+        });
     }
 
     #[test]
     fn 双方向の書式制御文字は表示するときだけ名札の_8_桁を取る() {
-        for control in ['\u{202E}', '\u{200E}', '\u{2066}', '\u{061C}'] {
-            assert!(near(
-                Laid::new(&format!("a{control}b"), true).columns_between(),
-                8.0
-            ));
-            assert!(near(
-                Laid::new(&format!("a{control}b"), false).columns_between(),
-                0.0
-            ));
-        }
+        crate::test_support::with_appkit(|| {
+            for control in ['\u{202E}', '\u{200E}', '\u{2066}', '\u{061C}'] {
+                assert!(near(
+                    Laid::new(&format!("a{control}b"), true).columns_between(),
+                    8.0
+                ));
+                assert!(near(
+                    Laid::new(&format!("a{control}b"), false).columns_between(),
+                    0.0
+                ));
+            }
+        });
     }
 
     #[test]
     fn 先頭の_bom_は描かず_途中の_u_feff_は記号の_1_桁を取る() {
-        let laid = Laid::new("\u{FEFF}ab", true);
-        assert!(near(laid.x(1), laid.x(0)));
-        assert!(near(Laid::new("a\u{FEFF}b", true).columns_between(), 1.0));
+        crate::test_support::with_appkit(|| {
+            let laid = Laid::new("\u{FEFF}ab", true);
+            assert!(near(laid.x(1), laid.x(0)));
+            assert!(near(Laid::new("a\u{FEFF}b", true).columns_between(), 1.0));
+        });
     }
 
     #[test]
     fn 改行とタブとゼロ幅スペースは今までどおり() {
-        let laid = Laid::new("a\nb", true);
-        assert!(laid.line_top(2) > laid.line_top(0));
-        // タブは次のタブ位置（4 桁）まで。
-        let tab = Laid::new("a\tb", true);
-        assert!(near((tab.x(2) - tab.x(0)) / tab.column, 4.0));
-        assert!(near(Laid::new("a\u{200B}b", true).columns_between(), 0.0));
+        crate::test_support::with_appkit(|| {
+            let laid = Laid::new("a\nb", true);
+            assert!(laid.line_top(2) > laid.line_top(0));
+            // タブは次のタブ位置（4 桁）まで。
+            let tab = Laid::new("a\tb", true);
+            assert!(near((tab.x(2) - tab.x(0)) / tab.column, 4.0));
+            assert!(near(Laid::new("a\u{200B}b", true).columns_between(), 0.0));
+        });
     }
 }

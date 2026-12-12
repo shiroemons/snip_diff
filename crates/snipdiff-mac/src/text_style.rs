@@ -229,46 +229,50 @@ mod tests {
 
     #[test]
     fn タブは_tab_size_桁ごとに止まり空白で字下げした位置とそろう() {
-        let style = TextStyle::new(DEFAULT_FONT_SIZE, 4, true);
-        let laid = Laid::new(
-            &style,
-            &[
-                "\tx",
-                "    x",
-                "  \tx",
-                "\t\tx",
-                "        x",
-                "abcde\tx",
-                "        x",
-            ],
-            true,
-        );
-        let x: Vec<f64> = laid
-            .lines
-            .iter()
-            .map(|line| laid.location(line.end - 1).x)
-            .collect();
-        assert!(near(x[0], x[1]), "タブ 1 つと空白 4 つ: {x:?}");
-        assert!(
-            near(x[2], x[1]),
-            "空白 2 つの後のタブは 4 桁目で止まる: {x:?}"
-        );
-        assert!(near(x[3], x[4]), "タブ 2 つと空白 8 つ: {x:?}");
-        assert!(near(x[5], x[6]), "5 文字の後のタブは 8 桁目で止まる: {x:?}");
+        crate::test_support::with_appkit(|| {
+            let style = TextStyle::new(DEFAULT_FONT_SIZE, 4, true);
+            let laid = Laid::new(
+                &style,
+                &[
+                    "\tx",
+                    "    x",
+                    "  \tx",
+                    "\t\tx",
+                    "        x",
+                    "abcde\tx",
+                    "        x",
+                ],
+                true,
+            );
+            let x: Vec<f64> = laid
+                .lines
+                .iter()
+                .map(|line| laid.location(line.end - 1).x)
+                .collect();
+            assert!(near(x[0], x[1]), "タブ 1 つと空白 4 つ: {x:?}");
+            assert!(
+                near(x[2], x[1]),
+                "空白 2 つの後のタブは 4 桁目で止まる: {x:?}"
+            );
+            assert!(near(x[3], x[4]), "タブ 2 つと空白 8 つ: {x:?}");
+            assert!(near(x[5], x[6]), "5 文字の後のタブは 8 桁目で止まる: {x:?}");
+        });
     }
 
     #[test]
     fn 等幅フォントにない日本語はヒラギノ角ゴシックで描く() {
-        let style = TextStyle::new(DEFAULT_FONT_SIZE, 4, true);
-        let laid = Laid::new(&style, &["abc 設定をよむ"], true);
-        assert_eq!(laid.font_name(0), Some(style.font.fontName().to_string()));
-        for index in 4..8 {
-            assert_eq!(
-                laid.font_name(index).as_deref(),
-                Some(JAPANESE_FONT),
-                "{index} 文字目"
-            );
-        }
+        crate::test_support::with_appkit(|| {
+            let style = TextStyle::new(DEFAULT_FONT_SIZE, 4, true);
+            let laid = Laid::new(&style, &["abc 設定をよむ"], true);
+            assert_eq!(laid.font_name(0), Some(style.font.fontName().to_string()));
+            for index in 4..8 {
+                assert_eq!(
+                    laid.font_name(index).as_deref(),
+                    Some(JAPANESE_FONT),
+                    "{index} 文字目"
+                );
+            }
+        });
     }
 
     /// 行の上端の y の列。
@@ -288,27 +292,29 @@ mod tests {
 
     #[test]
     fn 代わりのフォントの行も等幅フォントだけの行と同じ高さとベースラインに並ぶ() {
-        // 差分ビューは行の上端と固定の行の高さで背景とすき間を描くので、上端と
-        // ベースラインがどの行も同じ間隔・同じ位置になることを、全サイズで確かめる。
-        for size in 10..=36_u32 {
-            let style = TextStyle::new(f64::from(size), 4, true);
-            let height = style.metrics.height;
-            // デリゲートなしの等幅フォントだけの行が、TextKit の本来の位置。そろえても動かさない。
-            let natural = Laid::new(&style, &["abc"], false).location(0).y;
-            let laid = Laid::new(&style, &MIXED_LINES, true);
-            for (row, (top, baseline)) in
-                (0_u32..).zip(tops(&laid).into_iter().zip(baselines(&laid)))
-            {
-                assert!(
-                    near(top, height * f64::from(row)),
-                    "{size}pt の {row} 行目の上端: {top}"
-                );
-                assert!(
-                    near(baseline, natural),
-                    "{size}pt の {row} 行目のベースライン: {baseline} と {natural}"
-                );
+        crate::test_support::with_appkit(|| {
+            // 差分ビューは行の上端と固定の行の高さで背景とすき間を描くので、上端と
+            // ベースラインがどの行も同じ間隔・同じ位置になることを、全サイズで確かめる。
+            for size in 10..=36_u32 {
+                let style = TextStyle::new(f64::from(size), 4, true);
+                let height = style.metrics.height;
+                // デリゲートなしの等幅フォントだけの行が、TextKit の本来の位置。そろえても動かさない。
+                let natural = Laid::new(&style, &["abc"], false).location(0).y;
+                let laid = Laid::new(&style, &MIXED_LINES, true);
+                for (row, (top, baseline)) in
+                    (0_u32..).zip(tops(&laid).into_iter().zip(baselines(&laid)))
+                {
+                    assert!(
+                        near(top, height * f64::from(row)),
+                        "{size}pt の {row} 行目の上端: {top}"
+                    );
+                    assert!(
+                        near(baseline, natural),
+                        "{size}pt の {row} 行目のベースライン: {baseline} と {natural}"
+                    );
+                }
             }
-        }
+        });
     }
 
     #[test]

@@ -28,6 +28,8 @@ mod overview;
 mod preferences;
 mod settings_store;
 mod shortcuts;
+#[cfg(test)]
+mod test_support;
 mod text_panel;
 mod text_style;
 mod unicode;
