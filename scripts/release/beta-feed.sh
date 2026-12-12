@@ -14,7 +14,7 @@
 #     - Rust 版の正式版を一度も出していない（切り替えを戻して最新のリリースが Electron 版に戻った後に、
 #       切り替えの版より大きいベータを足すと、Rust 版の正式版の利用者にベータが届くため）
 #     - v<版> が公開済みのプレリリースである
-#     - appcast の item が 1 つで、その版が v<版> と同じで、enclosure が v<版> の zip だけを指す
+#     - appcast の item が 1 つで、その版が v<版> と同じで、enclosure が v<版> の zip（鍵を替えた版から後は DMG）だけを指す
 #       （item の版は既存のどの版よりも大きく作るので、後から出す切り替えのリリースより必ず小さい）
 #     - すでに足した appcast.xml があれば、その版より大きい（ベータの利用者を古い版へ戻さないため）
 #     足した後、latest/download/appcast.xml がこの appcast になるまで待つ。足した資産の名前・sha256・日時・
@@ -81,7 +81,12 @@ case "$command" in
         item_version="$(appcast_field "$appcast" 'string(//item/*[local-name()="version"])')"
         enclosures="$(appcast_field "$appcast" 'count(//enclosure)')"
         enclosure_url="$(appcast_field "$appcast" 'string(//enclosure/@url)')"
-        expected_url="https://github.com/$repo/releases/download/$tag/$SNIPDIFF_ZIP_NAME"
+        # Sparkle の鍵を替えた版から後は、enclosure は DMG を指す（config.sh の SNIPDIFF_APPCAST_ENCLOSURE）。
+        case "$SNIPDIFF_APPCAST_ENCLOSURE" in
+            dmg) archive_name="$SNIPDIFF_DMG_NAME" ;;
+            *) archive_name="$SNIPDIFF_ZIP_NAME" ;;
+        esac
+        expected_url="https://github.com/$repo/releases/download/$tag/$archive_name"
         if [[ "$items" != 1 || "$enclosures" != 1 ]]; then
             echo "appcast の item と enclosure は 1 つずつにする（item ${items}、enclosure ${enclosures}）" >&2
             exit 1

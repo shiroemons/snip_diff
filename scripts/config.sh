@@ -37,9 +37,10 @@ SNIPDIFF_RELEASE_BASE_URL="${SNIPDIFF_RELEASE_BASE_URL:-https://github.com/shiro
 # 公開鍵はリポジトリに置き、差し替えを履歴で追えるようにする。秘密鍵との組は、verify-migration.sh が
 # Info.plist の公開鍵で appcast の署名を検証して確かめる。
 SNIPDIFF_SPARKLE_PUBLIC_KEY=""
-# appcast の enclosure（Sparkle が取る更新の資産）。通常は latest-mac.yml と同じ zip。鍵を替える版だけ dmg にする。
+# appcast の enclosure（Sparkle が取る更新の資産）。通常は latest-mac.yml と同じ zip。
 # Info.plist で SUVerifyUpdateBeforeExtraction を有効にしているので、Sparkle は EdDSA の鍵の交換を、Developer ID で
-# 署名した DMG でしか受け付けない（設計書 12 章）。
+# 署名した DMG でしか受け付けない（設計書 12 章）。鍵を替えたら、新しい公開鍵と一緒に既定を dmg に変え、その後も
+# 戻さない。zip に戻すと、鍵を替えた版を飛ばした古い鍵の利用者は、新しい鍵の zip を受け付けず更新が止まる。
 SNIPDIFF_APPCAST_ENCLOSURE="${SNIPDIFF_APPCAST_ENCLOSURE:-zip}"
 
 # --- Sparkle（cargo の管理外なので、版と sha256 をここで固定する）---

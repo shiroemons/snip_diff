@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Sparkle の appcast.xml を作る。enclosure は latest-mac.yml と同じ最終 zip を指し、
 # EdDSA 署名もその 1 ファイルから計算する（設計書 12 章。公開後に資産を差し替えない）。
-# 鍵を替える版だけは、SNIPDIFF_APPCAST_ENCLOSURE=dmg で、署名と公証を済ませた DMG を指す（config.sh を参照）。
+# Sparkle の鍵を替えた版から後は、SNIPDIFF_APPCAST_ENCLOSURE=dmg で、署名と公証を済ませた DMG を指す（config.sh を参照）。
 #
 # 使い方: scripts/make-appcast.sh
 # 環境変数:

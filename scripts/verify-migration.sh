@@ -320,7 +320,7 @@ expect_equal "appcast の sparkle:shortVersionString と CFBundleShortVersionStr
     "$(xpath "$appcast" 'string(//*[local-name()="shortVersionString"])')"
 expect_equal "appcast の sparkle:minimumSystemVersion" "$SNIPDIFF_MIN_MACOS" \
     "$(xpath "$appcast" 'string(//*[local-name()="minimumSystemVersion"])')"
-# enclosure は通常は最終 zip。鍵を替える版だけ DMG を指す（config.sh の SNIPDIFF_APPCAST_ENCLOSURE）。
+# enclosure は通常は最終 zip。Sparkle の鍵を替えた版から後は DMG を指す（config.sh の SNIPDIFF_APPCAST_ENCLOSURE）。
 case "$SNIPDIFF_APPCAST_ENCLOSURE" in
     dmg) archive="$dmg" ;;
     *) archive="$zip" ;;

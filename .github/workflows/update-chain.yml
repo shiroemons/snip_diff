@@ -131,9 +131,10 @@ jobs:
           # SUVerifyUpdateBeforeExtraction が有効なので、Sparkle は鍵の交換を DMG でしか受け付けない（設計書 12 章）。
           SPARKLE_PUBLIC_ED_KEY="$SPARKLE_PUBLIC_ED_KEY_ROTATED" SPARKLE_ED_KEY_FILE="$SPARKLE_ED_KEY_FILE_ROTATED" \
             SNIPDIFF_APPCAST_ENCLOSURE=dmg scripts/update-chain/build.sh rust "$RUST_V3"
-          # 4 つ目は 3 つ目と同じ鍵で、zip を指すいつもの appcast で配る。
+          # 4 つ目は 3 つ目と同じ鍵で、同じく DMG を指す appcast で配る。鍵を替えた後は、ずっと DMG で配るため
+          # （運用文書の「Sparkle の鍵を替える」）。
           SPARKLE_PUBLIC_ED_KEY="$SPARKLE_PUBLIC_ED_KEY_ROTATED" SPARKLE_ED_KEY_FILE="$SPARKLE_ED_KEY_FILE_ROTATED" \
-            scripts/update-chain/build.sh rust "$RUST_V4"
+            SNIPDIFF_APPCAST_ENCLOSURE=dmg scripts/update-chain/build.sh rust "$RUST_V4"
 
       - name: Publish the first Rust release
         env:
@@ -190,7 +191,7 @@ jobs:
           fi
           echo "公開鍵を替えた版に上がった"
 
-      - name: Publish a release signed with the rotated key (zip)
+      - name: Publish the next release with the rotated key (DMG)
         env:
           GH_TOKEN: ${{ secrets.UPDATE_TEST_TOKEN }}
         run: |
@@ -199,7 +200,7 @@ jobs:
 
       - name: Update with the rotated key (Sparkle)
         timeout-minutes: 20
-        run: UPDATE_CHAIN_OUT="$UPDATE_CHAIN_OUT/key-rotation-zip" scripts/update-chain/sparkle-update.sh --no-welcome --to "$RUST_V4"
+        run: UPDATE_CHAIN_OUT="$UPDATE_CHAIN_OUT/key-rotation-next" scripts/update-chain/sparkle-update.sh --no-welcome --to "$RUST_V4"
 
       - name: Collect logs
         if: always()
