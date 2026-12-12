@@ -52,19 +52,22 @@ gh api repos/shiroemons/snip_diff/environments/release \
 
 ### 本番の Sparkle の鍵を作る
 
-鍵の生成と書き出しは、リポジトリのチェックアウトで Sparkle の `generate_keys` を使って行う。秘密鍵は、ログインキーチェーンの `snipdiff-production` のアカウントに入る。
+リポジトリのチェックアウトで、次のスクリプトを実行する。1Password の CLI（`op`）と `gh` にサインインしておく。
 
 ```sh
-scripts/fetch-sparkle.sh
-sparkle_bin="$(bash -c 'source scripts/config.sh && echo "$SPARKLE_DIR/bin"')"
-"$sparkle_bin/generate_keys" --account snipdiff-production
-"$sparkle_bin/generate_keys" --account snipdiff-production -p
-"$sparkle_bin/generate_keys" --account snipdiff-production -x snipdiff-sparkle-private-key
-gh secret set SPARKLE_ED_PRIVATE_KEY --env release -R shiroemons/snip_diff < snipdiff-sparkle-private-key
+scripts/create-sparkle-key.sh
 ```
 
-- 2 行目の `-p` は公開鍵を表示する。この値を `scripts/config.sh` の `SNIPDIFF_SPARKLE_PUBLIC_KEY` に入れ、コミットする。
-- 書き出した `snipdiff-sparkle-private-key` は、オフラインの控えとしてパスワード管理ツールなどに保管し、ファイルは消す。
+スクリプトは次の順に進める。秘密鍵は、画面にもコマンドの引数にも出さない。
+
+1. 1Password に同じ名前の項目がないこと、environment `release` があること、secret が未登録であること、キーチェーンに同じアカウントの鍵がないことを確かめる。どれかが合わなければ、鍵を作らずに止まる。
+2. Sparkle の `generate_keys` で、ログインキーチェーンの `snipdiff-production` のアカウントに鍵を作る。キーチェーンへのアクセスを求められたら許可する。
+3. 秘密鍵を一時の置き場に書き出し、1Password の「SnipDiff Sparkle 秘密鍵（snipdiff-production）」に控える。控えの値が書き出した鍵と同じことを確かめる。
+4. environment `release` の secret `SPARKLE_ED_PRIVATE_KEY` に登録し、一時の置き場を消す。
+5. 公開鍵を表示する。この値を `scripts/config.sh` の `SNIPDIFF_SPARKLE_PUBLIC_KEY` に入れ、コミットする。
+
+- 控えは op の既定の保管庫（Private か Personal）に入る。別の保管庫にするときは、`OP_VAULT` に保管庫の名前を渡す。
+- 1Password の控えは、キーチェーンをなくしたときの戻し先である。戻し方は、控えのメモ欄に書いてある。
 - 秘密鍵をなくしたときや漏れたときは、[Sparkle の鍵を替える](#sparkle-の鍵を替える)の手順で新しい鍵に替える。
 
 確かめ方: `gh secret list --env release -R shiroemons/snip_diff` に `SPARKLE_ED_PRIVATE_KEY` が出る。
@@ -148,7 +151,7 @@ gh release delete "v$version" -R shiroemons/snip_diff --yes
 
 本番の Sparkle の秘密鍵をなくしたときや漏れたときに、新しい鍵に替える。新しい鍵で署名した版を、Developer ID で署名した DMG を指す appcast で配る。古い鍵の利用者の Sparkle は、DMG の Developer ID の署名を確かめて、新しい鍵の版を受け入れる。Info.plist で `SUVerifyUpdateBeforeExtraction` を有効にしているので、zip では鍵を替えられない（Sparkle の文書の Rotating signing keys）。
 
-1. [本番の Sparkle の鍵を作る](#本番の-sparkle-の鍵を作る)のコマンドで、新しい鍵を作る。`--account` は前と別の名前（例 `snipdiff-production-2`）にする。`gh secret set` で environment の secret を上書きする。
+1. 新しいアカウントの名前と `--replace` を渡して、`scripts/create-sparkle-key.sh --replace snipdiff-production-2` のように実行する。新しい鍵を作って 1Password に控え、environment の secret を上書きする。
 2. `scripts/config.sh` の `SNIPDIFF_SPARKLE_PUBLIC_KEY` を新しい公開鍵に変え、`SNIPDIFF_APPCAST_ENCLOSURE` の既定を `zip` から `dmg` に変える。この 2 つを 1 つのコミットにして main に入れる。
 3. [正式版を出す](#正式版を出す)の手順で、次の版を出す。
 
