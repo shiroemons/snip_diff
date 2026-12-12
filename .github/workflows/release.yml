@@ -107,7 +107,7 @@ jobs:
                 exit 1
               fi
               if [[ "$CHANNEL" == stable && "$GITHUB_REF" != refs/heads/main ]]; then
-                echo "本番の正式版は main からだけ出す（今: $GITHUB_REF）" >&2
+                echo "本番の正式版は main からだけ出す（今: ${GITHUB_REF}）" >&2
                 exit 1
               fi
               echo "RELEASE_REPO=$GITHUB_REPOSITORY" >>"$GITHUB_ENV"
@@ -268,7 +268,7 @@ jobs:
           source scripts/config.sh
           dir="$RUNNER_TEMP/electron"
           GH_TOKEN="$SOURCE_TOKEN" gh release download "v${SNIPDIFF_ELECTRON_LAST_VERSION}" -R "$GITHUB_REPOSITORY" \
-            -p latest-mac.yml -D "$dir"
+            -p latest-mac.yml -p "SnipDiff-${SNIPDIFF_ELECTRON_LAST_VERSION}-universal-mac.zip" -D "$dir"
           scripts/release/beta-feed.sh stand-in-electron --repo "$RELEASE_REPO" \
             --zip "$dir/SnipDiff-${SNIPDIFF_ELECTRON_LAST_VERSION}-universal-mac.zip" --yml "$dir/latest-mac.yml"
 

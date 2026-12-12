@@ -25,7 +25,7 @@ latest_tag() {
 stable_rust_tags() {
     local tags tag version highest
     tags="$(gh api "repos/$repo/releases" --paginate \
-        -q '.[] | select(.draft | not) | select(any(.assets[]; .name == "latest-mac.yml")) | .tag_name')"
+        -q '.[] | select(.draft | not) | select(any(.assets[]; .name == "latest-mac.yml")) | .tag_name')" || return 1
     while IFS= read -r tag; do
         [[ -n "$tag" ]] || continue
         version="${tag#v}"
@@ -48,7 +48,7 @@ delete_release() {
     ids="$(gh api "repos/$repo/releases" --paginate -q ".[] | select(.tag_name == \"$tag\") | .id")"
     for id in $ids; do
         gh api -X DELETE "repos/$repo/releases/$id"
-        echo "消した: $repo のリリース $tag（id $id）"
+        echo "消した: ${repo} のリリース ${tag}（id ${id}）"
     done
     if gh api "repos/$repo/git/ref/tags/$tag" >/dev/null 2>&1; then
         gh api -X DELETE "repos/$repo/git/refs/tags/$tag"

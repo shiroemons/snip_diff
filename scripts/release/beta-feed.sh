@@ -137,7 +137,7 @@ case "$command" in
 | 資産の名前 | appcast.xml |
 | sha256 | $(shasum -a 256 "$appcast" | awk '{ print $1 }') |
 | 日時（UTC） | $(date -u '+%Y-%m-%dT%H:%M:%SZ') |
-| 指す版 | $tag（プレリリース） |
+| 指す版 | ${tag}（プレリリース） |
 | 目的 | 本番の appcast と鍵で、ベータが次の版に上がれることを確かめる |
 
 切り替えのリリースが最新になった後は、この資産を消してよい。
@@ -167,7 +167,7 @@ EOF
             fi
             sleep 5
         done
-        echo "作った: $repo $electron_tag（直前の Electron 版の代わり）"
+        echo "作った: ${repo} ${electron_tag}（直前の Electron 版の代わり）"
         ;;
     delete-stand-in)
         delete_release "$electron_tag"

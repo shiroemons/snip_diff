@@ -114,7 +114,7 @@ EOF
         else
             gh release edit "$tag" -R "$repo" --draft=false
         fi
-        echo "公開した: $repo $tag（$channel）"
+        echo "公開した: ${repo} ${tag}（${channel}）"
         ;;
     verify)
         : "${channel:?--channel を渡す}"
