@@ -42,13 +42,19 @@ wait_latest() {
     done
 }
 
-# wait_appcast <版>: Sparkle が読む最新のリリースの appcast.xml が、その版の item を返すまで待つ。
+# wait_appcast <版>: Sparkle が読む最新のリリースの appcast.xml が、その版の item を続けて 3 回返すまで待つ。
+# 反映はサーバーごとにずれ、1 回受け取った直後でも古い応答が返ることがあるため（sparkle-update.sh も確認し直す）。
 wait_appcast() {
-    local version="$1" deadline=$((SECONDS + 300))
+    local version="$1" deadline=$((SECONDS + 300)) streak=0
     local url="https://github.com/$TEST_REPO/releases/latest/download/appcast.xml"
-    until grep -q "<sparkle:shortVersionString>$version<" <<<"$(curl -fsSL "$url" 2>/dev/null)"; do
+    while ((streak < 3)); do
+        if grep -q "<sparkle:shortVersionString>$version<" <<<"$(curl -fsSL "$url" 2>/dev/null)"; then
+            streak=$((streak + 1))
+        else
+            streak=0
+        fi
         if ((SECONDS > deadline)); then
-            echo "$url が ${version} の appcast を返さない" >&2
+            echo "$url が ${version} の appcast を続けて返さない" >&2
             exit 1
         fi
         sleep 5

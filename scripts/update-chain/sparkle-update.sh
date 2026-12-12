@@ -103,11 +103,15 @@ until_clicked() {
     done
 }
 
-# dismiss_up_to_date <文言>...: 文言のどれかを含む文があるウィンドウ（Sparkle の「最新版を使用しています」）の
-# OK を押す。押したら "clicked OK"、なければ "not-found" を出す。
-dismiss_up_to_date() {
+# dismiss_alert <文言>|<文言>... <ボタン>...: 文言のどれかを含む文があるウィンドウ（Sparkle の知らせ）で、
+# ボタンのどれかを押す。押したら "clicked <ボタン>"、なければ "not-found" を出す。
+dismiss_alert() {
     osascript - "$@" <<'APPLESCRIPT'
 on run argv
+    set AppleScript's text item delimiters to "|"
+    set wantedTexts to text items of (item 1 of argv)
+    set AppleScript's text item delimiters to ""
+    set buttonNames to rest of argv
     tell application "System Events"
         if not (exists process "SnipDiff") then return "no-process"
         tell process "SnipDiff"
@@ -124,16 +128,18 @@ on run argv
                 set found to false
                 try
                     repeat with e in (static texts of t)
-                        repeat with wanted in argv
+                        repeat with wanted in wantedTexts
                             if ((value of e) as text) contains (wanted as text) then set found to true
                         end repeat
                     end repeat
                 end try
                 if found then
-                    try
-                        click button "OK" of t
-                        return "clicked OK"
-                    end try
+                    repeat with b in buttonNames
+                        try
+                            click button (b as text) of t
+                            return "clicked " & (b as text)
+                        end try
+                    end repeat
                 end if
             end repeat
         end tell
@@ -143,12 +149,14 @@ end run
 APPLESCRIPT
 }
 
-# install_update <秒>: 「アップデートをインストール」を押す。「最新版を使用しています」と出たら閉じ、待ってから
-# 確認し直す。GitHub は公開したリリースの反映がサーバーごとにずれるので、公開の直後の確認が、前の最新の
-# リリースの appcast を読むことがある（待ちの処理が新しい appcast を受け取った 1 秒後でも起きた）。利用者が
-# 時間をおいて確かめ直すのと同じ操作で待つ。appcast の item が本当に外されているなら、期限で失敗する。
+# install_update <秒>: 「アップデートをインストール」を押す。appcast を読み違えた知らせが出たら閉じ、待ってから
+# 確認し直す。GitHub は公開したリリースの反映がサーバーごとにずれるので、公開の直後の確認が、待ちの処理が
+# 新しい appcast を受け取った 1 秒後でも、古い最新のリリースを読むことがある。その appcast を読めば
+# 「最新版を使用しています」、消したリリースを指せば 404 で「アップデート情報の取得中にエラー」になる。
+# 利用者が時間をおいて確かめ直すのと同じ操作で待つ。appcast の item が本当に外されているなら、期限で失敗する。
+# ダウンロードの後の検証の失敗（署名の誤りなど）は別の知らせで、この関数の後に出るので、ここでは拾わない。
 install_update() {
-    local limit="$1" deadline result retries=0
+    local limit="$1" deadline result retries=0 reason
     deadline=$((SECONDS + limit))
     while true; do
         result="$(click_button "アップデートをインストール" "Install Update" 2>&1 || true)"
@@ -156,10 +164,16 @@ install_update() {
             echo "アップデートをインストールを押す: ${result}（確認し直した回数: ${retries}）"
             return 0
         fi
-        if [[ "$(dismiss_up_to_date "最新版" "up-to-date" 2>&1 || true)" == clicked* ]]; then
+        reason=""
+        if [[ "$(dismiss_alert "最新版|up-to-date" "OK" 2>&1 || true)" == clicked* ]]; then
+            reason="最新版と表示された"
+        elif [[ "$(dismiss_alert "取得中にエラー|retrieving update information" "アップデートを中止" "Cancel Update" 2>&1 || true)" == clicked* ]]; then
+            reason="appcast を取れなかった"
+        fi
+        if [[ -n "$reason" ]]; then
             retries=$((retries + 1))
-            echo "最新版と表示された（${retries} 回目）。閉じて、待ってから確認し直す"
-            screenshot "sparkle-up-to-date-$retries"
+            echo "${reason}（${retries} 回目）。閉じて、待ってから確認し直す"
+            screenshot "sparkle-retry-$retries"
             sleep 20
             until_clicked 60 "更新を確認…を押し直す" click_app_menu_item "更新を確認…"
             continue
