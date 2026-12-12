@@ -481,7 +481,7 @@ session のコマンドが改行コードと文字の大きさをどう変える
 - 非サンドボックスなので、Sparkle.framework の XPCServices（Installer.xpc・Downloader.xpc）はすべて外す。Sparkle の公式ドキュメント（Sandboxing）に「サンドボックスでないアプリは XPC サービスを有効にせず、削除してよい」とある。残すのは Autoupdate と Updater.app。
 - appcast の enclosure は、latest-mac.yml と同じ最終 zip（公証・ステープル後）を指す。EdDSA 署名（sign_update）も sha512 もこの 1 つのファイルから計算する。sparkle:minimumSystemVersion=13.0 を入れる。リリース資産は公開後に差し替えない。
 - EdDSA 秘密鍵: オフラインの控えを持つ。GitHub の保護された environment（承認者あり）のリリースジョブだけに渡す。Developer ID の証明書も同じ environment に置き、同じ承認者の下で使う。鍵の交換手順（Developer ID が同じなら Sparkle は鍵の交換を許す）を運用文書に書く。
-  - 鍵の交換は、更新の資産を Developer ID で署名した DMG にしたときだけできる。Info.plist で SUVerifyUpdateBeforeExtraction を有効にしているため（Sparkle の文書の Rotating signing keys）。zip を指す通常の appcast のままでは鍵を替えられないので、交換する版だけ enclosure を DMG にする。
+  - 鍵の交換は、更新の資産を Developer ID で署名した DMG にしたときだけできる。Info.plist で SUVerifyUpdateBeforeExtraction を有効にしているため（Sparkle の文書の Rotating signing keys）。zip を指す通常の appcast のままでは鍵を替えられないので、交換する版から enclosure を DMG にする。交換した後も DMG のままにする。zip に戻すと、交換した版を飛ばした古い鍵の利用者が、新しい鍵の zip を受け付けないため。
 - ベータは GitHub のプレリリースの DMG を手動で配る（latest/download はプレリリースを返さないため。ベータの利用者は正式版の appcast でそのまま正式版へ上がる）。
   - ベータの appcast.xml は、最新のリリース（切り替えまでは Electron 版）に資産として足し、本番の SUFeedURL でベータどうしを上げる（13 章の (2)）。足すのはリリースのワークフローで、最新のリリースが直前の Electron 版で、ベータが公開済みのプレリリースのときだけにする。
 

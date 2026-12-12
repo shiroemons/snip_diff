@@ -198,12 +198,14 @@ CI、Homebrew cask、移行の後始末、版番号の生成を仕上げ、ベ�
 - 本番の秘密鍵がリポジトリの secret に置かれていたら、Rust の CI とリリースの test の実行が止まる。
 - リリースの検査は `verify-migration.sh --strict` で行い、飛ばした検査も失敗にする。
 - Homebrew の cask に `auto_updates true` を足し、`brew style` で確かめてから tap に書く。
-- 鍵の交換の予行を、更新の連鎖の試験に足した。Info.plist で SUVerifyUpdateBeforeExtraction を有効にしているので、Sparkle は鍵の交換を Developer ID で署名した DMG でしか受け付けない（設計書 12 章）。予行では、別の公開鍵を入れた版を、DMG を指す appcast で配り、その版から新しい鍵の zip で次の版に上がる。
+- 鍵の交換の予行を、更新の連鎖の試験に足した。Info.plist で SUVerifyUpdateBeforeExtraction を有効にしているので、Sparkle は鍵の交換を Developer ID で署名した DMG でしか受け付けない（設計書 12 章）。予行では、別の公開鍵を入れた版を DMG を指す appcast で配り、その版から同じ鍵の DMG で次の版に上がる。
+  - 鍵を替えた後に zip へ戻すと、鍵を替えた版を飛ばした古い鍵の利用者は、新しい鍵の zip を受け付けない。そのため、鍵を替えたら config.sh の既定を dmg に変え、戻さない。交換の手順は release-operations.md に書いた。
+  - 予行は、新しい鍵の zip で次の版に上がる形で一度通った。4 つ目を DMG にした形は、まだ通していない。
 
 段階 4 の残りは次のとおり。
 
 - リリースのワークフローを、検証用リポジトリでベータと正式版の両方を通す。
-- 鍵の交換の予行を通し、交換の手順を運用文書に書く。
+- 4 つ目を DMG にした鍵の交換の予行を通す。
 - 管理者の用意: environment `release` と、本番の Sparkle の鍵。
 - 本番のベータを出し、手動で配る。
 - 設計書 12 章は、Developer ID の証明書も environment に置くとしている。今はリポジトリの secret にあり、Electron 版のリリースと Rust の CI の署名のジョブが使っている。切り替えの後に移すかを決める。

@@ -65,7 +65,7 @@ gh secret set SPARKLE_ED_PRIVATE_KEY --env release -R shiroemons/snip_diff < sni
 
 - 2 行目の `-p` は公開鍵を表示する。この値を `scripts/config.sh` の `SNIPDIFF_SPARKLE_PUBLIC_KEY` に入れ、コミットする。
 - 書き出した `snipdiff-sparkle-private-key` は、オフラインの控えとしてパスワード管理ツールなどに保管し、ファイルは消す。
-- 秘密鍵をなくしたときは、更新の資産を Developer ID で署名した DMG にすれば、新しい鍵に替えられる。Info.plist で `SUVerifyUpdateBeforeExtraction` を有効にしているので、zip では替えられない（Sparkle の文書の Rotating signing keys）。
+- 秘密鍵をなくしたときや漏れたときは、[Sparkle の鍵を替える](#sparkle-の鍵を替える)の手順で新しい鍵に替える。
 
 確かめ方: `gh secret list --env release -R shiroemons/snip_diff` に `SPARKLE_ED_PRIVATE_KEY` が出る。
 
@@ -143,6 +143,19 @@ gh release delete "v$version" -R shiroemons/snip_diff --yes
 
 - `version` は失敗した実行の版（実行の Decide version の出力の `version=`）にする。
 - 公開した後に失敗したときは、リリースは消さない。原因を直し、版番号を上げて出し直す。
+
+## Sparkle の鍵を替える
+
+本番の Sparkle の秘密鍵をなくしたときや漏れたときに、新しい鍵に替える。新しい鍵で署名した版を、Developer ID で署名した DMG を指す appcast で配る。古い鍵の利用者の Sparkle は、DMG の Developer ID の署名を確かめて、新しい鍵の版を受け入れる。Info.plist で `SUVerifyUpdateBeforeExtraction` を有効にしているので、zip では鍵を替えられない（Sparkle の文書の Rotating signing keys）。
+
+1. [本番の Sparkle の鍵を作る](#本番の-sparkle-の鍵を作る)のコマンドで、新しい鍵を作る。`--account` は前と別の名前（例 `snipdiff-production-2`）にする。`gh secret set` で environment の secret を上書きする。
+2. `scripts/config.sh` の `SNIPDIFF_SPARKLE_PUBLIC_KEY` を新しい公開鍵に変え、`SNIPDIFF_APPCAST_ENCLOSURE` の既定を `zip` から `dmg` に変える。この 2 つを 1 つのコミットにして main に入れる。
+3. [正式版を出す](#正式版を出す)の手順で、次の版を出す。
+
+- 鍵を替えた後も、`SNIPDIFF_APPCAST_ENCLOSURE` の既定は `dmg` のままにする。`zip` に戻すと、鍵を替えた版を飛ばした古い鍵の利用者は、新しい鍵の zip を受け付けず、更新が署名の誤りで止まる。
+- latest-mac.yml は zip のまま変わらない。Electron 版の利用者の更新には影響しない。
+- 確かめ方: リリースの検査（`scripts/verify-migration.sh --strict`）が、appcast の enclosure が DMG を指し、Info.plist の新しい公開鍵で DMG の署名を検証できることを確かめる。
+- この手順は、更新の連鎖の試験（`.github/workflows/update-chain.yml`）で毎回予行する。別の公開鍵を入れた版に DMG を指す appcast で上がり、その版から同じ鍵の DMG で次の版に上がることを確かめる。
 
 ## リリースの資産の扱い
 
