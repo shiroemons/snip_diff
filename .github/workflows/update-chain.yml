@@ -1,7 +1,8 @@
 # 更新の連鎖の試験（設計書 13 章・計画書の段階 0）。
 # 直前の Electron 版 → Squirrel で Rust 版の 1 つ目 → Sparkle で Rust 版の 2 つ目、と利用者と同じ操作で上げる。
 # 続けて、本番の appcast の手順の予行をする（最新の Electron 版のリリースに appcast.xml を足し、ベータを
-# プレリリースに置く）。
+# プレリリースに置く）。最後に、Sparkle の鍵の交換の予行をする（別の公開鍵を入れた版を、Developer ID で
+# 署名した DMG を指す appcast で配り、その版から新しい鍵で次の版に上がる）。
 # 配信先だけを検証用の公開リポジトリ（shiroemons/snipdiff-update-test）に向けた、本番と同じ証明書のビルドで試す。
 # ランナーは毎回まっさらな VM なので、設計書が求める「新しい macOS のユーザーか VM で試す」を満たす。
 name: Update chain
@@ -45,6 +46,9 @@ env:
   ELECTRON_LAST_VERSION: 2026.10.1
   RUST_V1: 2026.10.100
   RUST_V2: 2026.10.101
+  # 鍵の交換の予行の版（scripts/update-chain/lib.sh）。
+  RUST_V3: 2026.10.102
+  RUST_V4: 2026.10.103
   UPDATE_CHAIN_OUT: ${{ github.workspace }}/target/chain/report
 
 jobs:
@@ -93,6 +97,11 @@ jobs:
         timeout-minutes: 5
         run: scripts/ci/create-sparkle-test-key.sh
 
+      - name: Create rotated Sparkle test key
+        # 鍵の交換の予行で、3 つ目と 4 つ目に入れる別の鍵。
+        timeout-minutes: 5
+        run: scripts/ci/create-sparkle-test-key.sh _ROTATED
+
       - name: Reset test releases
         env:
           GH_TOKEN: ${{ secrets.UPDATE_TEST_TOKEN }}
@@ -118,6 +127,13 @@ jobs:
         run: |
           scripts/update-chain/build.sh rust "$RUST_V1"
           scripts/update-chain/build.sh rust "$RUST_V2"
+          # 3 つ目は別の公開鍵を持ち、Developer ID で署名した DMG を指す appcast（その鍵で署名）で配る。
+          # SUVerifyUpdateBeforeExtraction が有効なので、Sparkle は鍵の交換を DMG でしか受け付けない（設計書 12 章）。
+          SPARKLE_PUBLIC_ED_KEY="$SPARKLE_PUBLIC_ED_KEY_ROTATED" SPARKLE_ED_KEY_FILE="$SPARKLE_ED_KEY_FILE_ROTATED" \
+            SNIPDIFF_APPCAST_ENCLOSURE=dmg scripts/update-chain/build.sh rust "$RUST_V3"
+          # 4 つ目は 3 つ目と同じ鍵で、zip を指すいつもの appcast で配る。
+          SPARKLE_PUBLIC_ED_KEY="$SPARKLE_PUBLIC_ED_KEY_ROTATED" SPARKLE_ED_KEY_FILE="$SPARKLE_ED_KEY_FILE_ROTATED" \
+            scripts/update-chain/build.sh rust "$RUST_V4"
 
       - name: Publish the first Rust release
         env:
@@ -154,6 +170,36 @@ jobs:
       - name: Update a Rust beta through the appcast (Sparkle)
         timeout-minutes: 20
         run: scripts/update-chain/beta-feed.sh rust
+
+      # 鍵の交換の予行（計画書の段階 4）。ベータの手順の後で、2 つ目が /Applications で動いている。
+      - name: Publish a release with a rotated key (DMG)
+        env:
+          GH_TOKEN: ${{ secrets.UPDATE_TEST_TOKEN }}
+        run: |
+          scripts/update-chain/releases.sh reset
+          scripts/update-chain/releases.sh publish "$RUST_V3" --with-appcast
+
+      - name: Update to the rotated key (Sparkle)
+        timeout-minutes: 20
+        run: |
+          UPDATE_CHAIN_OUT="$UPDATE_CHAIN_OUT/key-rotation-dmg" scripts/update-chain/sparkle-update.sh --no-welcome --to "$RUST_V3"
+          installed_key="$(/usr/libexec/PlistBuddy -c "Print :SUPublicEDKey" /Applications/SnipDiff.app/Contents/Info.plist)"
+          if [[ "$installed_key" != "$SPARKLE_PUBLIC_ED_KEY_ROTATED" ]]; then
+            echo "上がった版の公開鍵が、替えた鍵でない" >&2
+            exit 1
+          fi
+          echo "公開鍵を替えた版に上がった"
+
+      - name: Publish a release signed with the rotated key (zip)
+        env:
+          GH_TOKEN: ${{ secrets.UPDATE_TEST_TOKEN }}
+        run: |
+          scripts/update-chain/releases.sh reset
+          scripts/update-chain/releases.sh publish "$RUST_V4" --with-appcast
+
+      - name: Update with the rotated key (Sparkle)
+        timeout-minutes: 20
+        run: UPDATE_CHAIN_OUT="$UPDATE_CHAIN_OUT/key-rotation-zip" scripts/update-chain/sparkle-update.sh --no-welcome --to "$RUST_V4"
 
       - name: Collect logs
         if: always()

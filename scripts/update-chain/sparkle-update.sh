@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # /Applications で動いている Rust 版の 1 つ目から、Sparkle の標準の画面で 2 つ目へ更新する（設計書 13 章）。
 #
-# 使い方: scripts/update-chain/sparkle-update.sh [--no-welcome]
+# 使い方: scripts/update-chain/sparkle-update.sh [--no-welcome] [--to 版]
 #   --no-welcome  Electron 版から上がっていない起動（案内のシートが出ない）。DMG から入れた利用者と同じ
-# 前提: 1 つ目が /Applications で起動していて、2 つ目を指す appcast.xml が最新のリリースにある。
+#   --to 版       上がる先の版（既定は RUST_V2）。鍵の交換の予行で、3 つ目と 4 つ目へ上げるときに使う
+# 前提: 今の版が /Applications で起動していて、上がる先の版を指す appcast.xml が最新のリリースにある。
 #
 # 利用者と同じ操作をする: 案内のシートを閉じる → SnipDiff > 更新を確認… → 「アップデートをインストール」→
 # 「インストールして再起動」。Info.plist で自動の更新を許していない（SUAllowsAutomaticUpdates が false）ので、
@@ -102,7 +103,20 @@ until_clicked() {
     done
 }
 
-if [[ "${1:-}" != --no-welcome ]]; then
+welcome=1
+to_version="$RUST_V2"
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --no-welcome) welcome=0; shift ;;
+        --to) to_version="$2"; shift 2 ;;
+        *)
+            echo "不明な引数: $1" >&2
+            exit 2
+            ;;
+    esac
+done
+
+if [[ "$welcome" -eq 1 ]]; then
     # Electron 版から上がった最初の起動なので、案内のシートが出る。閉じるまで Sparkle は始まらない。
     until_clicked 90 "案内のシートを閉じる" click_button "OK"
     wait_defaults MigrationWelcomed 1 10
@@ -116,5 +130,5 @@ screenshot "sparkle-1-install-clicked"
 # ダウンロードと展開・検証の後に、再起動のボタンが出る。
 until_clicked 300 "インストールして再起動を押す" click_button "インストールして再起動" "Install and Relaunch"
 
-wait_installed "$RUST_V2" 300
+wait_installed "$to_version" 300
 screenshot "sparkle-2-relaunched"

@@ -13,6 +13,10 @@ TEST_REPO="${TEST_REPO:-shiroemons/snipdiff-update-test}"
 ELECTRON_LAST_VERSION="${ELECTRON_LAST_VERSION:-2026.10.1}"
 RUST_V1="${RUST_V1:-2026.10.100}"
 RUST_V2="${RUST_V2:-2026.10.101}"
+# 鍵の交換の予行の版。3 つ目は 2 つ目の鍵と別の公開鍵を持ち、DMG を指す appcast で配る。4 つ目は 3 つ目と同じ
+# 鍵で、zip を指すいつもの appcast で配る。
+RUST_V3="${RUST_V3:-2026.10.102}"
+RUST_V4="${RUST_V4:-2026.10.103}"
 INSTALLED_APP="/Applications/SnipDiff.app"
 # 失敗したときの画面とログの置き場。
 UPDATE_CHAIN_OUT="${UPDATE_CHAIN_OUT:-$UPDATE_CHAIN_ROOT/target/chain/report}"
