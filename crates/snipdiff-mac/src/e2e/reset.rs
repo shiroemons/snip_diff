@@ -25,7 +25,7 @@ use super::settings::{
     choose, expect_font_size, expect_saved, expect_setting, expect_shown, preferences_window,
     with_state,
 };
-use super::{SETTLE, after, metric, report_check, terminate};
+use super::{SETTLE, access, after, metric, report_check, terminate};
 use crate::app::AppState;
 use crate::chrome::{LANGUAGES, THEMES, tag_of};
 use crate::ffi;
@@ -282,7 +282,9 @@ fn expect_sheet(tab: &str) -> Result<(), String> {
     }
     sheet_button(&window, PROCEED)?;
     let cancel = sheet_button(&window, CANCEL)?.keyEquivalent().to_string();
-    expect_setting(cancel == "\u{1b}", "キャンセルの esc")
+    expect_setting(cancel == "\u{1b}", "キャンセルの esc")?;
+    let sheet = window.attachedSheet().ok_or("シートが出ていない")?;
+    access::expect_window_accessible(&sheet, "確認のシート")
 }
 
 fn expect_no_sheet() -> Result<(), String> {

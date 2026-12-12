@@ -9,14 +9,14 @@ use std::cell::Cell;
 use std::collections::VecDeque;
 use std::fmt::Write as _;
 
-use objc2_app_kit::{NSPopUpButton, NSTextView};
+use objc2_app_kit::{NSPopUpButton, NSTextView, NSView};
 use objc2_foundation::{MainThreadMarker, NSRange, NSSize};
 use snipdiff_core::session::Options;
 use snipdiff_core::settings::TAB_SIZES;
 use snipdiff_core::view::{RenderWhitespace, Side};
 
 use super::view::{MenuKey, expect_key_handled, paste, press, read};
-use super::{SETTLE, after, metric, report_check, terminate};
+use super::{SETTLE, access, after, metric, report_check, terminate};
 use crate::chrome::{
     FONT_SIZES, INDENTS, NARROW_TEXT, RENDER_WHITESPACES, SIDES, STATUS_OPTIONS, StatusOption,
     tag_of, tag_of_value,
@@ -58,6 +58,8 @@ enum Action {
     Settings,
     /// ウィンドウの中身を最小の大きさにする。
     Shrink,
+    /// 何もしない（置いた右の部品を確かめる）。
+    Keep,
     /// 左右を、互いに違う 1000 行で置き換える。
     PasteManyLines,
 }
@@ -171,8 +173,10 @@ fn whitespace_steps() -> [Step; 6] {
 }
 
 /// 設定ボタン・設定に入れないこと・最小の幅での並び。
-fn window_steps() -> [Step; 3] {
+fn window_steps() -> [Step; 4] {
     [
+        // 右の部品は最初のフレームの後に置くので、キーボードで移る順に入れ忘れやすい。ほかの部品も一緒に見る。
+        step("STATUS_ACCESS", Action::Keep, expect_accessible),
         step("STATUS_NOT_SAVED", Action::Settings, |_| {
             if settings_options() != INITIAL.get() {
                 return Err("ステータスバーの変更が設定に入った".to_owned());
@@ -269,6 +273,7 @@ fn perform(controller: &WindowController, action: Action) {
                 crate::diag::log!("設定ボタンのアクションが受け手に届かなかった");
             }
         }
+        Action::Keep => {}
         Action::Shrink => controller
             .window()
             .setContentSize(NSSize::new(800.0, 600.0)),
@@ -438,4 +443,15 @@ fn finish(passed: bool) {
     if let Some(mtm) = MainThreadMarker::new() {
         terminate(mtm);
     }
+}
+
+/// メインのウィンドウの部品（後から置くステータスバーの右の部品を含む）が、どれも読み上げの名前を持ち、
+/// 左の入力ペインから一周するキーボードの移動の順に入っているか。
+fn expect_accessible(controller: &WindowController) -> Result<(), String> {
+    let window = controller.window();
+    let content = window
+        .contentView()
+        .ok_or("メインのウィンドウに中身がない")?;
+    let start: &NSView = &controller.input_pane(Side::Original).pane.view;
+    access::expect_accessible(&content, start, "メインのウィンドウ")
 }

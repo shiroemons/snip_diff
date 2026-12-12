@@ -80,6 +80,7 @@ use crate::ffi;
 use crate::ffi::text_view::SnipTextView;
 use crate::window::{ApplyReport, WindowController, with_current};
 
+mod access;
 mod chrome;
 mod commands;
 mod compact;

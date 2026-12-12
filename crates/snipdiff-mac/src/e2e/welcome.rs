@@ -25,7 +25,7 @@ use snipdiff_core::cleanup::{APP_SUPPORT_LEFTOVERS, CACHE_LEFTOVERS};
 
 use super::reset::{sheet_button, sheet_texts};
 use super::settings::{expect_setting, with_state};
-use super::{SETTLE, after, metric, report_check, terminate};
+use super::{SETTLE, access, after, metric, report_check, terminate};
 use crate::app::AppState;
 use crate::ffi;
 use crate::migration::{self, WELCOME_BUTTONS, WELCOME_TITLE};
@@ -209,7 +209,8 @@ fn expect_welcome(controller: &WindowController) -> Result<(), String> {
     for title in WELCOME_BUTTONS {
         sheet_button(window, title)?;
     }
-    Ok(())
+    let sheet = window.attachedSheet().ok_or("シートが出ていない")?;
+    access::expect_window_accessible(&sheet, "案内のシート")
 }
 
 fn expect_no_sheet(controller: &WindowController) -> Result<(), String> {

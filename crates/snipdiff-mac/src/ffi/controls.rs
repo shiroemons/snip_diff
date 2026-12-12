@@ -156,3 +156,15 @@ pub(crate) fn segmented(
 pub(crate) fn voice_over_enabled() -> bool {
     NSWorkspace::sharedWorkspace().isVoiceOverEnabled()
 }
+
+/// キーボードの移動（Tab）で `view` の次に移るビュー。台本が、部品がキーボードで移る順に入っているかを
+/// 確かめるために使う。
+#[cfg(feature = "e2e-driver")]
+pub(crate) fn next_key_view(
+    view: &objc2_app_kit::NSView,
+) -> Option<Retained<objc2_app_kit::NSView>> {
+    // SAFETY: AppKit は nextKeyView を保持しないが、ビューが解放されるときは、ほかのビューからそのビューへの
+    // つながりを外す（そのために previousKeyView も持つ）。台本はメインスレッドで、表示しているウィンドウの
+    // ビューにだけ呼ぶので、返るビューは呼んだ時点で生きている。その後の寿命は、返す Retained が持つ。
+    unsafe { view.nextKeyView() }
+}

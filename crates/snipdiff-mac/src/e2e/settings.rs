@@ -28,7 +28,7 @@ use snipdiff_core::view::{RenderWhitespace, Side};
 
 use super::menus::{expect_theme, perform_nested_item};
 use super::view::{MenuKey, expect_key_handled, press, read};
-use super::{SETTLE, after, metric, report_check, terminate};
+use super::{SETTLE, access, after, metric, report_check, terminate};
 use crate::app::AppState;
 use crate::chrome::{LANGUAGES, SIDES, THEMES, tag_of};
 use crate::ffi;
@@ -66,6 +66,8 @@ enum Action {
     CommandW { preferences: bool },
     /// 値を選んだ直後（まとめ書きの待ちの間）に、終了時の書き出しを呼ぶ。
     ChooseThenFlush(Item, isize),
+    /// 設定ウィンドウのタブを選ぶ（添字）。
+    SelectTab(usize),
     /// 何もしない（待ちの間に書き出したかを見る）。
     Wait,
 }
@@ -91,6 +93,7 @@ pub(super) fn start() {
     INITIAL_FILE.set(config_file().ok().and_then(|file| std::fs::read(file).ok()));
     let steps = open_steps()
         .into_iter()
+        .chain(access_steps())
         .chain(default_steps())
         .chain(window_steps())
         .collect();
@@ -267,6 +270,56 @@ fn window_steps() -> [Step; 7] {
     ]
 }
 
+/// タブごとに、部品の読み上げの名前と、キーボードで移る順を確かめる手（手動確認の前の機械の検査）。
+/// 最後に最初のタブへ戻す。
+fn access_steps() -> [Step; 4] {
+    [
+        step("SETTINGS_ACCESS_GENERAL", Action::SelectTab(0), |_, _| {
+            expect_tab_accessible(0)
+        }),
+        step("SETTINGS_ACCESS_DEFAULTS", Action::SelectTab(1), |_, _| {
+            expect_tab_accessible(1)
+        }),
+        step("SETTINGS_ACCESS_DEVELOPER", Action::SelectTab(2), |_, _| {
+            expect_tab_accessible(2)
+        }),
+        step("SETTINGS_FIRST_TAB", Action::SelectTab(0), |_, _| {
+            expect_selected_tab(0)
+        }),
+    ]
+}
+
+fn tab_controller() -> Result<Retained<NSTabViewController>, String> {
+    preferences_window()?
+        .contentViewController()
+        .ok_or("設定ウィンドウに中身がない")?
+        .downcast::<NSTabViewController>()
+        .map_err(|_| "設定ウィンドウの中身がタブでない".to_owned())
+}
+
+fn select_tab(index: usize) -> Result<(), String> {
+    let tabs = tab_controller()?;
+    let index = isize::try_from(index).map_err(|_| "タブの添字が大きすぎる".to_owned())?;
+    tabs.setSelectedTabViewItemIndex(index);
+    Ok(())
+}
+
+fn expect_selected_tab(index: usize) -> Result<(), String> {
+    let selected = tab_controller()?.selectedTabViewItemIndex();
+    if usize::try_from(selected).ok() == Some(index) {
+        Ok(())
+    } else {
+        Err(format!("選んだタブが違う: {selected}"))
+    }
+}
+
+/// 選んでいるタブの部品が、どれも読み上げの名前を持ち、キーボードで移る順に入っているか。
+fn expect_tab_accessible(index: usize) -> Result<(), String> {
+    expect_selected_tab(index)?;
+    let window = preferences_window()?;
+    access::expect_window_accessible(&window, TABS[index])
+}
+
 fn run(mut steps: VecDeque<Step>, passed: bool) {
     let Some(step) = steps.pop_front() else {
         after(SETTLE, move || finish(passed));
@@ -326,6 +379,7 @@ fn perform(controller: &WindowController, action: Action) -> Result<(), String> 
             });
             FLUSHED.set(flushed);
         }
+        Action::SelectTab(index) => select_tab(index)?,
         Action::Wait => {}
     }
     Ok(())
