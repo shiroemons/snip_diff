@@ -3,7 +3,8 @@
 //! 写し方は core の単体テストで確かめる。ここでは、表示より上に行を足しても見えていた行が押し下がらない
 //! こと、選択した行を書き換えても選択がその行の同じ列に残ること、左右の上端がそろうことを、Side by Side
 //! と Unified で確かめる。選択は、置き換えた範囲に掛からなければ `NSTextView` もずらすので、掛かる手
-//! （選択した行の書き換え）で写し直しを確かめる。
+//! （選択した行の書き換え）で写し直しを確かめる。先頭を表示しているときに先頭へ行を足すと、写さずに
+//! 先頭のままにする（足した行が見える）ことも確かめる。
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -34,6 +35,8 @@ const FRACTION_TOLERANCE: f64 = 0.05;
 enum Action {
     /// 左右に貼る。
     Setup,
+    /// 先頭を表示したまま、右の先頭に行を足す。
+    InsertAtTop,
     /// 表示の上端を `TOP_ROW` にし、`SELECTED` 行を選ぶ。見えている行と選択を控える。
     ScrollAndSelect,
     /// 右の先頭に行を足す。
@@ -79,6 +82,7 @@ thread_local! {
 pub(super) fn start() {
     let steps = [
         ("REMAP_SETUP", Action::Setup, false),
+        ("REMAP_INSERT_AT_TOP", Action::InsertAtTop, false),
         ("REMAP_SCROLL_AND_SELECT", Action::ScrollAndSelect, false),
         ("REMAP_INSERT_ABOVE_RIGHT", Action::InsertAboveRight, true),
         ("REMAP_EDIT_SELECTED_LINE", Action::EditSelectedLine, true),
@@ -122,6 +126,7 @@ fn perform(controller: &WindowController, action: Action) {
     let mut inputs = INPUTS.with_borrow(|inputs| *inputs);
     match action {
         Action::Setup => {}
+        Action::InsertAtTop => inputs.right_added += 2,
         Action::ScrollAndSelect => {
             controller.scroll_diff_to_row(SIDE, TOP_ROW);
             select_line(controller);
@@ -176,8 +181,11 @@ fn select_line(controller: &WindowController) {
 }
 
 fn check(controller: &WindowController, step: Step) -> Result<(), String> {
-    let now = observe(controller)?;
     expect_aligned(controller)?;
+    if matches!(step.action, Action::InsertAtTop) {
+        return expect_first_row_added(controller);
+    }
+    let now = observe(controller)?;
     if !step.keeps {
         if matches!(step.action, Action::ScrollAndSelect) {
             if now.selected != format!("行 {SELECTED}") {
@@ -258,6 +266,24 @@ fn expect_selection_on_edited_line(controller: &WindowController) -> Result<(), 
             "選択が書き換えた行の先頭にない: 行 {text:?}、選択の位置 {}（行頭 {start}）",
             selection.location
         ))
+    }
+}
+
+/// 表示が先頭のままで、右の差分ペインの最初の段が、足した行の 1 行目である。
+fn expect_first_row_added(controller: &WindowController) -> Result<(), String> {
+    let top = controller.diff_top_row(SIDE).ok_or("上端の段を読めない")?;
+    if top.abs() > FRACTION_TOLERANCE {
+        return Err(format!("先頭に足したら、上端が段 {top} に動いた"));
+    }
+    let render = controller.diff_render(SIDE);
+    let RowHit::Line(line) = render.model.hit_row(0) else {
+        return Err("右の最初の段が行でない（すき間）".to_owned());
+    };
+    let first = String::from_utf16_lossy(render.index.line_text(&render.text, line));
+    if first == "右に足した行 1" {
+        Ok(())
+    } else {
+        Err(format!("右の最初の段が足した行でない: {first:?}"))
     }
 }
 

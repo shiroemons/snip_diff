@@ -466,14 +466,20 @@ struct ShownTop {
     moved: bool,
 }
 
-/// 上端の段（小数）を新しい世代へ写す。
+/// 上端の段（小数）を新しい世代へ写す。先頭を表示していたときは、先頭のままにする。写すと、先頭に足した
+/// 行やすき間が表示の上に隠れ、足したことに気づけない。
 fn map_top(map: &LineMap, old: &PaneModel, new: &PaneModel, top: f64) -> ShownTop {
-    let top = top.max(0.0);
+    if top <= 0.0 {
+        return ShownTop {
+            row: 0.0,
+            moved: false,
+        };
+    }
     let whole = top.floor();
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
-        reason = "0 以上に丸めた段の小数部を捨てる。段の数は u32 に収まる"
+        reason = "正の段の小数部を捨てる。段の数は u32 に収まる"
     )]
     let row = whole as u32;
     let mapped = map_row(map, old, new, row);
