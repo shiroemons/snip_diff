@@ -103,6 +103,74 @@ until_clicked() {
     done
 }
 
+# dismiss_up_to_date <文言>...: 文言のどれかを含む文があるウィンドウ（Sparkle の「最新版を使用しています」）の
+# OK を押す。押したら "clicked OK"、なければ "not-found" を出す。
+dismiss_up_to_date() {
+    osascript - "$@" <<'APPLESCRIPT'
+on run argv
+    tell application "System Events"
+        if not (exists process "SnipDiff") then return "no-process"
+        tell process "SnipDiff"
+            set targets to {}
+            repeat with w in windows
+                set end of targets to w
+                try
+                    repeat with s in sheets of w
+                        set end of targets to s
+                    end repeat
+                end try
+            end repeat
+            repeat with t in targets
+                set found to false
+                try
+                    repeat with e in (static texts of t)
+                        repeat with wanted in argv
+                            if ((value of e) as text) contains (wanted as text) then set found to true
+                        end repeat
+                    end repeat
+                end try
+                if found then
+                    try
+                        click button "OK" of t
+                        return "clicked OK"
+                    end try
+                end if
+            end repeat
+        end tell
+    end tell
+    return "not-found"
+end run
+APPLESCRIPT
+}
+
+# install_update <秒>: 「アップデートをインストール」を押す。「最新版を使用しています」と出たら閉じ、待ってから
+# 確認し直す。GitHub は公開したリリースの反映がサーバーごとにずれるので、公開の直後の確認が、前の最新の
+# リリースの appcast を読むことがある（待ちの処理が新しい appcast を受け取った 1 秒後でも起きた）。利用者が
+# 時間をおいて確かめ直すのと同じ操作で待つ。appcast の item が本当に外されているなら、期限で失敗する。
+install_update() {
+    local limit="$1" deadline result retries=0
+    deadline=$((SECONDS + limit))
+    while true; do
+        result="$(click_button "アップデートをインストール" "Install Update" 2>&1 || true)"
+        if [[ "$result" == clicked* ]]; then
+            echo "アップデートをインストールを押す: ${result}（確認し直した回数: ${retries}）"
+            return 0
+        fi
+        if [[ "$(dismiss_up_to_date "最新版" "up-to-date" 2>&1 || true)" == clicked* ]]; then
+            retries=$((retries + 1))
+            echo "最新版と表示された（${retries} 回目）。閉じて、待ってから確認し直す"
+            screenshot "sparkle-up-to-date-$retries"
+            sleep 20
+            until_clicked 60 "更新を確認…を押し直す" click_app_menu_item "更新を確認…"
+            continue
+        fi
+        if ((SECONDS > deadline)); then
+            fail "${limit} 秒たってもアップデートをインストールを押すができない（最後の結果: ${result}、確認し直した回数: ${retries}）"
+        fi
+        sleep 2
+    done
+}
+
 welcome=1
 to_version="$RUST_V2"
 while [[ $# -gt 0 ]]; do
@@ -125,7 +193,7 @@ fi
 
 # Sparkle が始まるまで、更新を確認… は押せない。
 until_clicked 120 "更新を確認…を押す" click_app_menu_item "更新を確認…"
-until_clicked 180 "アップデートをインストールを押す" click_button "アップデートをインストール" "Install Update"
+install_update 300
 screenshot "sparkle-1-install-clicked"
 # ダウンロードと展開・検証の後に、再起動のボタンが出る。
 until_clicked 300 "インストールして再起動を押す" click_button "インストールして再起動" "Install and Relaunch"
