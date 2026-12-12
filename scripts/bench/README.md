@@ -7,6 +7,7 @@ Rust 移行の候補（現行の Electron 版と、AppKit・GPUI・wry の試作
 
 - 起動時間（window_ms）: 起動してから最初のウィンドウ（layer 0）が画面に出るまで。`winwatch` が CGWindowList を見張って測る。
 - 試作の内部時間（ready_ms / diff_ms）: 試作が標準出力に出す `READY_MS=` と `DIFF_MS=`。Electron 版では出ないので `-` になる。
+- Sparkle の開始（updater_ms）: Rust 版が Sparkle の読み込みと開始を終えた時刻（`UPDATER_MS=`）。最初のフレームの後のメインスレッドで行うので、ready_ms との差の間は入力に応えない。Sparkle のありとなしは、`E2E_SPARKLE=1 scripts/bench/e2e-app.sh` で作った .app で比べる。
 - メモリ（footprint）: 起動 10 秒後の phys_footprint の合計（`/usr/bin/footprint`）。本体と子プロセスを合算する。
 - CPU: 起動 10 秒後から 40 秒後までの 30 秒間に使った CPU 時間。
 - 操作込みの計測（Electron 版）: Playwright で TTI、2 万行の差分表示、1 打鍵ごとの差分の更新、連打、Compact、全面置換を測る。
@@ -154,6 +155,7 @@ BENCH_APP=<SnipDiff.app> BENCH_USERDATA=<user-data-dir> BENCH_RUNS=3 \
 
 - 各行は 1 回の計測です。`run` は 1 から始まり、ウォームアップは含みません。
 - `footprint_mib_t10` は起動 10 秒後の phys_footprint（MiB）、`cpu_sec_t10_t40` は 10〜40 秒の CPU 時間（秒）です。
+- 今の `measure.sh` は、末尾に `updater_ms` の列も書きます。基準の TSV は、この列を足す前に作ったので、この列がありません。
 - `baseline.md` の表は、これらの TSV の 3 回の中央値です。`measure_idle.sh` は初期の予備計測に使ったスクリプトで、基準の TSV は残していません。
 
 ## 計測した環境

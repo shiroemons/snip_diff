@@ -167,6 +167,11 @@ fn start_updater(state: &AppState, mtm: MainThreadMarker) {
         // updater_started で 1 回に絞っているので、ここには来ない。
         crate::diag::log!("更新の確認を 2 回始めようとした");
     }
+    // Sparkle の読み込みと開始は最初のフレームの後のメインスレッドで行うので、その間は入力に応えない。
+    // READY からの差を、Sparkle のありとなしで比べる（計画書の段階 0）。
+    if std::env::var_os("SNIPDIFF_PRINT_READY").is_some() {
+        crate::diag::metric("UPDATER_MS", state.started.elapsed().as_secs_f64() * 1000.0);
+    }
 }
 
 /// 案内のシートを開いたまま放っておかれても、更新の確認が止まったままにならないよう、Sparkle を

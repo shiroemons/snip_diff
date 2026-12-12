@@ -17,7 +17,7 @@ out="${RESULTS_DIR:-$here}/results-$label-$mode.tsv"
 # ps は macOS の一時フォルダーのパスを /private を省いて表示することがあるため、接頭辞を外して照合する
 pat="${app#/private}/Contents/"
 extra_pat=${EXTRA_PAT:-}
-printf 'run\twindow_ms\tready_ms\tdiff_ms\tprocs\tfootprint_mib_t10\tcpu_sec_t10_t40\n' > "$out"
+printf 'run\twindow_ms\tready_ms\tdiff_ms\tprocs\tfootprint_mib_t10\tcpu_sec_t10_t40\tupdater_ms\n' > "$out"
 
 own_pids() { ps -axo pid=,command= | grep -F "$pat" | grep -v grep | awk '{print $1}'; }
 extra_pids() { [ -n "$extra_pat" ] && ps -axo pid=,command= | grep -F "$extra_pat" | grep -v grep | awk '{print $1}'; }
@@ -50,6 +50,7 @@ for i in $(seq 0 "$runs"); do
   sleep 10
   ready=$(grep -m1 '^READY_MS=' "$log" | cut -d= -f2); ready=${ready:--}
   diffms=$(grep -m1 '^DIFF_MS=' "$log" | cut -d= -f2); diffms=${diffms:--}
+  updater=$(grep -m1 '^UPDATER_MS=' "$log" | cut -d= -f2); updater=${updater:--}
   pids=$(app_pids)
   nprocs=$(echo $pids | wc -w | tr -d ' ')
   fp_args=""; for p in $pids; do fp_args="$fp_args -p $p"; done
@@ -61,7 +62,7 @@ for i in $(seq 0 "$runs"); do
   left=$(app_pids); [ -n "$left" ] && own_pids | xargs kill -9 2>/dev/null
   rm -f "$log"
   if [ "$i" -eq 0 ]; then echo "warmup: window_ms=$wms"; sleep 2; continue; fi
-  printf '%s\t%s\t%s\t%s\t%s\t%.1f\t%s\n' "$i" "$wms" "$ready" "$diffms" "$nprocs" "$(awk -v b="$fp_bytes" 'BEGIN{print b/1048576}')" "$cpu" >> "$out"
+  printf '%s\t%s\t%s\t%s\t%s\t%.1f\t%s\t%s\n' "$i" "$wms" "$ready" "$diffms" "$nprocs" "$(awk -v b="$fp_bytes" 'BEGIN{print b/1048576}')" "$cpu" "$updater" >> "$out"
   sleep 2
 done
 cat "$out"
