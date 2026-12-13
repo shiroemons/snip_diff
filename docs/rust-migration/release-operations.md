@@ -146,6 +146,7 @@ gh release delete "v$version" -R shiroemons/snip_diff --yes
 
 - `version` は失敗した実行の版（実行の Decide version の出力の `version=`）にする。
 - 公開した後に失敗したときは、リリースは消さない。原因を直し、版番号を上げて出し直す。
+- 最後の Homebrew の tap の更新だけが失敗したときは、出し直さない。実行の成果物 `release-reports` の `snip-diff.rb` を、shiroemons/homebrew-tap の `Casks/snip-diff.rb` に push する。認証で拒まれたときは、`HOMEBREW_TAP_TOKEN` を作り直す。tap の Contents に書き込める権限が要る。
 
 ## Sparkle の鍵を替える
 
