@@ -87,6 +87,7 @@ mod compact;
 mod controls;
 mod edit;
 mod fold;
+mod gallery;
 mod menus;
 mod overview;
 mod panel;
@@ -145,6 +146,8 @@ enum Scenario {
     Reset,
     Welcome,
     Status,
+    /// 手動確認の見た目の項目を、前面の画面で撮るために、画面を 1 つずつ開いて待つ。
+    Gallery,
     /// 全面置換などの読み込みの後に Compact をオンにし、強調が描かれるまでを測る。
     CompactOn,
 }
@@ -179,6 +182,7 @@ impl Scenario {
             "status" => Self::Status,
             "reset" => Self::Reset,
             "welcome" => Self::Welcome,
+            "gallery" => Self::Gallery,
             _ => Self::Load,
         }
     }
@@ -210,6 +214,7 @@ impl Scenario {
             Self::Status => status::start,
             Self::Reset => reset::start,
             Self::Welcome => welcome::start,
+            Self::Gallery => gallery::start,
             Self::Panel => panel::start,
             Self::Fold => fold::start,
             Self::View => view::start,

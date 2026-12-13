@@ -347,6 +347,18 @@ pub(crate) fn perform_after_delay(
     unsafe { target.performSelector_withObject_afterDelay(selector, None, delay) };
 }
 
+/// `work` を、メインスレッドの実行ループの次の周回で呼ぶ（GCD のメインキューの処理の外で呼ばれる）。
+///
+/// 台本の `gallery` が、閉じるまで戻らない確認を出すのに使う。GCD のメインキューの処理の中で出すと、
+/// 閉じるまで同じキューの次の処理が動かないため。
+#[cfg(feature = "e2e-driver")]
+pub(crate) fn perform_in_main_run_loop(_mtm: MainThreadMarker, work: fn()) {
+    let block = RcBlock::new(work);
+    // SAFETY: メインスレッドの実行ループに積むので、ブロックはメインスレッドで呼ばれる。捕まえているのは
+    // 関数ポインタだけで、どのスレッドに渡ってもよい。
+    unsafe { objc2_foundation::NSRunLoop::mainRunLoop().performBlock(&block) };
+}
+
 /// 文字列を `attributes` で描いたときの大きさ。
 pub(crate) fn string_size(
     string: &NSString,

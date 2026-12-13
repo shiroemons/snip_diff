@@ -18,6 +18,19 @@ pub(crate) fn metric(name: &str, ms: f64) {
     }
 }
 
+/// 数でない値を `NAME=値` の形で標準出力に出す（台本の `gallery` が、撮る場面と矩形を伝える）。
+#[cfg(feature = "e2e-driver")]
+#[expect(
+    clippy::print_stdout,
+    reason = "台本を動かすスクリプトが標準出力から読むため"
+)]
+pub(crate) fn text(name: &str, value: &str) {
+    println!("{name}={value}");
+    if let Err(error) = io::stdout().flush() {
+        write_log(format_args!("{name} を書き出せなかった: {error}"));
+    }
+}
+
 /// ログを標準エラーに出す。
 ///
 /// 書けなくても panic しない。GCD の踏み台（ffi/apply.rs）など、C のフレームの上で panic を捕まえた
