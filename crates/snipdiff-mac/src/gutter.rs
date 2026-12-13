@@ -201,6 +201,11 @@ impl Gutter {
 
     /// ガターの幅。行数の桁数（`MIN_GUTTER_DIGITS` 以上）と列の数で決める。Unified の 2 列は、どちらの
     /// 列も表示行の数の桁数を取る（片側の行数は表示行の数を超えないので足り、編集で列の幅が動かない）。
+    ///
+    /// 幅は整数の pt に切り上げる。端数のままだと、本文の左の余白とテキストビューの枠の位置に端数が
+    /// 残り、AppKit が本文の幅が変わるたびにクリップビューの原点を 1 画素ずつ右へ寄せ直す。文字の
+    /// 大きさを変えた後の差分ペインでは、レイアウトが進んで幅が伸びるたびにこれが重なり、本文が
+    /// 右へ流れ続けた（行の先頭がガターの下に隠れる）。
     fn thickness(&self, shape: Shape) -> f64 {
         let style = self.style.borrow();
         let number = f64::from(gutter_digits(shape.line_count));
@@ -211,7 +216,7 @@ impl Gutter {
         if self.has_signs() {
             digits += SIGN_GAP_DIGITS + 1.0;
         }
-        digits * style.digit_width
+        (digits * style.digit_width).ceil()
     }
 
     /// `dirty`（ルーラーの座標）に掛かる行。

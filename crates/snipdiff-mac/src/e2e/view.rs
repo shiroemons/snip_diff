@@ -40,6 +40,8 @@ const WIDE_LINES: usize = 1_000;
 const WIDE_COLUMNS: usize = 400;
 /// スクロール同期を確かめるときに動かす段数。
 const SCROLL_ROWS: f64 = 10.0;
+/// 本文の左端とガターの右端の差として認める、浮動小数点の誤差（pt）。
+const TILE_TOLERANCE: f64 = 0.01;
 /// 検査の前に差分の計算が終わるのを待つ回数（`SETTLE` ごと）。
 const DIFF_WAIT_TRIES: u32 = 30;
 /// `LEFT` と `RIGHT` の変更のまとまりの読み上げ（2 行目の書き換えと、5 行目の追加）。
@@ -258,6 +260,28 @@ fn wide_gutter_steps() -> Vec<Entry> {
         }),
         // 左右でガターの幅が違うまま、左のスクロールに右を合わせても、右の本文がガターに隠れない。
         ("VIEW_GUTTER_SYNC", Action::ScrollDiff, expect_tiled),
+        // 横にスクロールできる長い行があるまま Compact を切り替え、文字の大きさを変えても、本文が横に
+        // 流れずにガターに接したままでいる（ガターの幅に端数があると、AppKit が原点を寄せ直し続けた）。
+        (
+            "VIEW_GUTTER_COMPACT_ON",
+            Action::Key(MenuKey::CommandDigit(3)),
+            expect_tiled,
+        ),
+        (
+            "VIEW_GUTTER_COMPACT_OFF",
+            Action::Key(MenuKey::CommandDigit(3)),
+            expect_tiled,
+        ),
+        (
+            "VIEW_GUTTER_FONT_LARGER",
+            Action::Key(MenuKey::CommandPlus),
+            expect_tiled,
+        ),
+        (
+            "VIEW_GUTTER_FONT_DEFAULT",
+            Action::Key(MenuKey::CommandZero),
+            expect_tiled,
+        ),
     ]
 }
 
@@ -885,8 +909,9 @@ pub(super) fn expect_tiled(controller: &WindowController) -> Result<(), String> 
                 .x;
             let ruler = gutter.frame();
             let ruler_right = ruler.origin.x + ruler.size.width;
-            // 余白は、ガターの幅を整数に切り上げた分（1 未満）まで認める。
-            if !(-0.5..1.0).contains(&(left - ruler_right)) {
+            // ガターの幅は整数の pt にしているので、ぴったり接する。端数のずれは、本文が横に流れる元に
+            // なる（gutter.rs の `thickness`）。
+            if (left - ruler_right).abs() > TILE_TOLERANCE {
                 let clip = scroll.contentView();
                 return Err(format!(
                     "{side:?} の{kind}ペインの本文がガターとずれている: 本文の左端 {left}、ガターの右端 \
