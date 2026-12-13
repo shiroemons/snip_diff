@@ -42,11 +42,12 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$exe" "$inner"
 cp "$repo/resources/icon.icns" "$app/Contents/Resources/icon.icns"
+# 版は製品と同じ値を入れる。アプリについてのパネルに版が出ることを、手動確認で見るため。
+# shellcheck source=scripts/config.sh
+. "$repo/scripts/config.sh"
 sparkle_keys=""
 if [ "$sparkle" = 1 ]; then
   "$repo/scripts/fetch-sparkle.sh" >&2
-  # shellcheck source=scripts/config.sh
-  . "$repo/scripts/config.sh"
   mkdir -p "$app/Contents/Frameworks"
   ditto "$SPARKLE_DIR/Sparkle.framework" "$app/Contents/Frameworks/Sparkle.framework"
   # XPCServices を除いたので、元の署名は合わない。製品と同じ順（内側から）で ad-hoc に署名し直す。
@@ -55,10 +56,8 @@ if [ "$sparkle" = 1 ]; then
   codesign --force --sign - "$version_dir/Autoupdate" >&2
   codesign --force --sign - "$version_dir/Updater.app" >&2
   codesign --force --sign - "$framework" >&2
-  # 鍵は形だけのもの。配信先に届かないので、検証に使われることはない。版がないと、Sparkle は開始に失敗する。
-  sparkle_keys="  <key>CFBundleVersion</key><string>1</string>
-  <key>CFBundleShortVersionString</key><string>1</string>
-  <key>SUFeedURL</key><string>https://127.0.0.1:9/appcast.xml</string>
+  # 鍵は形だけのもの。配信先に届かないので、検証に使われることはない。
+  sparkle_keys="  <key>SUFeedURL</key><string>https://127.0.0.1:9/appcast.xml</string>
   <key>SUPublicEDKey</key><string>$(head -c 32 /dev/urandom | base64)</string>
   <key>SUEnableAutomaticChecks</key><true/>
   <key>SUScheduledCheckInterval</key><integer>43200</integer>
@@ -76,6 +75,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundleIdentifier</key><string>$identifier</string>
   <key>CFBundleName</key><string>$name</string>
   <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>$SNIPDIFF_VERSION</string>
+  <key>CFBundleVersion</key><string>$SNIPDIFF_BUNDLE_VERSION</string>
   <key>NSHighResolutionCapable</key><true/>
 $sparkle_keys
 </dict>
