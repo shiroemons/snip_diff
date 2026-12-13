@@ -1,0 +1,12 @@
+#!/bin/sh
+# Electron 版から Rust 版へ上がるときだけ使う、Squirrel.Mac の ShipIt の代わり（設計書 13 章）。
+#
+# macOS 11 以降の ShipIt は、アプリを置き換えた後、自分と同じパス、つまり置き換えた新しいアプリの中の
+# Contents/Frameworks/Squirrel.framework/Resources/ShipIt を「___launch___ <アプリのパス>」の引数で起動し、
+# そのプロセスにアプリを起動させる（Squirrel.Mac の ShipIt-main.m）。Rust 版には Squirrel がないので、
+# このファイルがないと、置き換えは済んでもアプリが起動し直さない。
+if [ "$#" -ne 2 ] || [ "$1" != "___launch___" ]; then
+    echo "ShipIt の代わり: アプリを起動する依頼（___launch___ <アプリのパス>）だけを受け付ける" >&2
+    exit 1
+fi
+exec /usr/bin/open "$2"

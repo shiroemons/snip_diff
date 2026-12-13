@@ -1,0 +1,35 @@
+{
+  "description": "差分 0 件（複数行で同じ内容）",
+  "input": {
+    "original": [
+      "first line",
+      "  second line",
+      "third line"
+    ],
+    "modified": [
+      "first line",
+      "  second line",
+      "third line"
+    ]
+  },
+  "results": [
+    {
+      "options": {"ignoreTrimWhitespace":true},
+      "hitTimeout": false,
+      "changes": [],
+      "decorations": {
+        "original": [],
+        "modified": []
+      }
+    },
+    {
+      "options": {"ignoreTrimWhitespace":false},
+      "hitTimeout": false,
+      "changes": [],
+      "decorations": {
+        "original": [],
+        "modified": []
+      }
+    }
+  ]
+}

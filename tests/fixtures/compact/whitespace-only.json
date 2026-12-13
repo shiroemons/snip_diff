@@ -1,0 +1,54 @@
+{
+  "description": "空白だけの変更（字下げ・行末の空白・タブとスペース）",
+  "input": {
+    "original": [
+      "function f() {",
+      "  return 1;",
+      "}",
+      "x = 1;  ",
+      "\tindented",
+      "same",
+      "   "
+    ],
+    "modified": [
+      "function f() {",
+      "    return 1;",
+      "}",
+      "x = 1;",
+      "    indented",
+      "same",
+      ""
+    ]
+  },
+  "results": [
+    {
+      "options": {"ignoreTrimWhitespace":true},
+      "hitTimeout": false,
+      "changes": [],
+      "decorations": {
+        "original": [],
+        "modified": []
+      }
+    },
+    {
+      "options": {"ignoreTrimWhitespace":false},
+      "hitTimeout": false,
+      "changes": [
+        {"original":[2,3],"modified":[2,3],"innerChanges":[[2,1,2,1,2,1,2,3]]},
+        {"original":[4,6],"modified":[4,6],"innerChanges":[[4,7,4,9,4,7,4,7],[5,1,5,2,5,1,5,5]]},
+        {"original":[7,8],"modified":[7,8],"innerChanges":[[7,1,7,4,7,1,7,1]]}
+      ],
+      "decorations": {
+        "original": [
+          [4,7,9,"compact-diff-delete"],
+          [5,1,2,"compact-diff-delete"],
+          [7,1,4,"compact-diff-delete"]
+        ],
+        "modified": [
+          [2,1,3,"compact-diff-insert"],
+          [5,1,5,"compact-diff-insert"]
+        ]
+      }
+    }
+  ]
+}

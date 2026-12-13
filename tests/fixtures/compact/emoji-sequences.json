@@ -1,0 +1,73 @@
+{
+  "description": "絵文字の並びの変更（ZWJ・肌色・国旗・異体字セレクタ）と、日本語・結合文字の混在",
+  "input": {
+    "original": [
+      "👨\u200d💻 を使う",
+      "👋🏽 やあ",
+      "🇯🇵🇺🇸",
+      "☕\ufe0f と 🍵",
+      "か\u3099き\u3099く"
+    ],
+    "modified": [
+      "👩\u200d💻 を使った",
+      "👋🏿 やあ",
+      "🇺🇸🇯🇵",
+      "☕ と 🍵\ufe0f",
+      "がぎく\u3099"
+    ]
+  },
+  "results": [
+    {
+      "options": {"ignoreTrimWhitespace":true},
+      "hitTimeout": false,
+      "changes": [
+        {"original":[1,6],"modified":[1,6],"innerChanges":[[1,2,1,3,1,2,1,3],[1,9,1,10,1,9,1,11],[2,4,2,5,2,4,2,5],[3,1,3,1,3,1,3,5],[3,5,4,3,3,9,4,2],[4,8,5,6,4,7,5,5]]}
+      ],
+      "decorations": {
+        "original": [
+          [1,2,4,"compact-diff-delete"],
+          [1,9,10,"compact-diff-delete"],
+          [2,4,6,"compact-diff-delete"],
+          [3,5,9,"compact-diff-delete"],
+          [4,2,3,"compact-diff-delete"],
+          [5,1,5,"compact-diff-delete"]
+        ],
+        "modified": [
+          [1,2,4,"compact-diff-insert"],
+          [1,9,11,"compact-diff-insert"],
+          [2,4,6,"compact-diff-insert"],
+          [3,1,5,"compact-diff-insert"],
+          [4,7,8,"compact-diff-insert"],
+          [5,1,3,"compact-diff-insert"],
+          [5,4,5,"compact-diff-insert"]
+        ]
+      }
+    },
+    {
+      "options": {"ignoreTrimWhitespace":false},
+      "hitTimeout": false,
+      "changes": [
+        {"original":[1,6],"modified":[1,6],"innerChanges":[[1,2,1,3,1,2,1,3],[1,9,1,10,1,9,1,11],[2,4,2,5,2,4,2,5],[3,1,3,1,3,1,3,5],[3,5,4,3,3,9,4,2],[4,8,5,6,4,7,5,5]]}
+      ],
+      "decorations": {
+        "original": [
+          [1,2,4,"compact-diff-delete"],
+          [1,9,10,"compact-diff-delete"],
+          [2,4,6,"compact-diff-delete"],
+          [3,5,9,"compact-diff-delete"],
+          [4,2,3,"compact-diff-delete"],
+          [5,1,5,"compact-diff-delete"]
+        ],
+        "modified": [
+          [1,2,4,"compact-diff-insert"],
+          [1,9,11,"compact-diff-insert"],
+          [2,4,6,"compact-diff-insert"],
+          [3,1,5,"compact-diff-insert"],
+          [4,7,8,"compact-diff-insert"],
+          [5,1,3,"compact-diff-insert"],
+          [5,4,5,"compact-diff-insert"]
+        ]
+      }
+    }
+  ]
+}

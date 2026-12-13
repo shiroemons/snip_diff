@@ -1,0 +1,40 @@
+{
+  "description": "行の Myers で左が 9 行",
+  "input": {
+    "generator": {
+      "original": {
+        "lines": 9,
+        "template": "line {n}"
+      },
+      "modified": {
+        "lines": 1700,
+        "template": "",
+        "replace": [
+          {
+            "every": 190,
+            "remainder": 7,
+            "template": "line 7"
+          }
+        ]
+      }
+    }
+  },
+  "results": [
+    {
+      "options": {"ignoreTrimWhitespace":true,"extendToSubwords":false},
+      "hitTimeout": false,
+      "changes": [
+        {"original":[1,7],"modified":[1,7],"innerChanges":[[1,1,6,7,1,1,6,1]]},
+        {"original":[8,10],"modified":[8,1701],"innerChanges":[[8,1,9,7,8,1,1700,1]]}
+      ]
+    },
+    {
+      "options": {"ignoreTrimWhitespace":false,"extendToSubwords":false},
+      "hitTimeout": false,
+      "changes": [
+        {"original":[1,7],"modified":[1,7],"innerChanges":[[1,1,6,7,1,1,6,1]]},
+        {"original":[8,10],"modified":[8,1701],"innerChanges":[[8,1,9,7,8,1,1700,1]]}
+      ]
+    }
+  ]
+}

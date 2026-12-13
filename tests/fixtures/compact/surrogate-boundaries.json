@@ -1,0 +1,65 @@
+{
+  "description": "文字の変更がサロゲートペアの途中で始まる・終わる（getValueInRange は範囲をペアの外へ広げるが、位置の起点は広げない）",
+  "input": {
+    "original": [
+      "x😀y",
+      "same-high 😀😀 end",
+      "tail 😀",
+      [108,111,110,101,32,55357,120],
+      "ab",
+      "x😀😁y"
+    ],
+    "modified": [
+      [120,55357,121],
+      "same-high 😀😁 end",
+      "tail 🙏",
+      [108,111,110,101,32,55357,121],
+      [97,55357,98],
+      "x😁😀y"
+    ]
+  },
+  "results": [
+    {
+      "options": {"ignoreTrimWhitespace":true},
+      "hitTimeout": false,
+      "changes": [
+        {"original":[1,7],"modified":[1,7],"innerChanges":[[1,3,1,4,1,3,1,3],[2,14,2,15,2,14,2,15],[3,7,3,8,3,7,3,8],[4,7,5,2,4,7,5,3],[6,2,6,6,6,2,6,6]]}
+      ],
+      "decorations": {
+        "original": [
+          [1,3,5,"compact-diff-delete"],
+          [2,14,16,"compact-diff-delete"],
+          [3,7,8,"compact-diff-delete"],
+          [6,2,4,"compact-diff-delete"]
+        ],
+        "modified": [
+          [2,14,16,"compact-diff-insert"],
+          [3,7,8,"compact-diff-insert"],
+          [5,3,4,"compact-diff-insert"],
+          [6,4,6,"compact-diff-insert"]
+        ]
+      }
+    },
+    {
+      "options": {"ignoreTrimWhitespace":false},
+      "hitTimeout": false,
+      "changes": [
+        {"original":[1,7],"modified":[1,7],"innerChanges":[[1,3,1,4,1,3,1,3],[2,14,2,15,2,14,2,15],[3,7,3,8,3,7,3,8],[4,7,5,2,4,7,5,3],[6,2,6,6,6,2,6,6]]}
+      ],
+      "decorations": {
+        "original": [
+          [1,3,5,"compact-diff-delete"],
+          [2,14,16,"compact-diff-delete"],
+          [3,7,8,"compact-diff-delete"],
+          [6,2,4,"compact-diff-delete"]
+        ],
+        "modified": [
+          [2,14,16,"compact-diff-insert"],
+          [3,7,8,"compact-diff-insert"],
+          [5,3,4,"compact-diff-insert"],
+          [6,4,6,"compact-diff-insert"]
+        ]
+      }
+    }
+  ]
+}

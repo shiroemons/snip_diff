@@ -1,0 +1,27 @@
+{
+  "description": "文字の Myers で左が 19 文字",
+  "input": {
+    "original": [
+      "a1b2c3d4e5f6g7h8i9j"
+    ],
+    "modified": [
+      "jihgfedcba 987654321jihgfedcba 987654321jihgfedcba 987654321jihgfedcba 987654321jihgfedcba 987654321jihgfedcba 987654321jihgfedcba 987654321jihgfedcba 987654321jihgfedcba 987654321jihgfedcba 987654321jihgfedcba 987654321jihgfedcba 987654321jihgfedcba 987654321jihgfedcba 987654321jihgfedcba 987654321jihgfedcba 987654321jihgfedcba 987654321jihgfedcba 987654321jihgfedcba 987654321jihgfedcba 987654321jihgfedcba 987654321jihgfedcba 987654321jihgfedcba 987654321jihgfedcba 987654321jihgfedcba 987654321jihgfedcba 987654321jihgfedcba 987654321jihgfedcba 987654321jihgfedcba 987654321jihgfedcba 987654321"
+    ]
+  },
+  "results": [
+    {
+      "options": {"ignoreTrimWhitespace":true,"extendToSubwords":false},
+      "hitTimeout": false,
+      "changes": [
+        {"original":[1,2],"modified":[1,2],"innerChanges":[[1,1,1,20,1,1,1,601]]}
+      ]
+    },
+    {
+      "options": {"ignoreTrimWhitespace":false,"extendToSubwords":false},
+      "hitTimeout": false,
+      "changes": [
+        {"original":[1,2],"modified":[1,2],"innerChanges":[[1,1,1,20,1,1,1,601]]}
+      ]
+    }
+  ]
+}

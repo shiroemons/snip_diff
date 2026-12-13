@@ -1,0 +1,83 @@
+{
+  "description": "絵文字（サロゲートペア）。上位サロゲートが同じ絵文字どうしの置換、異体字・肌色・国旗・ZWJ の並びを含む",
+  "input": {
+    "original": [
+      "😀 smile face",
+      "thumbs 👍 up",
+      "flag 🇯🇵 jp",
+      "family 👨\u200d👩\u200d👧 end",
+      "same-high 😀😁😂",
+      "heart ❤\ufe0f text",
+      "𠮷野家"
+    ],
+    "modified": [
+      "😃 smile face",
+      "thumbs 👍🏻 up",
+      "flag 🇺🇸 us",
+      "family 👨\u200d👩\u200d👦 end",
+      "same-high 😂😁😀",
+      "heart ❤ text",
+      "吉野家"
+    ]
+  },
+  "results": [
+    {
+      "options": {"ignoreTrimWhitespace":true},
+      "hitTimeout": false,
+      "changes": [
+        {"original":[1,8],"modified":[1,8],"innerChanges":[[1,2,1,3,1,2,1,3],[2,10,2,10,2,10,2,12],[3,7,3,13,3,7,3,13],[4,15,4,16,4,15,4,16],[5,12,5,13,5,12,5,13],[5,16,5,17,5,16,5,17],[6,8,6,9,6,8,6,8],[7,1,7,3,7,1,7,2]]}
+      ],
+      "decorations": {
+        "original": [
+          [1,2,4,"compact-diff-delete"],
+          [3,7,11,"compact-diff-delete"],
+          [3,12,13,"compact-diff-delete"],
+          [4,15,17,"compact-diff-delete"],
+          [5,12,14,"compact-diff-delete"],
+          [5,16,17,"compact-diff-delete"],
+          [6,8,9,"compact-diff-delete"],
+          [7,1,3,"compact-diff-delete"]
+        ],
+        "modified": [
+          [1,2,4,"compact-diff-insert"],
+          [2,10,12,"compact-diff-insert"],
+          [3,7,11,"compact-diff-insert"],
+          [3,12,13,"compact-diff-insert"],
+          [4,15,17,"compact-diff-insert"],
+          [5,12,14,"compact-diff-insert"],
+          [5,16,17,"compact-diff-insert"],
+          [7,1,2,"compact-diff-insert"]
+        ]
+      }
+    },
+    {
+      "options": {"ignoreTrimWhitespace":false},
+      "hitTimeout": false,
+      "changes": [
+        {"original":[1,8],"modified":[1,8],"innerChanges":[[1,2,1,3,1,2,1,3],[2,10,2,10,2,10,2,12],[3,7,3,13,3,7,3,13],[4,15,4,16,4,15,4,16],[5,12,5,13,5,12,5,13],[5,16,5,17,5,16,5,17],[6,8,6,9,6,8,6,8],[7,1,7,3,7,1,7,2]]}
+      ],
+      "decorations": {
+        "original": [
+          [1,2,4,"compact-diff-delete"],
+          [3,7,11,"compact-diff-delete"],
+          [3,12,13,"compact-diff-delete"],
+          [4,15,17,"compact-diff-delete"],
+          [5,12,14,"compact-diff-delete"],
+          [5,16,17,"compact-diff-delete"],
+          [6,8,9,"compact-diff-delete"],
+          [7,1,3,"compact-diff-delete"]
+        ],
+        "modified": [
+          [1,2,4,"compact-diff-insert"],
+          [2,10,12,"compact-diff-insert"],
+          [3,7,11,"compact-diff-insert"],
+          [3,12,13,"compact-diff-insert"],
+          [4,15,17,"compact-diff-insert"],
+          [5,12,14,"compact-diff-insert"],
+          [5,16,17,"compact-diff-insert"],
+          [7,1,2,"compact-diff-insert"]
+        ]
+      }
+    }
+  ]
+}

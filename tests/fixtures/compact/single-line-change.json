@@ -1,0 +1,43 @@
+{
+  "description": "1 行の中の単語の置換",
+  "input": {
+    "original": [
+      "Hello World"
+    ],
+    "modified": [
+      "Hello Rust"
+    ]
+  },
+  "results": [
+    {
+      "options": {"ignoreTrimWhitespace":true},
+      "hitTimeout": false,
+      "changes": [
+        {"original":[1,2],"modified":[1,2],"innerChanges":[[1,7,1,12,1,7,1,11]]}
+      ],
+      "decorations": {
+        "original": [
+          [1,7,12,"compact-diff-delete"]
+        ],
+        "modified": [
+          [1,7,11,"compact-diff-insert"]
+        ]
+      }
+    },
+    {
+      "options": {"ignoreTrimWhitespace":false},
+      "hitTimeout": false,
+      "changes": [
+        {"original":[1,2],"modified":[1,2],"innerChanges":[[1,7,1,12,1,7,1,11]]}
+      ],
+      "decorations": {
+        "original": [
+          [1,7,12,"compact-diff-delete"]
+        ],
+        "modified": [
+          [1,7,11,"compact-diff-insert"]
+        ]
+      }
+    }
+  ]
+}

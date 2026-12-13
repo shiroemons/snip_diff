@@ -1,0 +1,23 @@
+{
+  "description": "左右とも空",
+  "input": {
+    "original": [
+      ""
+    ],
+    "modified": [
+      ""
+    ]
+  },
+  "results": [
+    {
+      "options": {"ignoreTrimWhitespace":true,"extendToSubwords":false},
+      "hitTimeout": false,
+      "changes": []
+    },
+    {
+      "options": {"ignoreTrimWhitespace":false,"extendToSubwords":false},
+      "hitTimeout": false,
+      "changes": []
+    }
+  ]
+}

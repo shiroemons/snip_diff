@@ -1,0 +1,23 @@
+{
+  "description": "1 行どうしで同じ内容（行数が 1 以下で等しいときの早期の戻り）",
+  "input": {
+    "original": [
+      "only line"
+    ],
+    "modified": [
+      "only line"
+    ]
+  },
+  "results": [
+    {
+      "options": {"ignoreTrimWhitespace":true,"extendToSubwords":false},
+      "hitTimeout": false,
+      "changes": []
+    },
+    {
+      "options": {"ignoreTrimWhitespace":false,"extendToSubwords":false},
+      "hitTimeout": false,
+      "changes": []
+    }
+  ]
+}

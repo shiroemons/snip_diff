@@ -1,0 +1,35 @@
+{
+  "description": "結合文字（合成済みの文字との置換、濁点の結合文字）",
+  "input": {
+    "original": [
+      "cafe\u0301",
+      "が",
+      "か\u3099き",
+      "Ångström",
+      "n\u0303o"
+    ],
+    "modified": [
+      "café",
+      "か\u3099",
+      "がき",
+      "A\u030angstro\u0308m",
+      "ño"
+    ]
+  },
+  "results": [
+    {
+      "options": {"ignoreTrimWhitespace":true,"extendToSubwords":false},
+      "hitTimeout": false,
+      "changes": [
+        {"original":[1,6],"modified":[1,6],"innerChanges":[[1,4,2,2,1,4,1,5],[3,3,4,2,2,3,4,3],[4,7,5,3,4,8,5,2]]}
+      ]
+    },
+    {
+      "options": {"ignoreTrimWhitespace":false,"extendToSubwords":false},
+      "hitTimeout": false,
+      "changes": [
+        {"original":[1,6],"modified":[1,6],"innerChanges":[[1,4,2,2,1,4,1,5],[3,3,4,2,2,3,4,3],[4,7,5,3,4,8,5,2]]}
+      ]
+    }
+  ]
+}

@@ -1,0 +1,40 @@
+{
+  "description": "行の Myers で右が 5 行（奇数）",
+  "input": {
+    "generator": {
+      "original": {
+        "lines": 1695,
+        "template": "",
+        "replace": [
+          {
+            "every": 400,
+            "remainder": 3,
+            "template": "common {n}"
+          }
+        ]
+      },
+      "modified": {
+        "lines": 5,
+        "template": "common {n}"
+      }
+    }
+  },
+  "results": [
+    {
+      "options": {"ignoreTrimWhitespace":true,"extendToSubwords":false},
+      "hitTimeout": false,
+      "changes": [
+        {"original":[1,3],"modified":[1,3],"innerChanges":[[1,1,2,1,1,1,2,9]]},
+        {"original":[4,1696],"modified":[4,6],"innerChanges":[[4,1,1695,1,4,1,5,9]]}
+      ]
+    },
+    {
+      "options": {"ignoreTrimWhitespace":false,"extendToSubwords":false},
+      "hitTimeout": false,
+      "changes": [
+        {"original":[1,3],"modified":[1,3],"innerChanges":[[1,1,2,1,1,1,2,9]]},
+        {"original":[4,1696],"modified":[4,6],"innerChanges":[[4,1,1695,1,4,1,5,9]]}
+      ]
+    }
+  ]
+}

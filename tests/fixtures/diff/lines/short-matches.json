@@ -1,0 +1,31 @@
+{
+  "description": "長い変更の間の短い一致（removeShortMatches と removeVeryShortMatchingTextBetweenLongDiffs）",
+  "input": {
+    "original": [
+      "The quick brown fox jumps over the lazy dog and runs away quickly into the forest.",
+      "aaaa bb cccc dd eeee",
+      "shared prefix XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX ok XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX end"
+    ],
+    "modified": [
+      "A slow red cat walks under the busy dog and stays here slowly beside the lake.",
+      "aaaa xx cccc yy eeee",
+      "shared prefix YYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYY ok YYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYY end"
+    ]
+  },
+  "results": [
+    {
+      "options": {"ignoreTrimWhitespace":true,"extendToSubwords":false},
+      "hitTimeout": false,
+      "changes": [
+        {"original":[1,4],"modified":[1,4],"innerChanges":[[1,1,1,31,1,1,1,27],[1,36,1,40,1,32,1,36],[1,49,1,71,1,45,1,69],[1,76,1,82,1,74,1,78],[2,6,2,8,2,6,2,8],[2,14,2,16,2,14,2,16],[3,15,3,85,3,15,3,85],[3,89,3,135,3,89,3,135]]}
+      ]
+    },
+    {
+      "options": {"ignoreTrimWhitespace":false,"extendToSubwords":false},
+      "hitTimeout": false,
+      "changes": [
+        {"original":[1,4],"modified":[1,4],"innerChanges":[[1,1,1,31,1,1,1,27],[1,36,1,40,1,32,1,36],[1,49,1,71,1,45,1,69],[1,76,1,82,1,74,1,78],[2,6,2,8,2,6,2,8],[2,14,2,16,2,14,2,16],[3,15,3,85,3,15,3,85],[3,89,3,135,3,89,3,135]]}
+      ]
+    }
+  ]
+}

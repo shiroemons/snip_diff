@@ -1,0 +1,158 @@
+[package]
+name = "snipdiff-mac"
+description = "SnipDiff の macOS アプリ本体（純 AppKit）"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+version.workspace = true
+
+# .app の実行ファイル名（CFBundleExecutable）と同じにする。
+[[bin]]
+name = "SnipDiff"
+path = "src/main.rs"
+
+[features]
+# シナリオテストと計測のための台本実行機能。製品ビルドには入れない（設計書 15 章）。
+e2e-driver = [
+    "objc2-foundation/NSProcessInfo",
+    "objc2-app-kit/NSBitmapImageRep",
+    "objc2-app-kit/NSColorSpace",
+    "objc2-app-kit/NSImageRep",
+]
+
+[dependencies]
+snipdiff-core = { path = "../snipdiff-core" }
+objc2 = "0.6.5"
+# NSColor の dynamicProvider など、ブロックを渡す API に使う（objc2 と同じ作者・同じライセンス）。
+block2 = "0.6.2"
+# ワーカーの結果をメインキューで受け取る（設計書 6 章の 1。objc2 と同じ作者・同じライセンス）。
+dispatch2 = "0.3.1"
+
+# 既定では全クラスの feature が有効になり、ビルドが遅くなる。使うクラスだけに絞る。
+[dependencies.objc2-foundation]
+version = "0.3.2"
+default-features = false
+features = [
+    "std",
+    "block2",
+    "NSArray",
+    "NSAttributedString",
+    "NSBundle",
+    "NSData",
+    "NSDate",
+    "NSDictionary",
+    "NSEnumerator",
+    "NSGeometry",
+    "NSNotification",
+    "NSObjCRuntime",
+    "NSObject",
+    "NSOperation",
+    "NSRange",
+    "NSRunLoop",
+    "NSString",
+    "NSUndoManager",
+    "NSUserDefaults",
+    "NSValue",
+]
+
+[dependencies.objc2-app-kit]
+version = "0.3.2"
+default-features = false
+features = [
+    "std",
+    "objc2-core-foundation",
+    "block2",
+    # 変更箇所の移動の読み上げ（NSAccessibilityAnnouncementRequestedNotification）。
+    "NSAccessibility",
+    "NSAccessibilityConstants",
+    # 設定ウィンドウの部品の読み上げの名前（setAccessibilityLabel:）。
+    "NSAccessibilityProtocols",
+    # 大きな文字列を貼り付ける前の確認（設計書 6 章の 5）。
+    "NSAlert",
+    "NSAppearance",
+    "NSApplication",
+    "NSAttributedString",
+    "NSBezierPath",
+    # ステータスバーの上の区切り線。
+    "NSBox",
+    # 入力ペインの上のバーとツールバーのボタン（設計書 9 章）。
+    "NSButton",
+    "NSButtonCell",
+    # メニューの項目の印（setState と NSControlStateValueOn）。
+    "NSCell",
+    "NSClipView",
+    "NSColor",
+    "NSColorList",
+    "NSControl",
+    # 入力ペインのドロップを文字列だけにする（dragOperationForDraggingInfo:type:。設計書 6 章）。
+    "NSDragging",
+    # メニューの修飾キー（⌃⌘V の NSEventModifierFlags）。
+    "NSEvent",
+    "NSFont",
+    "NSFontDescriptor",
+    "NSGraphics",
+    "NSGraphicsContext",
+    # 設定ウィンドウのフォーム（設計書 9 章）。fittingSize は NSLayoutConstraint の機能で宣言されている。
+    "NSGridView",
+    "NSLayoutConstraint",
+    # ボタンの SF Symbols。
+    "NSImage",
+    "NSLayoutManager",
+    "NSMenu",
+    "NSMenuItem",
+    # ポップアップの選択肢（NSPopUpButtonCell の親クラス）。
+    "NSMenuItemCell",
+    # 文字の説明の浮き窓（非アクティブのパネル。設計書 8 章）。
+    "NSPanel",
+    "NSParagraphStyle",
+    "NSPasteboard",
+    # 改行コード・言語・テーマを選ぶポップアップ。
+    "NSPopUpButton",
+    "NSPopUpButtonCell",
+    # ステータスバーの「差分を更新中…」のインジケータ。
+    "NSProgressIndicator",
+    "NSResponder",
+    "NSRunningApplication",
+    # 行番号のガター（設計書 5 章）。
+    "NSRulerView",
+    # 文字の説明の浮き窓を、画面の見える範囲に収める。
+    "NSScreen",
+    "NSScrollView",
+    # 差分パネルのヘッダーの Unified / Side by Side の切り替え（設計書 9 章）。
+    "NSSegmentedCell",
+    "NSSegmentedControl",
+    "NSSplitView",
+    # 行番号を描く（drawAtPoint:withAttributes:）。
+    "NSStringDrawing",
+    "NSText",
+    "NSTextContainer",
+    # バーの見出しとステータスバーの文字。
+    "NSTextField",
+    # 設定ウィンドウのツールバー式のタブ（設計書 9 章）。
+    "NSTabView",
+    "NSTabViewController",
+    "NSTabViewItem",
+    # 編集メニューの検索（find bar の操作の種類）。
+    "NSTextFinder",
+    "NSTextInputClient",
+    # 全文を置き換える前に、変換中の文字をインプットメソッドに確定させる（discardMarkedText）。
+    "NSTextInputContext",
+    "NSTextLayoutManager",
+    "NSTextStorage",
+    "NSTextView",
+    "NSToolbar",
+    "NSToolbarItem",
+    # overview ruler のつまみの上にポインタがあるか（ホバーの色）。
+    "NSTrackingArea",
+    "NSUserInterfaceValidation",
+    "NSView",
+    "NSViewController",
+    "NSWindow",
+    # 画面読み上げの使用中は、幅による Unified への自動切替をしない（Monaco と同じ）。NSWorkspace の
+    # isVoiceOverEnabled は NSAccessibility の機能で宣言されている。
+    "NSWorkspace",
+]
+
+[lints]
+workspace = true

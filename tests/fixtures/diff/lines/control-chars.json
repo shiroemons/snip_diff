@@ -1,0 +1,33 @@
+{
+  "description": "制御文字（タブ・NUL・DEL・行の中の CR と LF）を含む行",
+  "input": {
+    "original": [
+      "tab\there",
+      "nul\u0000x",
+      "del\u007fy",
+      "cr\rinside"
+    ],
+    "modified": [
+      "tab here",
+      "nul\u0001x",
+      "del y",
+      "cr\ninside"
+    ]
+  },
+  "results": [
+    {
+      "options": {"ignoreTrimWhitespace":true,"extendToSubwords":false},
+      "hitTimeout": false,
+      "changes": [
+        {"original":[1,5],"modified":[1,5],"innerChanges":[[1,4,1,5,1,4,1,5],[2,4,2,5,2,4,2,5],[3,4,3,5,3,4,3,5],[4,3,4,4,4,3,4,4]]}
+      ]
+    },
+    {
+      "options": {"ignoreTrimWhitespace":false,"extendToSubwords":false},
+      "hitTimeout": false,
+      "changes": [
+        {"original":[1,5],"modified":[1,5],"innerChanges":[[1,4,1,5,1,4,1,5],[2,4,2,5,2,4,2,5],[3,4,3,5,3,4,3,5],[4,3,4,4,4,3,4,4]]}
+      ]
+    }
+  ]
+}

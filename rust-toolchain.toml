@@ -1,0 +1,8 @@
+# 開発と CI で同じ版の rustc・rustfmt・clippy を使い、lint と整形の結果を揃える。
+# 上げるときは rust-version（Cargo.toml）も合わせて見直す。
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
+# universal（arm64 と x86_64）のバイナリを作るため、両方のターゲットを入れる。
+targets = ["aarch64-apple-darwin", "x86_64-apple-darwin"]
+profile = "minimal"

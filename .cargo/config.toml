@@ -1,0 +1,3 @@
+[env]
+# 対応する最も古い macOS。両方のスライスの最小 OS は CI が vtool -show-build で検査する。
+MACOSX_DEPLOYMENT_TARGET = "13.0"

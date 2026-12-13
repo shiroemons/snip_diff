@@ -1,0 +1,42 @@
+{
+  "description": "末尾の改行を消す",
+  "input": {
+    "original": [
+      "a",
+      "b",
+      ""
+    ],
+    "modified": [
+      "a",
+      "b"
+    ]
+  },
+  "results": [
+    {
+      "options": {"ignoreTrimWhitespace":true},
+      "hitTimeout": false,
+      "changes": [
+        {"original":[3,4],"modified":[3,3],"innerChanges":[[2,2,3,1,2,2,2,2]]}
+      ],
+      "decorations": {
+        "original": [
+          [3,1,1,"compact-diff-empty-line-delete"]
+        ],
+        "modified": []
+      }
+    },
+    {
+      "options": {"ignoreTrimWhitespace":false},
+      "hitTimeout": false,
+      "changes": [
+        {"original":[3,4],"modified":[3,3],"innerChanges":[[2,2,3,1,2,2,2,2]]}
+      ],
+      "decorations": {
+        "original": [
+          [3,1,1,"compact-diff-empty-line-delete"]
+        ],
+        "modified": []
+      }
+    }
+  ]
+}

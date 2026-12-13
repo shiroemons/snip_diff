@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  @名前@ の部分は scripts/build-app.sh が置き換える。値の出どころは scripts/config.sh の 1 か所
+  （版番号・最小 OS）と、環境変数（SUFeedURL・SUPublicEDKey）。
+-->
+<plist version="1.0">
+<dict>
+    <!--
+      画面の文言は日本語だけなので、開発言語と扱う言語を日本語にする。.lproj がないアプリは、ここで
+      宣言しないと AppKit の文言（右クリックのメニュー・検索バー・編集メニューに足される項目）と
+      Sparkle の画面が英語になる。
+    -->
+    <key>CFBundleDevelopmentRegion</key>
+    <string>ja</string>
+    <key>CFBundleLocalizations</key>
+    <array>
+        <string>ja</string>
+    </array>
+    <key>CFBundleExecutable</key>
+    <string>SnipDiff</string>
+    <key>CFBundleIconFile</key>
+    <string>icon</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.snipdiff.app</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>SnipDiff</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>@SHORT_VERSION@</string>
+    <key>CFBundleVersion</key>
+    <string>@BUNDLE_VERSION@</string>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.developer-tools</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>@MIN_MACOS@</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <!-- SnipDiff について（標準の About パネル）に出す。LICENSE の著作権表示と同じ。 -->
+    <key>NSHumanReadableCopyright</key>
+    <string>Copyright © 2025 shiroemons</string>
+    <key>NSPrincipalClass</key>
+    <string>NSApplication</string>
+    <key>SUFeedURL</key>
+    <string>@FEED_URL@</string>
+    <key>SUPublicEDKey</key>
+    <string>@PUBLIC_ED_KEY@</string>
+    <key>SUEnableAutomaticChecks</key>
+    <true/>
+    <key>SUScheduledCheckInterval</key>
+    <integer>43200</integer>
+    <key>SUAllowsAutomaticUpdates</key>
+    <false/>
+    <key>SUVerifyUpdateBeforeExtraction</key>
+    <true/>
+</dict>
+</plist>

@@ -1,0 +1,66 @@
+{
+  "description": "実際のコードに近い複数のハンク",
+  "input": {
+    "original": [
+      "import { foo } from './foo';",
+      "",
+      "export function add(a, b) {",
+      "  return a + b;",
+      "}",
+      "",
+      "export function sub(a, b) {",
+      "  return a - b;",
+      "}",
+      "",
+      "const table = {",
+      "  one: 1,",
+      "  two: 2,",
+      "};",
+      "",
+      "console.log(add(1, 2));"
+    ],
+    "modified": [
+      "import { foo, bar } from './foo';",
+      "",
+      "export function add(a, b, c = 0) {",
+      "  return a + b + c;",
+      "}",
+      "",
+      "export function mul(a, b) {",
+      "  return a * b;",
+      "}",
+      "",
+      "const table = {",
+      "  one: 1,",
+      "  three: 3,",
+      "  two: 2,",
+      "};",
+      "",
+      "console.log(add(1, 2), mul(3, 4));"
+    ]
+  },
+  "results": [
+    {
+      "options": {"ignoreTrimWhitespace":true,"extendToSubwords":false},
+      "hitTimeout": false,
+      "changes": [
+        {"original":[1,2],"modified":[1,2],"innerChanges":[[1,13,1,13,1,13,1,18]]},
+        {"original":[3,5],"modified":[3,5],"innerChanges":[[3,25,3,25,3,25,3,32],[4,15,4,15,4,15,4,19]]},
+        {"original":[7,9],"modified":[7,9],"innerChanges":[[7,17,7,20,7,17,7,20],[8,12,8,13,8,12,8,13]]},
+        {"original":[13,13],"modified":[13,14],"innerChanges":[[13,1,13,1,13,3,14,1]]},
+        {"original":[16,17],"modified":[17,18],"innerChanges":[[16,22,16,22,17,22,17,33]]}
+      ]
+    },
+    {
+      "options": {"ignoreTrimWhitespace":false,"extendToSubwords":false},
+      "hitTimeout": false,
+      "changes": [
+        {"original":[1,2],"modified":[1,2],"innerChanges":[[1,13,1,13,1,13,1,18]]},
+        {"original":[3,5],"modified":[3,5],"innerChanges":[[3,25,3,25,3,25,3,32],[4,15,4,15,4,15,4,19]]},
+        {"original":[7,9],"modified":[7,9],"innerChanges":[[7,17,7,20,7,17,7,20],[8,12,8,13,8,12,8,13]]},
+        {"original":[13,13],"modified":[13,14],"innerChanges":[[13,1,13,1,13,1,14,1]]},
+        {"original":[16,17],"modified":[17,18],"innerChanges":[[16,22,16,22,17,22,17,33]]}
+      ]
+    }
+  ]
+}

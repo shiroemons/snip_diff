@@ -1,0 +1,625 @@
+kind	file	name
+unit	app/main/autoUpdater.test.ts	Auto Updater Periodic Check > Timer Management > should use fake timers
+unit	app/main/autoUpdater.test.ts	Auto Updater Periodic Check > Timer Management > should stop interval when cleared
+unit	app/main/autoUpdater.test.ts	Auto Updater Periodic Check > Periodic Check Logic > should execute callback after 12 hours
+unit	app/main/autoUpdater.test.ts	Auto Updater Periodic Check > Periodic Check Logic > should handle multiple intervals correctly
+unit	app/main/autoUpdater.test.ts	Auto Updater Periodic Check > startPeriodicUpdateCheck behavior > should restart interval when called multiple times
+unit	app/main/autoUpdater.test.ts	Auto Updater Periodic Check > stopPeriodicUpdateCheck behavior > should stop the interval and prevent further callbacks
+unit	app/main/autoUpdater.test.ts	Auto Updater Periodic Check > stopPeriodicUpdateCheck behavior > should be safe to call multiple times
+unit	app/renderer/App.test.tsx	App > Rendering > should render main components
+unit	app/renderer/App.test.tsx	App > Rendering > should initialize session on mount
+unit	app/renderer/App.test.tsx	App > Theme management > should apply dark theme by default in auto mode
+unit	app/renderer/App.test.tsx	App > Theme management > should apply light theme when system uses light colors
+unit	app/renderer/App.test.tsx	App > Theme management > should apply explicit theme when set
+unit	app/renderer/App.test.tsx	App > Theme management > should handle theme changes
+unit	app/renderer/App.test.tsx	App > Theme management > should handle missing Electron API gracefully
+unit	app/renderer/App.test.tsx	App > Theme management > should apply explicit theme in browser mode when theme is not auto
+unit	app/renderer/App.test.tsx	App > Theme management > should handle theme.get error during initial load
+unit	app/renderer/App.test.tsx	App > Theme management > should handle theme.get error gracefully when switching to auto mode
+unit	app/renderer/App.test.tsx	App > Header integration > should call handleSwap when Header swap button is clicked
+unit	app/renderer/App.test.tsx	App > Header integration > should call handleClear when Header clear button is clicked
+unit	app/renderer/App.test.tsx	App > Menu events > should handle settings.onOpen event
+unit	app/renderer/App.test.tsx	App > Menu events > should handle view.onModeChange event for unified mode
+unit	app/renderer/App.test.tsx	App > Menu events > should handle view.onModeChange event for side-by-side mode
+unit	app/renderer/App.test.tsx	App > Menu events > should handle view.onToggleCompact event
+unit	app/renderer/App.test.tsx	App > Keyboard shortcuts > should switch to unified mode on Cmd+1
+unit	app/renderer/App.test.tsx	App > Keyboard shortcuts > should switch to side-by-side mode on Cmd+2
+unit	app/renderer/App.test.tsx	App > Keyboard shortcuts > should toggle compact mode on Cmd+3
+unit	app/renderer/App.test.tsx	App > Keyboard shortcuts > should clear buffers on Cmd+k
+unit	app/renderer/App.test.tsx	App > Keyboard shortcuts > should swap buffers on Cmd+Shift+K
+unit	app/renderer/App.test.tsx	App > Keyboard shortcuts > should not trigger shortcuts without Cmd key
+unit	app/renderer/App.test.tsx	App > Security: Drag and Drop prevention > should prevent dragover default behavior
+unit	app/renderer/App.test.tsx	App > Security: Drag and Drop prevention > should prevent drop default behavior
+unit	app/renderer/App.test.tsx	App > Security: Drag and Drop prevention > should clean up event listeners on unmount
+unit	app/renderer/App.test.tsx	App > Error handling > should handle window.isMaximized error gracefully
+unit	app/renderer/App.test.tsx	App > Error handling > should handle theme.get error gracefully
+unit	app/renderer/App.test.tsx	App > Cleanup - window.electron listeners > should remove theme listener on unmount
+unit	app/renderer/App.test.tsx	App > Cleanup - window.electron listeners > should remove settings and view listeners on unmount
+unit	app/renderer/App.test.tsx	App > Cleanup - window.electron listeners > should remove window maximized listener on unmount
+unit	app/renderer/App.test.tsx	App > Cleanup - window.electron listeners > should handle window maximized state changes
+unit	app/renderer/App.test.tsx	App > Menu event handling > should handle settings modal open from menu
+unit	app/renderer/App.test.tsx	App > Menu event handling > should handle view mode change from menu
+unit	app/renderer/App.test.tsx	App > Menu event handling > should handle compact mode toggle from menu
+unit	app/renderer/components/Footer.test.tsx	Footer > Rendering > should return null when no active session
+unit	app/renderer/components/Footer.test.tsx	Footer > Rendering > should render stats when available
+unit	app/renderer/components/Footer.test.tsx	Footer > Rendering > should not render stats when not available
+unit	app/renderer/components/Footer.test.tsx	Footer > Rendering > should render all control selects
+unit	app/renderer/components/Footer.test.tsx	Footer > Font size selection > should display current font size
+unit	app/renderer/components/Footer.test.tsx	Footer > Font size selection > should change font size when selected
+unit	app/renderer/components/Footer.test.tsx	Footer > Font size selection > should support maximum font size of 36
+unit	app/renderer/components/Footer.test.tsx	Footer > Indent selection > should display spaces when insertSpaces is true
+unit	app/renderer/components/Footer.test.tsx	Footer > Indent selection > should display tabs when insertSpaces is false
+unit	app/renderer/components/Footer.test.tsx	Footer > Indent selection > should change to spaces when selected
+unit	app/renderer/components/Footer.test.tsx	Footer > Indent selection > should change to tabs when selected
+unit	app/renderer/components/Footer.test.tsx	Footer > Indent size selection > should display current indent size
+unit	app/renderer/components/Footer.test.tsx	Footer > Indent size selection > should change indent size when selected
+unit	app/renderer/components/Footer.test.tsx	Footer > EOL selection > should display current left EOL
+unit	app/renderer/components/Footer.test.tsx	Footer > EOL selection > should display current right EOL
+unit	app/renderer/components/Footer.test.tsx	Footer > EOL selection > should change left EOL when selected
+unit	app/renderer/components/Footer.test.tsx	Footer > EOL selection > should change right EOL when selected
+unit	app/renderer/components/Footer.test.tsx	Footer > Language selection > should display current language
+unit	app/renderer/components/Footer.test.tsx	Footer > Language selection > should default to plaintext
+unit	app/renderer/components/Footer.test.tsx	Footer > Language selection > should change language when selected
+unit	app/renderer/components/Footer.test.tsx	Footer > Language selection > should have all supported languages
+unit	app/renderer/components/Footer.test.tsx	Footer > Render whitespace selection > should display current renderWhitespace value
+unit	app/renderer/components/Footer.test.tsx	Footer > Render whitespace selection > should default to all
+unit	app/renderer/components/Footer.test.tsx	Footer > Render whitespace selection > should change renderWhitespace when selected
+unit	app/renderer/components/Footer.test.tsx	Footer > Render whitespace selection > should support all renderWhitespace options
+unit	app/renderer/components/Footer.test.tsx	Footer > Stats display > should show correct stat classes
+unit	app/renderer/components/Footer.test.tsx	Footer > Stats display > should display zero stats correctly
+unit	app/renderer/components/Footer.test.tsx	Footer > Development mode indicator > should not display DEV indicator in test environment
+unit	app/renderer/components/Header.test.tsx	Header > Rendering > should render app title
+unit	app/renderer/components/Header.test.tsx	Header > Rendering > should render version with "v" prefix
+unit	app/renderer/components/Header.test.tsx	Header > Rendering > should render all control buttons
+unit	app/renderer/components/Header.test.tsx	Header > Option toggles > should toggle ignoreWhitespace option
+unit	app/renderer/components/Header.test.tsx	Header > Option toggles > should toggle wordWrap option
+unit	app/renderer/components/Header.test.tsx	Header > Option toggles > should toggle normalizeEOL option when button exists
+unit	app/renderer/components/Header.test.tsx	Header > Option toggles > should add active class when ignoreWhitespace is enabled
+unit	app/renderer/components/Header.test.tsx	Header > Option toggles > should add active class when wordWrap is enabled
+unit	app/renderer/components/Header.test.tsx	Header > Option toggles > should not have active class when options are disabled
+unit	app/renderer/components/Header.test.tsx	Header > Action buttons > should call onSwap when swap button is clicked
+unit	app/renderer/components/Header.test.tsx	Header > Action buttons > should call onClear when clear button is clicked
+unit	app/renderer/components/Header.test.tsx	Header > Theme menu > should display theme toggle button
+unit	app/renderer/components/Header.test.tsx	Header > Theme menu > should open theme menu when clicking toggle button
+unit	app/renderer/components/Header.test.tsx	Header > Theme menu > should change theme when selecting from menu
+unit	app/renderer/components/Header.test.tsx	Header > Theme menu > should close menu after selecting theme
+unit	app/renderer/components/Header.test.tsx	Header > No active session > should render when no active session exists
+unit	app/renderer/components/Header.test.tsx	Header > No active session > should not toggle options when no active session exists
+unit	app/renderer/components/Header.test.tsx	Header > No active session > should not have active class on buttons when no session
+unit	app/renderer/components/Header.test.tsx	Header > Error handling > should handle theme.get error gracefully
+unit	app/renderer/components/Header.test.tsx	Header > Theme icon edge cases > should show correct icon for light theme
+unit	app/renderer/components/Header.test.tsx	Header > Theme icon edge cases > should show correct icon for dark theme
+unit	app/renderer/components/Header.test.tsx	Header > Theme icon edge cases > should show correct icon for auto theme based on system theme
+unit	app/renderer/components/Header.test.tsx	Header > Theme icon edge cases > should handle invalid theme value gracefully
+unit	app/renderer/components/Header.test.tsx	Header > System theme changes > should update system theme when electron theme changes
+unit	app/renderer/components/Header.test.tsx	Header > System theme changes > should remove theme listener on unmount
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Rendering > should not render when modal is closed
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Rendering > should render when modal is open
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Rendering > should display category navigation
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Font size selection > should display current font size
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Font size selection > should support maximum font size of 36
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Font size selection > should have all font size options from 10 to 36
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Theme selection > should display current theme
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Theme selection > should change theme when selected
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Modal actions > should close modal when cancel button is clicked
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Modal actions > should save settings when save button is clicked
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Modal actions > should close modal on Escape key
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > View mode selection > should change view mode
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Language selection > should change default language
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Language selection > should save language setting and update store
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Description texts > should display theme description
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Description texts > should display font size description
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Description texts > should display view mode description
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Description texts > should display compact mode description
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Description texts > should display indent method description
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Description texts > should display indent size description
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Description texts > should display EOL description
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Description texts > should display language mode description
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Compact mode toggle > should toggle compact mode checkbox
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Compact mode toggle > should save compact mode setting
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Indent settings > should change indent method from space to tab
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Indent settings > should save indent method setting
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Indent settings > should change tab size
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Indent settings > should save tab size setting
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > EOL settings > should change EOL setting
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > EOL settings > should save EOL setting
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > EOL settings > should save EOL setting and update store
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Reset button > should render reset button
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Reset button > should show confirmation dialog when reset button is clicked
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Reset button > should not reset settings when user cancels confirmation
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Reset button > should reset all settings to defaults when user confirms
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Reset button > should require save button click to persist reset changes
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Reset button > should discard reset changes when cancel button is clicked
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Update check functionality > should display checking message when checking for updates
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Update check functionality > should display last update check time from localStorage
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Update check functionality > should update last check time after checking for updates
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Update check functionality > should display error message when update check fails
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Update check functionality > should clear success message after 3 seconds
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Update check functionality > should clear error message after 3 seconds
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Category navigation > should display general category by default
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Category navigation > should switch to defaults category when clicked
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Category navigation > should display developer category in development mode
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Category navigation > should switch to developer category when clicked
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Category navigation > should navigate categories with arrow keys
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Category navigation > should wrap around when navigating with arrow keys
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Accent Color > should display accent color select
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Accent Color > should have blue and green options
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Accent Color > should change accent color immediately on selection (preview)
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Accent Color > should revert to initial accent color on cancel
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Accent Color > should include accent color in saved settings
+unit	app/renderer/components/SettingsModal.test.tsx	SettingsModal > Accent Color > should reset accent color to default (blue) on reset
+unit	app/renderer/components/UpdateNotification.test.tsx	UpdateNotification > 初期状態 > hidden状態では何も表示されない
+unit	app/renderer/components/UpdateNotification.test.tsx	UpdateNotification > 初期状態 > electron APIが利用できない場合は何も表示されない
+unit	app/renderer/components/UpdateNotification.test.tsx	UpdateNotification > 初期状態 > useEffect内でイベントリスナーを登録する
+unit	app/renderer/components/UpdateNotification.test.tsx	UpdateNotification > 初期状態 > アンマウント時にリスナーをクリーンアップする
+unit	app/renderer/components/UpdateNotification.test.tsx	UpdateNotification > 更新が利用可能な状態 (available) > 更新利用可能メッセージとダウンロードボタンを表示する
+unit	app/renderer/components/UpdateNotification.test.tsx	UpdateNotification > 更新が利用可能な状態 (available) > ダウンロードボタンをクリックするとdownloadUpdate APIを呼び出す
+unit	app/renderer/components/UpdateNotification.test.tsx	UpdateNotification > 更新が利用可能な状態 (available) > downloadUpdateがエラーをスローしてもクラッシュしない
+unit	app/renderer/components/UpdateNotification.test.tsx	UpdateNotification > 更新が利用可能な状態 (available) > 閉じるボタンをクリックすると非表示になる
+unit	app/renderer/components/UpdateNotification.test.tsx	UpdateNotification > ダウンロード中の状態 (downloading) > ダウンロード進捗のプログレスバーを表示する
+unit	app/renderer/components/UpdateNotification.test.tsx	UpdateNotification > ダウンロード中の状態 (downloading) > downloading状態からさらにダウンロード進捗が更新される
+unit	app/renderer/components/UpdateNotification.test.tsx	UpdateNotification > ダウンロード中の状態 (downloading) > available以外の状態でdownloadProgressが来ても無視される
+unit	app/renderer/components/UpdateNotification.test.tsx	UpdateNotification > 更新準備完了の状態 (ready) > インストールボタンを表示する
+unit	app/renderer/components/UpdateNotification.test.tsx	UpdateNotification > 更新準備完了の状態 (ready) > インストールボタンをクリックするとinstallUpdate APIを呼び出す
+unit	app/renderer/components/UpdateNotification.test.tsx	UpdateNotification > 更新準備完了の状態 (ready) > installUpdateがエラーをスローしてもクラッシュしない
+unit	app/renderer/components/UpdateNotification.test.tsx	UpdateNotification > 更新準備完了の状態 (ready) > 「後で」ボタンをクリックすると非表示になる
+unit	app/renderer/components/UpdateNotification.test.tsx	UpdateNotification > エラー状態 (error) > エラーメッセージを表示する
+unit	app/renderer/features/diff/components/ComparisonPanel.test.tsx	ComparisonPanel > should render the component with header title
+unit	app/renderer/features/diff/components/ComparisonPanel.test.tsx	ComparisonPanel > should render DiffEditor component
+unit	app/renderer/features/diff/components/ComparisonPanel.test.tsx	ComparisonPanel > should call onDiffEditorMount when editor is mounted
+unit	app/renderer/features/diff/components/ComparisonPanel.test.tsx	ComparisonPanel > should render view mode toggle buttons
+unit	app/renderer/features/diff/components/ComparisonPanel.test.tsx	ComparisonPanel > should render Compact mode checkbox
+unit	app/renderer/features/diff/components/ComparisonPanel.test.tsx	ComparisonPanel > should call updateOptions when Unified button is clicked
+unit	app/renderer/features/diff/components/ComparisonPanel.test.tsx	ComparisonPanel > should call updateOptions when Side by Side button is clicked
+unit	app/renderer/features/diff/components/ComparisonPanel.test.tsx	ComparisonPanel > should call updateOptions when Compact mode checkbox is toggled
+unit	app/renderer/features/diff/components/ComparisonPanel.test.tsx	ComparisonPanel > should call onToggleMinimize when minimize button is clicked
+unit	app/renderer/features/diff/components/ComparisonPanel.test.tsx	ComparisonPanel > should call onToggleFullscreen when fullscreen button is clicked
+unit	app/renderer/features/diff/components/ComparisonPanel.test.tsx	ComparisonPanel > should show restore title when panel is minimized
+unit	app/renderer/features/diff/components/ComparisonPanel.test.tsx	ComparisonPanel > should show restore size title when panel is fullscreen
+unit	app/renderer/features/diff/components/ComparisonPanel.test.tsx	ComparisonPanel > should hide DiffEditor when panel is minimized
+unit	app/renderer/features/diff/components/ComparisonPanel.test.tsx	ComparisonPanel > should render resize handle when not fullscreen and not minimized
+unit	app/renderer/features/diff/components/ComparisonPanel.test.tsx	ComparisonPanel > should not render resize handle when fullscreen
+unit	app/renderer/features/diff/components/ComparisonPanel.test.tsx	ComparisonPanel > should not render resize handle when minimized
+unit	app/renderer/features/diff/components/ComparisonPanel.test.tsx	ComparisonPanel > should call onResizeMouseDown when resize handle is clicked
+unit	app/renderer/features/diff/components/ComparisonPanel.test.tsx	ComparisonPanel > should apply fullscreen class when isFullscreen is true
+unit	app/renderer/features/diff/components/ComparisonPanel.test.tsx	ComparisonPanel > should apply minimized class when isMinimized is true
+unit	app/renderer/features/diff/components/ComparisonPanel.test.tsx	ComparisonPanel > should apply resizing class when isResizing is true
+unit	app/renderer/features/diff/components/ComparisonPanel.test.tsx	ComparisonPanel > should apply maximized class when isWindowMaximized is true
+unit	app/renderer/features/diff/components/ComparisonPanel.test.tsx	ComparisonPanel > should apply panel height style
+unit	app/renderer/features/diff/components/ComparisonPanel.test.tsx	ComparisonPanel > should apply 100% height when fullscreen
+unit	app/renderer/features/diff/components/ComparisonPanel.test.tsx	ComparisonPanel > should apply 40px height when minimized
+unit	app/renderer/features/diff/components/ComparisonPanel.test.tsx	ComparisonPanel > should pass diff options to DiffEditor
+unit	app/renderer/features/diff/components/ComparisonPanel.test.tsx	ComparisonPanel > should enable hideUnchangedRegions when compactMode is true
+unit	app/renderer/features/diff/components/ComparisonPanel.test.tsx	ComparisonPanel > should enable hideUnchangedRegions when hideUnchangedRegions prop is true
+unit	app/renderer/features/diff/components/ComparisonPanel.test.tsx	ComparisonPanel > should add compact-mode class to content when compactMode is true
+unit	app/renderer/features/diff/components/ComparisonPanel.test.tsx	ComparisonPanel > should mark active button for current view mode
+unit	app/renderer/features/diff/components/InputEditorPanel.test.tsx	InputEditorPanel > should render the component with Before and After labels
+unit	app/renderer/features/diff/components/InputEditorPanel.test.tsx	InputEditorPanel > should render two Monaco editors
+unit	app/renderer/features/diff/components/InputEditorPanel.test.tsx	InputEditorPanel > should call onLeftEditorMount when left editor is mounted
+unit	app/renderer/features/diff/components/InputEditorPanel.test.tsx	InputEditorPanel > should call onRightEditorMount when right editor is mounted
+unit	app/renderer/features/diff/components/InputEditorPanel.test.tsx	InputEditorPanel > should call onPasteLeft when left paste button is clicked
+unit	app/renderer/features/diff/components/InputEditorPanel.test.tsx	InputEditorPanel > should call onPasteRight when right paste button is clicked
+unit	app/renderer/features/diff/components/InputEditorPanel.test.tsx	InputEditorPanel > should call onClearLeft when left clear button is clicked
+unit	app/renderer/features/diff/components/InputEditorPanel.test.tsx	InputEditorPanel > should call onClearRight when right clear button is clicked
+unit	app/renderer/features/diff/components/InputEditorPanel.test.tsx	InputEditorPanel > should apply light theme to editors
+unit	app/renderer/features/diff/components/InputEditorPanel.test.tsx	InputEditorPanel > should apply dark theme to editors
+unit	app/renderer/features/diff/components/InputEditorPanel.test.tsx	InputEditorPanel > should apply resizing class when isResizing is true
+unit	app/renderer/features/diff/components/InputEditorPanel.test.tsx	InputEditorPanel > should not apply resizing class when isResizing is false
+unit	app/renderer/features/diff/components/InputEditorPanel.test.tsx	InputEditorPanel > should apply custom height style
+unit	app/renderer/features/diff/DiffEditor.test.tsx	DiffEditor > rendering > should render without crashing
+unit	app/renderer/features/diff/DiffEditor.test.tsx	DiffEditor > rendering > should show no session message when activeSession is null
+unit	app/renderer/features/diff/DiffEditor.test.tsx	DiffEditor > rendering > should apply light theme correctly
+unit	app/renderer/features/diff/DiffEditor.test.tsx	DiffEditor > rendering > should apply dark theme correctly
+unit	app/renderer/features/diff/DiffEditor.test.tsx	DiffEditor > rendering > should pass isMaximized prop to ComparisonPanel
+unit	app/renderer/features/diff/DiffEditor.test.tsx	DiffEditor > imperative methods via ref > should expose compare, swap, and clear methods
+unit	app/renderer/features/diff/DiffEditor.test.tsx	DiffEditor > imperative methods via ref > should call compare method successfully
+unit	app/renderer/features/diff/DiffEditor.test.tsx	DiffEditor > imperative methods via ref > should call swap method successfully
+unit	app/renderer/features/diff/DiffEditor.test.tsx	DiffEditor > imperative methods via ref > should call clear method and update stats
+unit	app/renderer/features/diff/DiffEditor.test.tsx	DiffEditor > theme changes > should update theme when prop changes
+unit	app/renderer/features/diff/DiffEditor.test.tsx	DiffEditor > theme changes > should use compact theme when compactMode is enabled
+unit	app/renderer/features/diff/DiffEditor.test.tsx	DiffEditor > options updates > should update editor options when activeSession options change
+unit	app/renderer/features/diff/DiffEditor.test.tsx	DiffEditor > options updates > should handle wordWrap option change
+unit	app/renderer/features/diff/DiffEditor.test.tsx	DiffEditor > options updates > should handle insertSpaces option change
+unit	app/renderer/features/diff/DiffEditor.test.tsx	DiffEditor > language support > should use plaintext as default language
+unit	app/renderer/features/diff/DiffEditor.test.tsx	DiffEditor > language support > should support different languages
+unit	app/renderer/features/diff/hooks/useCompactMode.test.ts	useCompactMode > 基本動作 > should register onDidUpdateDiff listener on mount
+unit	app/renderer/features/diff/hooks/useCompactMode.test.ts	useCompactMode > 基本動作 > should dispose listener on unmount
+unit	app/renderer/features/diff/hooks/useCompactMode.test.ts	useCompactMode > 基本動作 > should not throw when diffEditor is null
+unit	app/renderer/features/diff/hooks/useCompactMode.test.ts	useCompactMode > compactMode が false の時 > should clear decorations when compactMode is false
+unit	app/renderer/features/diff/hooks/useCompactMode.test.ts	useCompactMode > compactMode が false の時 > should not create decorations when compactMode is disabled
+unit	app/renderer/features/diff/hooks/useCompactMode.test.ts	useCompactMode > compactMode が true の時 > should create decorations when compactMode is enabled and lineChanges exist
+unit	app/renderer/features/diff/hooks/useCompactMode.test.ts	useCompactMode > compactMode が true の時 > should handle lineChanges with charChanges
+unit	app/renderer/features/diff/hooks/useCompactMode.test.ts	useCompactMode > compactMode が true の時 > should clear existing decorations before creating new ones
+unit	app/renderer/features/diff/hooks/useCompactMode.test.ts	useCompactMode > エッジケース > should handle null lineChanges
+unit	app/renderer/features/diff/hooks/useCompactMode.test.ts	useCompactMode > エッジケース > should handle empty lineChanges array
+unit	app/renderer/features/diff/hooks/useCompactMode.test.ts	useCompactMode > エッジケース > should handle null lineChange in array
+unit	app/renderer/features/diff/hooks/useCompactMode.test.ts	useCompactMode > エッジケース > should handle missing model
+unit	app/renderer/features/diff/hooks/useCompactMode.test.ts	useCompactMode > エッジケース > should handle line with maxColumn = 1 (empty line)
+unit	app/renderer/features/diff/hooks/useCompactMode.test.ts	useCompactMode > エッジケース > should skip lines with lineNumber <= 0
+unit	app/renderer/features/diff/hooks/useCompactMode.test.ts	useCompactMode > viewMode による動作の違い > should work with unified mode
+unit	app/renderer/features/diff/hooks/useCompactMode.test.ts	useCompactMode > viewMode による動作の違い > should work with side-by-side mode
+unit	app/renderer/features/diff/hooks/useCompactMode.test.ts	useCompactMode > 初期化シナリオ > should apply decorations when editor mounts with compactMode enabled from start
+unit	app/renderer/features/diff/hooks/useCompactMode.test.ts	useCompactMode > 初期化シナリオ > should not apply decorations when editor mounts with compactMode disabled
+unit	app/renderer/features/diff/hooks/usePanelResize.test.ts	usePanelResize > initialization > should initialize with default values
+unit	app/renderer/features/diff/hooks/usePanelResize.test.ts	usePanelResize > initialization > should initialize with custom initial height
+unit	app/renderer/features/diff/hooks/usePanelResize.test.ts	usePanelResize > toggleFullscreen > should toggle fullscreen state
+unit	app/renderer/features/diff/hooks/usePanelResize.test.ts	usePanelResize > toggleMinimize > should minimize panel and save current height
+unit	app/renderer/features/diff/hooks/usePanelResize.test.ts	usePanelResize > toggleMinimize > should restore panel to previous height when unminimizing
+unit	app/renderer/features/diff/hooks/usePanelResize.test.ts	usePanelResize > toggleMinimize > should remember height even after resizing before minimize
+unit	app/renderer/features/diff/hooks/usePanelResize.test.ts	usePanelResize > startResize > should set isResizing to true and add class to body
+unit	app/renderer/features/diff/hooks/usePanelResize.test.ts	usePanelResize > resize behavior > should update panel height when dragging
+unit	app/renderer/features/diff/hooks/usePanelResize.test.ts	usePanelResize > resize behavior > should clamp height to minimum value
+unit	app/renderer/features/diff/hooks/usePanelResize.test.ts	usePanelResize > resize behavior > should clamp height to maximum value (80% of window height by default)
+unit	app/renderer/features/diff/hooks/usePanelResize.test.ts	usePanelResize > resize behavior > should stop resizing on mouseup
+unit	app/renderer/features/diff/hooks/usePanelResize.test.ts	usePanelResize > resize behavior > should cancel previous animation frame on rapid mouse movements
+unit	app/renderer/features/diff/hooks/usePanelResize.test.ts	usePanelResize > custom options > should respect custom minHeight
+unit	app/renderer/features/diff/hooks/usePanelResize.test.ts	usePanelResize > custom options > should respect custom maxHeightRatio
+unit	app/renderer/features/diff/hooks/usePanelResize.test.ts	usePanelResize > custom options > should respect custom windowHeightOffset
+unit	app/renderer/features/diff/themes/compactThemes.test.ts	compactThemes > defineCompactThemes > should define compact-dark theme
+unit	app/renderer/features/diff/themes/compactThemes.test.ts	compactThemes > defineCompactThemes > should define compact-light theme
+unit	app/renderer/features/diff/themes/compactThemes.test.ts	compactThemes > defineCompactThemes > should call defineTheme twice (for both themes)
+unit	app/renderer/features/diff/themes/compactThemes.test.ts	compactThemes > defineCompactThemes > should set all diff backgrounds to transparent
+unit	app/renderer/features/diff/themes/compactThemes.test.ts	compactThemes > getThemeName > should return "compact-dark" when compactMode is true and theme is dark
+unit	app/renderer/features/diff/themes/compactThemes.test.ts	compactThemes > getThemeName > should return "compact-light" when compactMode is true and theme is light
+unit	app/renderer/features/diff/themes/compactThemes.test.ts	compactThemes > getThemeName > should return "vs-dark" when compactMode is false and theme is dark
+unit	app/renderer/features/diff/themes/compactThemes.test.ts	compactThemes > getThemeName > should return "vs" when compactMode is false and theme is light
+unit	app/renderer/features/diff/themes/compactThemes.test.ts	compactThemes > getThemeName > should handle all combinations correctly
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > キリル文字 > キリル文字の о (U+043E) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > キリル文字 > キリル文字の а (U+0430) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > キリル文字 > キリル文字の е (U+0435) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > キリル文字 > キリル文字の р (U+0440) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > キリル文字 > キリル文字の с (U+0441) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > キリル文字 > キリル文字の х (U+0445) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > キリル文字 > キリル文字の А (U+0410) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > キリル文字 > キリル文字の В (U+0412) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > キリル文字 > キリル文字の Е (U+0415) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > キリル文字 > キリル文字の О (U+041E) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > キリル文字 > キリル文字の Р (U+0420) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > キリル文字 > キリル文字の С (U+0421) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > キリル文字 > キリル文字の Х (U+0425) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > キリル文字 > キリル文字の ѕ (U+0455) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > キリル文字 > キリル文字の і (U+0456) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > キリル文字 > キリル文字の ј (U+0458) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > ギリシャ文字 > ギリシャ文字の α (U+03B1) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > ギリシャ文字 > ギリシャ文字の β (U+03B2) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > ギリシャ文字 > ギリシャ文字の ο (U+03BF) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > ギリシャ文字 > ギリシャ文字の ρ (U+03C1) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > ギリシャ文字 > ギリシャ文字の ι (U+03B9) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > ギリシャ文字 > ギリシャ文字の κ (U+03BA) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > ギリシャ文字 > ギリシャ文字の ν (U+03BD) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > ギリシャ文字 > ギリシャ文字の τ (U+03C4) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > ギリシャ文字 > ギリシャ文字の Α (U+0391) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > ギリシャ文字 > ギリシャ文字の Β (U+0392) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > ギリシャ文字 > ギリシャ文字の Ε (U+0395) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > ギリシャ文字 > ギリシャ文字の Ζ (U+0396) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > ギリシャ文字 > ギリシャ文字の Ι (U+0399) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > ギリシャ文字 > ギリシャ文字の Κ (U+039A) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > ギリシャ文字 > ギリシャ文字の Μ (U+039C) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > ギリシャ文字 > ギリシャ文字の Ν (U+039D) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > ギリシャ文字 > ギリシャ文字の Ο (U+039F) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > ギリシャ文字 > ギリシャ文字の Ρ (U+03A1) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > ギリシャ文字 > ギリシャ文字の Τ (U+03A4) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > ギリシャ文字 > ギリシャ文字の Υ (U+03A5) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > ギリシャ文字 > ギリシャ文字の Χ (U+03A7) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > 不可視文字 > ゼロ幅スペース (U+200B) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > 不可視文字 > ゼロ幅非結合子 (U+200C) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > 不可視文字 > ゼロ幅結合子 (U+200D) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > 不可視文字 > BOM (U+FEFF) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > 不可視文字 > ノーブレークスペース (U+00A0) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > 不可視文字 > モンゴル語母音区切り (U+180E) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > 不可視文字 > ワードジョイナー (U+2060) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > 不可視文字 > ソフトハイフン (U+00AD) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > 不可視文字 > Combining Grapheme Joiner (U+034F) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > 不可視文字 > ハングル初声フィラー (U+115F) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > 不可視文字 > ハングル中声フィラー (U+1160) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > 不可視文字 > クメール語固有母音Aq (U+17B4) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > 不可視文字 > クメール語固有母音Aa (U+17B5) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > 不可視文字 > En Quad (U+2000) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > 不可視文字 > Em Quad (U+2001) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > 不可視文字 > En Space (U+2002) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > 不可視文字 > 狭いノーブレークスペース (U+202F) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > 不可視文字 > 中程度の数学用空白 (U+205F) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > 制御文字 > NULL (U+0000) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > 制御文字 > BEL (U+0007) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > 制御文字 > バックスペース (U+0008) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > 制御文字 > ESC (U+001B) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > 制御文字 > LTR OVERRIDE (U+202D) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > 制御文字 > RTL OVERRIDE (U+202E) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > 制御文字 > LRM (U+200E) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > 制御文字 > RLM (U+200F) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > 制御文字 > LRE (U+202A) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > 制御文字 > RLE (U+202B) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > 制御文字 > PDF (U+202C) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > 紛らわしい文字 > 乗算記号 (U+00D7) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > 紛らわしい文字 > マイナス記号 (U+2212) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > 紛らわしい文字 > ラテン小文字合字 ff (U+FB00) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > 紛らわしい文字 > ラテン小文字合字 fi (U+FB01) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > 紛らわしい文字 > ラテン小文字合字 fl (U+FB02) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > 紛らわしい文字 > ラテン小文字合字 ffi (U+FB03) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > 紛らわしい文字 > ラテン小文字合字 ffl (U+FB04) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > 紛らわしい文字 > ラテン小文字合字 st (U+FB06) に対してツールチップを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > 通常の文字 > 通常のASCII文字に対してnullを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > 通常の文字 > 日本語文字に対してnullを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > エッジケース > 範囲外のポジションに対してnullを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > エッジケース > 空文字列に対してnullを返す
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > ツールチップの内容 > ツールチップにカテゴリラベルが含まれる
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > ツールチップの内容 > ツールチップに説明が含まれる
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > ツールチップの内容 > ツールチップにセキュリティリスクが含まれる
+unit	app/renderer/features/diff/unicode/unicodeHoverProvider.test.ts	unicodeHoverProvider > ツールチップの内容 > ツールチップに例が含まれる
+unit	app/renderer/features/diff/utils/diffUtils.test.ts	diffUtils > getTextFromModel > should return empty string when model is null
+unit	app/renderer/features/diff/utils/diffUtils.test.ts	diffUtils > getTextFromModel > should return empty string when startLine is invalid (<=0)
+unit	app/renderer/features/diff/utils/diffUtils.test.ts	diffUtils > getTextFromModel > should return empty string when startColumn is invalid (<=0)
+unit	app/renderer/features/diff/utils/diffUtils.test.ts	diffUtils > getTextFromModel > should return empty string when endLine is invalid (<=0)
+unit	app/renderer/features/diff/utils/diffUtils.test.ts	diffUtils > getTextFromModel > should return empty string when endColumn is invalid (<=0)
+unit	app/renderer/features/diff/utils/diffUtils.test.ts	diffUtils > getTextFromModel > should return text from valid range
+unit	app/renderer/features/diff/utils/diffUtils.test.ts	diffUtils > splitRangeToSingleLine > should return empty array when range is empty (same position)
+unit	app/renderer/features/diff/utils/diffUtils.test.ts	diffUtils > splitRangeToSingleLine > should return single range when range is on same line
+unit	app/renderer/features/diff/utils/diffUtils.test.ts	diffUtils > splitRangeToSingleLine > should split multi-line range into single-line ranges
+unit	app/renderer/features/diff/utils/diffUtils.test.ts	diffUtils > splitRangeToSingleLine > should skip empty lines (where startColumn === endColumn)
+unit	app/renderer/features/diff/utils/diffUtils.test.ts	diffUtils > splitRangeToSingleLine > should handle range spanning two lines
+unit	app/renderer/stores/diffStore.test.ts	diffStore > initializeSession > should create initial session
+unit	app/renderer/stores/diffStore.test.ts	diffStore > initializeSession > should create session with empty buffers
+unit	app/renderer/stores/diffStore.test.ts	diffStore > initializeSession > should create session with default options
+unit	app/renderer/stores/diffStore.test.ts	diffStore > createNewSession > should add new session to existing sessions
+unit	app/renderer/stores/diffStore.test.ts	diffStore > createNewSession > should return new session ID
+unit	app/renderer/stores/diffStore.test.ts	diffStore > updateLeftBuffer > should update left buffer content
+unit	app/renderer/stores/diffStore.test.ts	diffStore > updateLeftBuffer > should update timestamp when updating left buffer
+unit	app/renderer/stores/diffStore.test.ts	diffStore > updateLeftBuffer > should not update when no active session
+unit	app/renderer/stores/diffStore.test.ts	diffStore > updateLeftBuffer > should detect EOL when updating left buffer
+unit	app/renderer/stores/diffStore.test.ts	diffStore > updateRightBuffer > should update right buffer content
+unit	app/renderer/stores/diffStore.test.ts	diffStore > updateRightBuffer > should update timestamp when updating right buffer
+unit	app/renderer/stores/diffStore.test.ts	diffStore > updateRightBuffer > should detect EOL when updating right buffer
+unit	app/renderer/stores/diffStore.test.ts	diffStore > swapBuffers > should swap left and right buffers
+unit	app/renderer/stores/diffStore.test.ts	diffStore > swapBuffers > should swap buffer EOL settings
+unit	app/renderer/stores/diffStore.test.ts	diffStore > swapBuffers > should update timestamp when swapping
+unit	app/renderer/stores/diffStore.test.ts	diffStore > clearBuffers > should clear both buffers
+unit	app/renderer/stores/diffStore.test.ts	diffStore > clearBuffers > should clear stats
+unit	app/renderer/stores/diffStore.test.ts	diffStore > clearBuffers > should update timestamp when clearing
+unit	app/renderer/stores/diffStore.test.ts	diffStore > updateOptions > should update specific options
+unit	app/renderer/stores/diffStore.test.ts	diffStore > updateOptions > should preserve unchanged options
+unit	app/renderer/stores/diffStore.test.ts	diffStore > updateOptions > should update timestamp when updating options
+unit	app/renderer/stores/diffStore.test.ts	diffStore > updateOptions > should update renderWhitespace option
+unit	app/renderer/stores/diffStore.test.ts	diffStore > updateOptions > should update multiple options including renderWhitespace
+unit	app/renderer/stores/diffStore.test.ts	diffStore > updateStats > should update diff statistics
+unit	app/renderer/stores/diffStore.test.ts	diffStore > setTheme > should update theme setting
+unit	app/renderer/stores/diffStore.test.ts	diffStore > setTheme > should handle all theme values
+unit	app/renderer/stores/diffStore.test.ts	diffStore > updateLeftBufferEOL > should update left buffer EOL setting
+unit	app/renderer/stores/diffStore.test.ts	diffStore > updateRightBufferEOL > should update right buffer EOL setting
+unit	app/renderer/stores/diffStore.test.ts	diffStore > updateBuffersLang > should update both buffers language
+unit	app/renderer/stores/diffStore.test.ts	diffStore > getActiveSession > should return active session
+unit	app/renderer/stores/diffStore.test.ts	diffStore > getActiveSession > should return undefined when no active session
+unit	app/renderer/stores/diffStore.test.ts	diffStore > setActiveSession > should change active session
+unit	app/renderer/stores/diffStore.test.ts	diffStore > loadSettings > should load all settings
+unit	app/renderer/stores/diffStore.test.ts	diffStore > resetSettings > should reset all settings to initial defaults
+unit	app/renderer/stores/diffStore.test.ts	diffStore > resetSettings > should reset theme to auto
+unit	app/renderer/stores/diffStore.test.ts	diffStore > resetSettings > should reset language to plaintext
+unit	app/renderer/stores/diffStore.test.ts	diffStore > resetSettings > should reset EOL to auto
+unit	app/renderer/stores/diffStore.test.ts	diffStore > Edge cases - no active session > should not update left buffer when no active session
+unit	app/renderer/stores/diffStore.test.ts	diffStore > Edge cases - no active session > should not update right buffer when no active session
+unit	app/renderer/stores/diffStore.test.ts	diffStore > Edge cases - no active session > should not update options when no active session
+unit	app/renderer/stores/diffStore.test.ts	diffStore > Edge cases - no active session > should not update stats when no active session
+unit	app/renderer/stores/diffStore.test.ts	diffStore > Edge cases - no active session > should not swap buffers when no active session
+unit	app/renderer/stores/diffStore.test.ts	diffStore > Edge cases - no active session > should not clear buffers when no active session
+unit	app/renderer/stores/diffStore.test.ts	diffStore > Edge cases - no active session > should not update left buffer EOL when no active session
+unit	app/renderer/stores/diffStore.test.ts	diffStore > Edge cases - no active session > should not update right buffer EOL when no active session
+unit	app/renderer/stores/diffStore.test.ts	diffStore > Edge cases - no active session > should not update buffers lang when no active session
+unit	app/renderer/stores/diffStore.test.ts	diffStore > Edge cases - no active session > should return undefined when getting active session with null activeSessionId
+unit	app/renderer/stores/diffStore.test.ts	diffStore > Edge cases - no active session > should return undefined when activeSessionId does not match any session
+unit	app/renderer/stores/diffStore.test.ts	diffStore > devMode setting > should default devMode to false when not provided in loadSettings
+unit	app/renderer/stores/diffStore.test.ts	diffStore > devMode setting > should set devMode to true when provided in loadSettings
+unit	app/shared/constants.test.ts	constants > SUPPORTED_LANGUAGES > should be an array
+unit	app/shared/constants.test.ts	constants > SUPPORTED_LANGUAGES > should have at least one language
+unit	app/shared/constants.test.ts	constants > SUPPORTED_LANGUAGES > should have Plain Text as the first language
+unit	app/shared/constants.test.ts	constants > SUPPORTED_LANGUAGES > should have all required properties (value and label)
+unit	app/shared/constants.test.ts	constants > SUPPORTED_LANGUAGES > should have unique values
+unit	app/shared/constants.test.ts	constants > SUPPORTED_LANGUAGES > should include common programming languages
+unit	app/shared/constants.test.ts	constants > SUPPORTED_LANGUAGES > should include markup languages
+unit	app/shared/constants.test.ts	constants > SUPPORTED_LANGUAGES > should have correct count of languages
+unit	app/shared/constants.test.ts	constants > UPDATE_CHECK_INTERVAL > should be 12 hours in milliseconds
+unit	app/shared/constants.test.ts	constants > UPDATE_CHECK_INTERVAL > should be a positive number
+unit	app/shared/utils/index.test.ts	detectEOL > should detect LF
+unit	app/shared/utils/index.test.ts	detectEOL > should detect CRLF
+unit	app/shared/utils/index.test.ts	detectEOL > should return LF when no line breaks exist
+unit	app/shared/utils/index.test.ts	detectEOL > should detect CRLF when CRLF count is greater than LF
+unit	app/shared/utils/index.test.ts	detectEOL > should detect LF when LF count is greater than CRLF
+unit	app/shared/utils/index.test.ts	normalizeText > should normalize EOL when normalizeEOL is true
+unit	app/shared/utils/index.test.ts	normalizeText > should remove trailing whitespace when ignoreWhitespace is true
+unit	app/shared/utils/index.test.ts	normalizeText > should apply both options when both are true
+unit	app/shared/utils/index.test.ts	normalizeText > should not modify text when no options are enabled
+unit	app/shared/utils/index.test.ts	generatePreview > should return full text when shorter than maxLength
+unit	app/shared/utils/index.test.ts	generatePreview > should truncate text when longer than maxLength
+unit	app/shared/utils/index.test.ts	generatePreview > should normalize whitespace
+unit	app/shared/utils/index.test.ts	generatePreview > should handle empty string
+unit	app/shared/utils/index.test.ts	generatePreview > should use default maxLength of 100
+unit	app/shared/utils/index.test.ts	countLines > should count lines with LF
+unit	app/shared/utils/index.test.ts	countLines > should count lines with CRLF
+unit	app/shared/utils/index.test.ts	countLines > should count lines with CR
+unit	app/shared/utils/index.test.ts	countLines > should return 0 for empty string
+unit	app/shared/utils/index.test.ts	countLines > should return 1 for single line without newline
+unit	app/shared/utils/index.test.ts	countLines > should count trailing newline as separate line
+unit	app/shared/utils/index.test.ts	calculateSimpleStats > should calculate additions when right has more lines
+unit	app/shared/utils/index.test.ts	calculateSimpleStats > should calculate deletions when left has more lines
+unit	app/shared/utils/index.test.ts	calculateSimpleStats > should return zero adds/dels when line counts are equal
+unit	app/shared/utils/index.test.ts	calculateSimpleStats > should handle empty strings
+unit	app/shared/utils/index.test.ts	calculateSimpleStats > should always set hunks to 1
+unit	app/shared/utils/index.test.ts	sanitizeFilename > should replace special characters with underscores
+unit	app/shared/utils/index.test.ts	sanitizeFilename > should keep alphanumeric, hyphens, underscores, and dots
+unit	app/shared/utils/index.test.ts	sanitizeFilename > should replace spaces with underscores
+unit	app/shared/utils/index.test.ts	sanitizeFilename > should handle empty string
+unit	app/shared/utils/index.test.ts	sanitizeFilename > should replace multiple special characters
+unit	app/shared/utils/index.test.ts	formatTimestamp > should format timestamp in Japanese locale
+unit	app/shared/utils/index.test.ts	formatTimestamp > should handle Unix epoch
+unit	app/shared/utils/index.test.ts	formatTimestamp > should handle current time
+unit	app/shared/utils/index.test.ts	createBuffer > should create buffer with default language
+unit	app/shared/utils/index.test.ts	createBuffer > should create buffer with specified language
+unit	app/shared/utils/index.test.ts	createBuffer > should detect CRLF in content
+unit	app/shared/utils/index.test.ts	createBuffer > should detect LF in content
+unit	app/shared/utils/index.test.ts	createBuffer > should generate unique IDs
+unit	app/shared/utils/index.test.ts	generateId > should generate a string
+unit	app/shared/utils/index.test.ts	generateId > should generate unique IDs
+unit	app/shared/utils/index.test.ts	generateId > should contain timestamp and random part
+unit	app/shared/utils/index.test.ts	debounce > should delay function execution
+unit	app/shared/utils/index.test.ts	debounce > should cancel previous timeout on subsequent calls
+unit	app/shared/utils/index.test.ts	debounce > should pass arguments to the function
+unit	app/shared/utils/index.test.ts	debounce > should use the most recent arguments
+unit	app/shared/utils/index.test.ts	debounce > should work with multiple invocations after timeout
+unit	app/shared/utils/index.test.ts	debounce > should handle zero wait time
+e2e	tests/e2e/app/app-launch.spec.ts	App Launch > should include the HTTP2Shell fix in bundled Brotli
+e2e	tests/e2e/app/app-launch.spec.ts	App Launch > should launch the app successfully
+e2e	tests/e2e/app/app-launch.spec.ts	App Launch > should have correct window title
+e2e	tests/e2e/app/app-launch.spec.ts	App Launch > should display header with app title
+e2e	tests/e2e/app/app-launch.spec.ts	App Launch > should display diff editor container
+e2e	tests/e2e/app/app-launch.spec.ts	App Launch > should display Monaco editor
+e2e	tests/e2e/app/app-launch.spec.ts	App Launch > should display footer
+e2e	tests/e2e/app/app-launch.spec.ts	App Launch > should have window bounds
+e2e	tests/e2e/app/auto-update.spec.ts	Auto Update > should have auto update setting in settings modal
+e2e	tests/e2e/app/auto-update.spec.ts	Auto Update > should handle manual update check from menu (development mode)
+e2e	tests/e2e/app/auto-update.spec.ts	Auto Update > should display update notification when update is available (mocked)
+e2e	tests/e2e/app/auto-update.spec.ts	Auto Update > should log periodic check initialization on app start
+e2e	tests/e2e/app/clipboard.spec.ts	Clipboard Operations > should propagate asynchronous clipboard write failures
+e2e	tests/e2e/app/clipboard.spec.ts	Clipboard Operations > should paste to left editor
+e2e	tests/e2e/app/clipboard.spec.ts	Clipboard Operations > should paste to right editor
+e2e	tests/e2e/app/clipboard.spec.ts	Clipboard Operations > should open clipboard history
+e2e	tests/e2e/app/clipboard.spec.ts	Clipboard Operations > should select item from clipboard history
+e2e	tests/e2e/app/clipboard.spec.ts	Clipboard Operations > should use keyboard shortcut to paste
+e2e	tests/e2e/app/clipboard.spec.ts	Clipboard Operations > should respect clipboard history limit
+e2e	tests/e2e/app/control-characters.spec.ts	制御文字とUnicode可視化 > 制御文字が可視化される
+e2e	tests/e2e/app/control-characters.spec.ts	制御文字とUnicode可視化 > Unicode文字がハイライトされる
+e2e	tests/e2e/app/control-characters.spec.ts	制御文字とUnicode可視化 > ゼロ幅文字が検出される
+e2e	tests/e2e/app/control-characters.spec.ts	制御文字とUnicode可視化 > 差分パネルでも制御文字が可視化される
+e2e	tests/e2e/app/control-characters.spec.ts	制御文字とUnicode可視化 > デフォルト設定が正しく適用される
+e2e	tests/e2e/app/diff-display.spec.ts	Diff Display > should display diff when text is entered
+e2e	tests/e2e/app/diff-display.spec.ts	Diff Display > should switch between Unified and Side-by-Side modes
+e2e	tests/e2e/app/diff-display.spec.ts	Diff Display > should clear both editors
+e2e	tests/e2e/app/diff-display.spec.ts	Diff Display > should swap left and right content
+e2e	tests/e2e/app/diff-display.spec.ts	Diff Display > should handle empty diff
+e2e	tests/e2e/app/diff-display.spec.ts	Diff Display > should handle multiline diff
+e2e	tests/e2e/app/diff-display.spec.ts	Diff Display > should handle large text diff
+e2e	tests/e2e/app/diff-display.spec.ts	Diff Display > should toggle compact mode
+e2e	tests/e2e/app/file-operations.spec.ts	File Operations > should open save dialog for left editor
+e2e	tests/e2e/app/file-operations.spec.ts	File Operations > should open save dialog for right editor
+e2e	tests/e2e/app/file-operations.spec.ts	File Operations > should open file dialog for left editor
+e2e	tests/e2e/app/file-operations.spec.ts	File Operations > should open file dialog for right editor
+e2e	tests/e2e/app/file-operations.spec.ts	File Operations > should handle file operations without errors
+e2e	tests/e2e/app/keyboard-shortcuts.spec.ts	Keyboard Shortcuts > should clear editors with ⌘K
+e2e	tests/e2e/app/keyboard-shortcuts.spec.ts	Keyboard Shortcuts > should swap editors with ⌘⇧K
+e2e	tests/e2e/app/keyboard-shortcuts.spec.ts	Keyboard Shortcuts > should switch to Unified mode with ⌘1
+e2e	tests/e2e/app/keyboard-shortcuts.spec.ts	Keyboard Shortcuts > should switch to Side-by-Side mode with ⌘2
+e2e	tests/e2e/app/keyboard-shortcuts.spec.ts	Keyboard Shortcuts > should paste to left editor with ⌘V
+e2e	tests/e2e/app/keyboard-shortcuts.spec.ts	Keyboard Shortcuts > should paste to right editor with ⌘⇧V
+e2e	tests/e2e/app/keyboard-shortcuts.spec.ts	Keyboard Shortcuts > should handle multiple shortcuts in sequence
+e2e	tests/e2e/app/keyboard-shortcuts.spec.ts	Keyboard Shortcuts > should handle shortcuts while modal is open
+e2e	tests/e2e/app/keyboard-shortcuts.spec.ts	Keyboard Shortcuts > should handle rapid shortcut presses
+e2e	tests/e2e/app/performance.spec.ts	Performance Tests > should handle 20,000 lines of text (skipped - too slow for E2E)
+e2e	tests/e2e/app/performance.spec.ts	Performance Tests > should handle 10,000 lines of text efficiently (skipped - too slow for E2E)
+e2e	tests/e2e/app/performance.spec.ts	Performance Tests > should handle moderate text volume (100 lines)
+e2e	tests/e2e/app/performance.spec.ts	Performance Tests > should handle long lines (skipped - too slow for E2E)
+e2e	tests/e2e/app/performance.spec.ts	Performance Tests > should handle rapid content changes
+e2e	tests/e2e/app/performance.spec.ts	Performance Tests > should handle switching between medium and small content
+e2e	tests/e2e/app/performance.spec.ts	Performance Tests > should not crash with empty content
+e2e	tests/e2e/app/settings.spec.ts	Settings > should open settings modal
+e2e	tests/e2e/app/settings.spec.ts	Settings > should close settings modal with Escape key (skipped - stopPropagation blocks Escape)
+e2e	tests/e2e/app/settings.spec.ts	Settings > should change theme setting
+e2e	tests/e2e/app/settings.spec.ts	Settings > should toggle ignore whitespace option
+e2e	tests/e2e/app/settings.spec.ts	Settings > should toggle ignore case option
+e2e	tests/e2e/app/settings.spec.ts	Settings > should change clipboard history limit
+e2e	tests/e2e/app/settings.spec.ts	Settings > should persist settings after closing and reopening modal
+e2e	tests/e2e/app/settings.spec.ts	Settings > should change renderWhitespace setting
+e2e	tests/e2e/app/settings.spec.ts	Settings > should change renderWhitespace from footer
+e2e	tests/e2e/app/settings.spec.ts	Settings > should change accent color setting
+e2e	tests/e2e/app/settings.spec.ts	Settings > should preview accent color changes immediately
+e2e	tests/e2e/app/settings.spec.ts	Settings > should revert accent color on cancel
+e2e	tests/e2e/app/settings.spec.ts	Settings > should apply accent color to compact checkbox
+e2e	tests/e2e/app/theme.spec.ts	Theme > should have theme toggle button
+e2e	tests/e2e/app/theme.spec.ts	Theme > should toggle theme with button
+e2e	tests/e2e/app/theme.spec.ts	Theme > should change theme via settings
+e2e	tests/e2e/app/theme.spec.ts	Theme > should persist theme after restart
+e2e	tests/e2e/app/theme.spec.ts	Theme > should apply theme to Monaco editor
+e2e	tests/e2e/app/theme.spec.ts	Theme > should handle system theme changes (auto mode)
+e2e	tests/e2e/app/theme.spec.ts	Theme > should update theme smoothly without flickering
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > キリル文字 > キリル文字のоがエディタに表示される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > キリル文字 > キリル文字のаがエディタに表示される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > キリル文字 > キリル文字のеがエディタに表示される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > キリル文字 > キリル文字のрがエディタに表示される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > キリル文字 > キリル文字のсがエディタに表示される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > キリル文字 > キリル文字のхがエディタに表示される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > キリル文字 > キリル文字のАがエディタに表示される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > キリル文字 > キリル文字のВがエディタに表示される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > キリル文字 > キリル文字のЕがエディタに表示される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > キリル文字 > キリル文字のОがエディタに表示される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > キリル文字 > キリル文字のРがエディタに表示される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > キリル文字 > キリル文字のСがエディタに表示される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > キリル文字 > キリル文字のХがエディタに表示される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > キリル文字 > キリル文字のѕがエディタに表示される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > キリル文字 > キリル文字のіがエディタに表示される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > キリル文字 > キリル文字のјがエディタに表示される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > ギリシャ文字 > ギリシャ文字のαがエディタに表示される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > ギリシャ文字 > ギリシャ文字のβがエディタに表示される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > ギリシャ文字 > ギリシャ文字のοがエディタに表示される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > ギリシャ文字 > ギリシャ文字のρがエディタに表示される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > ギリシャ文字 > ギリシャ文字のιがエディタに表示される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > ギリシャ文字 > ギリシャ文字のκがエディタに表示される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > ギリシャ文字 > ギリシャ文字のνがエディタに表示される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > ギリシャ文字 > ギリシャ文字のτがエディタに表示される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > ギリシャ文字 > ギリシャ文字のΑがエディタに表示される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > ギリシャ文字 > ギリシャ文字のΒがエディタに表示される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > ギリシャ文字 > ギリシャ文字のΕがエディタに表示される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > ギリシャ文字 > ギリシャ文字のΖがエディタに表示される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > ギリシャ文字 > ギリシャ文字のΙがエディタに表示される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > ギリシャ文字 > ギリシャ文字のΚがエディタに表示される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > ギリシャ文字 > ギリシャ文字のΜがエディタに表示される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > ギリシャ文字 > ギリシャ文字のΝがエディタに表示される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > ギリシャ文字 > ギリシャ文字のΟがエディタに表示される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > ギリシャ文字 > ギリシャ文字のΡがエディタに表示される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > ギリシャ文字 > ギリシャ文字のΤがエディタに表示される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > ギリシャ文字 > ギリシャ文字のΥがエディタに表示される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > ギリシャ文字 > ギリシャ文字のΧがエディタに表示される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > 不可視文字 > ゼロ幅スペースがエディタに入力される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > 不可視文字 > ゼロ幅非結合子がエディタに入力される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > 不可視文字 > ゼロ幅結合子がエディタに入力される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > 不可視文字 > BOMがエディタに入力される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > 不可視文字 > ノーブレークスペースがエディタに入力される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > 不可視文字 > モンゴル語母音区切りがエディタに入力される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > 不可視文字 > ワードジョイナーがエディタに入力される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > 不可視文字 > ソフトハイフンがエディタに入力される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > 不可視文字 > 結合グラフィーム結合子がエディタに入力される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > 不可視文字 > ハングルチョソンフィラーがエディタに入力される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > 不可視文字 > ハングルジュンソンフィラーがエディタに入力される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > 不可視文字 > クメール母音継承子Aがエディタに入力される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > 不可視文字 > クメール母音継承子AAがエディタに入力される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > 不可視文字 > ENクァッドがエディタに入力される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > 不可視文字 > EMクァッドがエディタに入力される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > 不可視文字 > ENスペースがエディタに入力される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > 不可視文字 > ナローノーブレークスペースがエディタに入力される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > 不可視文字 > 中程度の数学用空白がエディタに入力される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > 制御文字 > NULL文字がエディタに入力される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > 制御文字 > BEL文字がエディタに入力される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > 制御文字 > バックスペース文字がエディタに入力される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > 制御文字 > ESC文字がエディタに入力される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > 制御文字 > LTR OVERRIDE文字がエディタに入力される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > 制御文字 > RTL OVERRIDE文字がエディタに入力される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > 制御文字 > LEFT-TO-RIGHT MARKがエディタに入力される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > 制御文字 > RIGHT-TO-LEFT MARKがエディタに入力される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > 制御文字 > LEFT-TO-RIGHT EMBEDDINGがエディタに入力される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > 制御文字 > RIGHT-TO-LEFT EMBEDDINGがエディタに入力される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > 制御文字 > POP DIRECTIONAL FORMATTINGがエディタに入力される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > 紛らわしい文字 > 乗算記号がエディタに表示される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > 紛らわしい文字 > マイナス記号がエディタに表示される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > 紛らわしい文字 > ラテン小文字合字ffがエディタに表示される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > 紛らわしい文字 > ラテン小文字合字fiがエディタに表示される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > 紛らわしい文字 > ラテン小文字合字flがエディタに表示される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > 紛らわしい文字 > ラテン小文字合字ffiがエディタに表示される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > 紛らわしい文字 > ラテン小文字合字fflがエディタに表示される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > 紛らわしい文字 > ラテン小文字合字stがエディタに表示される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > Unicode文字のハイライト > Monaco EditorのunicodeHighlight機能が有効
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > Unicode文字のハイライト > 複数のUnicode文字を含むテキストが表示される
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > 通常のテキストとの比較 > 通常のASCII文字とキリル文字が混在したテキスト
+e2e	tests/e2e/app/unicode-tooltip.spec.ts	Unicode文字ツールチップ > 通常のテキストとの比較 > ギリシャ文字とラテン文字が混在したテキスト
+e2e	tests/e2e/app/window-controls.spec.ts	Window Controls > should display window control buttons
+e2e	tests/e2e/app/window-controls.spec.ts	Window Controls > should minimize window
+e2e	tests/e2e/app/window-controls.spec.ts	Window Controls > should maximize and restore window
+e2e	tests/e2e/app/window-controls.spec.ts	Window Controls > should handle window resize
+e2e	tests/e2e/app/window-controls.spec.ts	Window Controls > should maintain content after window operations
+e2e	tests/e2e/app/window-controls.spec.ts	Window Controls > should have custom title bar (if implemented)
+e2e	tests/e2e/app/window-controls.spec.ts	Window Controls > should update header padding when window is maximized
+e2e	tests/e2e/app/window-controls.spec.ts	Window Controls > should detect fullscreen as maximized state

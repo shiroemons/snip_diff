@@ -1,0 +1,27 @@
+[package]
+name = "snipdiff-core"
+description = "SnipDiff の GUI に依存しないロジック（差分・表示モデル・ワーカーの取り決めなど）"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+version.workspace = true
+
+[dependencies]
+# 設定ファイル（config.json）の読み書き。electron-store と同じくキーの順を保って書き戻すので、
+# preserve_order を使う（設計書 11 章）。serde は、タブで字下げする書き出し（Serialize）に使う。
+serde = { version = "1.0.230", default-features = false }
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
+syntect = { version = "5.3.0", default-features = false, features = ["parsing", "regex-fancy"] }
+
+[build-dependencies]
+# build.rs が two-face の構文の正規表現を置き換えたダンプを作る。two-face はアプリに入らない。
+syntect = { version = "5.3.0", default-features = false, features = ["parsing", "regex-fancy"] }
+two-face = { version = "0.5.3", default-features = false, features = ["syntect-fancy"] }
+
+[dev-dependencies]
+# 置き換える前の構文と、ハイライトの結果を比べるため。
+two-face = { version = "0.5.3", default-features = false, features = ["syntect-fancy"] }
+
+[lints]
+workspace = true

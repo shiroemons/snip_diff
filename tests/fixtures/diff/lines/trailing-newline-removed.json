@@ -1,0 +1,30 @@
+{
+  "description": "末尾の改行を消す",
+  "input": {
+    "original": [
+      "a",
+      "b",
+      ""
+    ],
+    "modified": [
+      "a",
+      "b"
+    ]
+  },
+  "results": [
+    {
+      "options": {"ignoreTrimWhitespace":true,"extendToSubwords":false},
+      "hitTimeout": false,
+      "changes": [
+        {"original":[3,4],"modified":[3,3],"innerChanges":[[2,2,3,1,2,2,2,2]]}
+      ]
+    },
+    {
+      "options": {"ignoreTrimWhitespace":false,"extendToSubwords":false},
+      "hitTimeout": false,
+      "changes": [
+        {"original":[3,4],"modified":[3,3],"innerChanges":[[2,2,3,1,2,2,2,2]]}
+      ]
+    }
+  ]
+}

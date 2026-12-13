@@ -1,0 +1,204 @@
+{
+  "description": "Monaco の TextModel.setValue の後の getEOL()・getBOM()・getLinesContent()（モデルの defaultEOL は LF）",
+  "cases": [
+    {
+      "name": "empty",
+      "text": "",
+      "eol": "\n",
+      "bom": "",
+      "lines": [
+        ""
+      ]
+    },
+    {
+      "name": "no-eol",
+      "text": "single line",
+      "eol": "\n",
+      "bom": "",
+      "lines": [
+        "single line"
+      ]
+    },
+    {
+      "name": "lf-only",
+      "text": "a\nb\nc",
+      "eol": "\n",
+      "bom": "",
+      "lines": [
+        "a",
+        "b",
+        "c"
+      ]
+    },
+    {
+      "name": "crlf-only",
+      "text": "a\r\nb\r\nc",
+      "eol": "\r\n",
+      "bom": "",
+      "lines": [
+        "a",
+        "b",
+        "c"
+      ]
+    },
+    {
+      "name": "cr-only",
+      "text": "a\rb\rc",
+      "eol": "\r\n",
+      "bom": "",
+      "lines": [
+        "a",
+        "b",
+        "c"
+      ]
+    },
+    {
+      "name": "crlf-lf-tie",
+      "text": "a\r\nb\nc",
+      "eol": "\n",
+      "bom": "",
+      "lines": [
+        "a",
+        "b",
+        "c"
+      ]
+    },
+    {
+      "name": "crlf-majority",
+      "text": "a\r\nb\r\nc\nd",
+      "eol": "\r\n",
+      "bom": "",
+      "lines": [
+        "a",
+        "b",
+        "c",
+        "d"
+      ]
+    },
+    {
+      "name": "lf-majority",
+      "text": "a\nb\nc\r\nd",
+      "eol": "\n",
+      "bom": "",
+      "lines": [
+        "a",
+        "b",
+        "c",
+        "d"
+      ]
+    },
+    {
+      "name": "cr-crlf-mixed",
+      "text": "a\rb\r\nc",
+      "eol": "\r\n",
+      "bom": "",
+      "lines": [
+        "a",
+        "b",
+        "c"
+      ]
+    },
+    {
+      "name": "cr-lf-tie",
+      "text": "a\rb\nc",
+      "eol": "\n",
+      "bom": "",
+      "lines": [
+        "a",
+        "b",
+        "c"
+      ]
+    },
+    {
+      "name": "cr-lf-crlf",
+      "text": "a\rb\nc\r\nd",
+      "eol": "\r\n",
+      "bom": "",
+      "lines": [
+        "a",
+        "b",
+        "c",
+        "d"
+      ]
+    },
+    {
+      "name": "trailing-crlf",
+      "text": "a\r\n",
+      "eol": "\r\n",
+      "bom": "",
+      "lines": [
+        "a",
+        ""
+      ]
+    },
+    {
+      "name": "trailing-cr",
+      "text": "a\r",
+      "eol": "\r\n",
+      "bom": "",
+      "lines": [
+        "a",
+        ""
+      ]
+    },
+    {
+      "name": "only-crlf",
+      "text": "\r\n",
+      "eol": "\r\n",
+      "bom": "",
+      "lines": [
+        "",
+        ""
+      ]
+    },
+    {
+      "name": "lf-cr-pair",
+      "text": "a\n\rb",
+      "eol": "\n",
+      "bom": "",
+      "lines": [
+        "a",
+        "",
+        "b"
+      ]
+    },
+    {
+      "name": "bom-lf",
+      "text": "\ufeffa\nb",
+      "eol": "\n",
+      "bom": "\ufeff",
+      "lines": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "name": "bom-only",
+      "text": "\ufeff",
+      "eol": "\n",
+      "bom": "\ufeff",
+      "lines": [
+        ""
+      ]
+    },
+    {
+      "name": "bom-twice",
+      "text": "\ufeff\ufeffa",
+      "eol": "\n",
+      "bom": "\ufeff",
+      "lines": [
+        "\ufeffa"
+      ]
+    },
+    {
+      "name": "unusual-terminators",
+      "text": "a\u2028b\u2029c\u0085d\ne",
+      "eol": "\n",
+      "bom": "",
+      "lines": [
+        "a\u2028b\u2029c\u0085d",
+        "e"
+      ]
+    }
+  ]
+}
