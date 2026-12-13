@@ -8,11 +8,12 @@
 //! `SNIPDIFF_E2E_CONFIG_DIR` の置き場を Application Support の代わりに、その下の `Caches` を Caches の
 //! 代わりに使い、記録も置き場のファイルに書く。指定がなければ何もせず、案内も出さない。
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 
 use dispatch2::DispatchQueue;
-use objc2_app_kit::{NSAlert, NSWindow};
+use objc2::rc::Retained;
+use objc2_app_kit::{NSAlert, NSModalResponseAbort, NSWindow};
 use objc2_foundation::{MainThreadMarker, NSString};
 use snipdiff_core::cleanup::{self, APP_SUPPORT_LEFTOVERS, CACHE_LEFTOVERS, Report};
 use snipdiff_core::migration::{Plan, Record, plan_launch};
@@ -29,6 +30,9 @@ thread_local! {
     /// この起動の記録。後始末の完了と案内を閉じたときに、ここを進めてから書く（2 つの順が入れ替わっても、
     /// 片方の更新を失わないため）。
     static RECORD: Cell<Option<Record>> = const { Cell::new(None) };
+
+    /// 開いている案内のシート。更新を入れて再起動する前に閉じるために持つ。
+    static WELCOME_ALERT: RefCell<Option<Retained<NSAlert>>> = const { RefCell::new(None) };
 }
 
 /// 後始末する場所。
@@ -137,12 +141,36 @@ fn show_welcome(mtm: MainThreadMarker, window: &NSWindow, closed: impl Fn() + 's
         alert.addButtonWithTitle(&NSString::from_str(title));
     }
     ffi::appkit::begin_sheet(&alert, window, move |button| {
+        WELCOME_ALERT.set(None);
+        // 更新の再起動のために閉じたときは、閉じたことを記録しない。再起動した後に、もう一度出す。
+        if button < 0 {
+            log!("[migration] 更新の再起動のため、案内のシートを閉じた");
+            return;
+        }
         advance(Record::after_welcome);
         if button == 1 {
             whats_new::show(mtm);
         }
         closed();
     });
+    WELCOME_ALERT.set(Some(alert));
+}
+
+/// Sparkle が更新を入れて再起動する直前に呼ぶ。案内のシートが開いていれば閉じる。
+///
+/// シートを開いている間、AppKit は終了の Apple Event を断る。Sparkle はこの通知の後に、その Apple Event で
+/// アプリに終了を求めるので、閉じないと「インストールして再起動」でも終了せず、更新は次に終了するまで
+/// 入らない。
+pub(crate) fn close_welcome_for_relaunch() {
+    let Some(alert) = WELCOME_ALERT.take() else {
+        return;
+    };
+    let sheet = alert.window();
+    if let Some(parent) = sheet.sheetParent() {
+        // ボタンの番号は NSModalResponseAbort から最初のボタンの値を引いた負の数になるので、
+        // `show_welcome` の閉じたときの処理が見分けられる。
+        parent.endSheet_returnCode(&sheet, NSModalResponseAbort);
+    }
 }
 
 /// この起動の記録（台本用）。

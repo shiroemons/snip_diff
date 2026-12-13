@@ -6,10 +6,14 @@
 #   --to 版       上がる先の版（既定は RUST_V2）。鍵の交換の予行で、3 つ目と 4 つ目へ上げるときに使う
 # 前提: 今の版が /Applications で起動していて、上がる先の版を指す appcast.xml が最新のリリースにある。
 #
-# 利用者と同じ操作をする: 案内のシートを閉じる → SnipDiff > 更新を確認… → 「アップデートをインストール」→
-# 「インストールして再起動」。Info.plist で自動の更新を許していない（SUAllowsAutomaticUpdates が false）ので、
-# 画面の操作なしには更新されない。操作は System Events で行う（GitHub のランナーは osascript に
-# アクセシビリティの許可を与えている）。
+# 利用者と同じ操作をする: SnipDiff > 更新を確認… → 「アップデートをインストール」→「インストールして再起動」。
+# Electron 版から上がった起動では、案内のシートを開いたままにして、Sparkle が遅らせる上限（5 分）の後の
+# 自動の確認で出す更新の画面から上げる。シートを開いている間は AppKit が終了の Apple Event を断るので、
+# 再起動の直前にシートを閉じられることを確かめるため（設計書 9 章）。閉じたことは記録しないので、上がった版で
+# シートがもう一度出る。それを OK で閉じ、閉じたことが記録されるのを確かめる。
+# Info.plist で自動の更新を許していない（SUAllowsAutomaticUpdates が false）ので、画面の操作なしには
+# 更新されない。操作は System Events で行う（GitHub のランナーは osascript にアクセシビリティの許可を
+# 与えている）。
 # ボタンの名前は、日本語と英語の両方で探す。Sparkle の表示の言語は、システムの言語とアプリの対応言語の
 # 組み合わせで決まるため。
 set -euo pipefail
@@ -199,18 +203,28 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [[ "$welcome" -eq 1 ]]; then
-    # Electron 版から上がった最初の起動なので、案内のシートが出る。閉じるまで Sparkle は始まらない。
-    until_clicked 90 "案内のシートを閉じる" click_button "OK"
-    wait_defaults MigrationWelcomed 1 10
-    screenshot "sparkle-0-welcome-closed"
+    # Electron 版から上がった最初の起動なので、案内のシートが出る。開いたままにすると、Sparkle は 5 分後に
+    # 始まり、自動の確認で更新の画面を出す。
+    wait_defaults MigrationFromElectron 1 60
+    screenshot "sparkle-0-welcome-open"
+    install_update 480
+    [[ "$(defaults_value MigrationWelcomed)" != 1 ]] || fail "案内のシートが、更新の前に閉じられた"
+else
+    # Sparkle が始まるまで、更新を確認… は押せない。
+    until_clicked 120 "更新を確認…を押す" click_app_menu_item "更新を確認…"
+    install_update 300
 fi
-
-# Sparkle が始まるまで、更新を確認… は押せない。
-until_clicked 120 "更新を確認…を押す" click_app_menu_item "更新を確認…"
-install_update 300
 screenshot "sparkle-1-install-clicked"
 # ダウンロードと展開・検証の後に、再起動のボタンが出る。
 until_clicked 300 "インストールして再起動を押す" click_button "インストールして再起動" "Install and Relaunch"
 
 wait_installed "$to_version" 300
 screenshot "sparkle-2-relaunched"
+
+if [[ "$welcome" -eq 1 ]]; then
+    # 再起動のために閉じたシートは、閉じたことを記録しないので、上がった版でもう一度出る。
+    [[ "$(defaults_value MigrationWelcomed)" != 1 ]] || fail "再起動のために閉じたシートが、閉じたと記録された"
+    until_clicked 90 "上がった版で案内のシートを閉じる" click_button "OK"
+    wait_defaults MigrationWelcomed 1 10
+    screenshot "sparkle-3-welcome-closed"
+fi

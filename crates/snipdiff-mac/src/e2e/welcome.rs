@@ -12,6 +12,9 @@
 //!   出さない。
 //! - `deferral`: Electron 版の残りを置いた最初の起動で、シートを開いたままにする。遅らせる上限
 //!   （`SNIPDIFF_E2E_UPDATER_DEFERRAL_MS`）を過ぎたら、シートを開いたままでも Sparkle が始まる。
+//! - `relaunch`: Electron 版の残りを置いた最初の起動で、シートを開いたまま、Sparkle が再起動の直前に
+//!   するのと同じくデリゲートに知らせる。シートが閉じ、閉じたことは記録しない。最後は、Sparkle と同じく
+//!   終了の Apple Event で終わる（シートが残っていると AppKit が断るので、終了しない）。
 //!
 //! どの名前を消すか、シンボリックリンクを辿らないかなどの後始末の規則は、core の単体テスト
 //! （`cleanup::tests`・`migration::tests`）で確かめる。
@@ -20,6 +23,7 @@ use std::collections::VecDeque;
 use std::path::Path;
 use std::time::Duration;
 
+use objc2_app_kit::NSRunningApplication;
 use objc2_foundation::MainThreadMarker;
 use snipdiff_core::cleanup::{APP_SUPPORT_LEFTOVERS, CACHE_LEFTOVERS};
 
@@ -40,6 +44,8 @@ enum Action {
     Wait(Duration),
     /// 案内のシートの、名前が `0` のボタンを押す。
     Answer(&'static str),
+    /// Sparkle が更新を入れて再起動する直前と同じく、更新のデリゲートに知らせる。
+    Relaunch,
 }
 
 type Check = fn(&WindowController, &AppState) -> Result<(), String>;
@@ -65,6 +71,7 @@ pub(super) fn start() {
         Ok("second") => second_steps().into(),
         Ok("new") => new_user_steps().into(),
         Ok("deferral") => deferral_steps().into(),
+        Ok("relaunch") => relaunch_steps().into(),
         other => {
             crate::diag::log!("SNIPDIFF_WELCOME_EXPECT が不正: {other:?}");
             VecDeque::new()
@@ -167,6 +174,28 @@ fn deferral_steps() -> [Step; 3] {
     ]
 }
 
+fn relaunch_steps() -> [Step; 2] {
+    [
+        // 後始末はバックグラウンドで進むので、記録はシートを確かめた後に見る。
+        step(
+            "WELCOME_RELAUNCH_SHOWN",
+            Action::Wait(SETTLE),
+            |controller, _| {
+                expect_welcome(controller)?;
+                expect_record(true, 1, false)
+            },
+        ),
+        step("WELCOME_RELAUNCH", Action::Relaunch, |controller, _| {
+            expect_no_sheet(controller)?;
+            expect_setting(
+                crate::whats_new::shown_text().is_none(),
+                "変更点のパネルを開かない",
+            )?;
+            expect_record(true, 1, false)
+        }),
+    ]
+}
+
 fn run(mut steps: VecDeque<Step>, passed: bool) {
     let Some(step) = steps.pop_front() else {
         after(SETTLE, move || finish(passed));
@@ -176,7 +205,7 @@ fn run(mut steps: VecDeque<Step>, passed: bool) {
     with_current(|controller| performed = perform(controller, step.action));
     let delay = match step.action {
         Action::Wait(delay) => delay,
-        Action::Answer(_) => SETTLE,
+        Action::Answer(_) | Action::Relaunch => SETTLE,
     };
     after(delay, move || {
         let result = performed.and_then(|()| {
@@ -193,8 +222,17 @@ fn run(mut steps: VecDeque<Step>, passed: bool) {
 }
 
 fn perform(controller: &WindowController, action: Action) -> Result<(), String> {
-    if let Action::Answer(title) = action {
-        ffi::controls::click(&*sheet_button(controller.window(), title)?);
+    match action {
+        Action::Wait(_) => {}
+        Action::Answer(title) => ffi::controls::click(&*sheet_button(controller.window(), title)?),
+        Action::Relaunch => {
+            let mtm = MainThreadMarker::new().ok_or("メインスレッドでない")?;
+            if !ffi::sparkle::send_will_relaunch(mtm) {
+                return Err(
+                    "更新のデリゲートが updaterWillRelaunchApplication: に応答しない".to_owned(),
+                );
+            }
+        }
     }
     Ok(())
 }
@@ -282,8 +320,13 @@ fn finish(passed: bool) {
         }
     });
     let delay = if sheet_open { SETTLE } else { Duration::ZERO };
-    after(delay, || {
-        if let Some(mtm) = MainThreadMarker::new() {
+    // `relaunch` は、Sparkle と同じく終了の Apple Event で終える。断られると終了せず、welcome.sh が
+    // 時間の上限で止めて失敗にする。
+    let by_apple_event = std::env::var("SNIPDIFF_WELCOME_EXPECT").as_deref() == Ok("relaunch");
+    after(delay, move || {
+        if by_apple_event {
+            NSRunningApplication::currentApplication().terminate();
+        } else if let Some(mtm) = MainThreadMarker::new() {
             terminate(mtm);
         }
     });

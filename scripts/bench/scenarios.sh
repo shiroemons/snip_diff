@@ -5,7 +5,7 @@
 # 使い方: scripts/bench/scenarios.sh [実行ファイル]
 #   実行ファイルは feature e2e-driver 入りの release ビルド。省略するとビルドして target/release/SnipDiff を使う。
 #   SCENARIOS に名前を空白区切りで渡すと、その台本だけを回す（例: SCENARIOS="chrome status"）。名前は
-#   下の all の一覧にあるもの。settings-preset は設定ファイルのある置き場の settings、welcome は 4 つの場面。
+#   下の all の一覧にあるもの。settings-preset は設定ファイルのある置き場の settings、welcome は 5 つの場面。
 #   変更に関わる台本だけを回し、アプリの起動を必要な分にとどめるため。
 #   台本ごとに $TMPDIR の下の新しい置き場を使う。台本のビルドは置き場だけを読み書きし、利用者の設定・
 #   Application Support・Caches・UserDefaults には触らない。置き場とログは、終わった後も残す。
@@ -78,7 +78,7 @@ for name in $selected; do
       ;;
     welcome)
       # Electron 版から更新した起動は、同じ置き場で起動を重ねるので、専用のスクリプトで回す。
-      echo "== welcome（4 つの場面）"
+      echo "== welcome（5 つの場面）"
       if ! SCENARIO_LIMIT=$limit "$repo/scripts/bench/welcome.sh" "$exe"; then
         failed+=("welcome")
       fi

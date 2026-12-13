@@ -1,11 +1,15 @@
 #!/bin/bash
-# 台本 welcome（Electron 版から更新した起動の後始末と案内のシート）を、4 つの場面で回す。
+# 台本 welcome（Electron 版から更新した起動の後始末と案内のシート）を、5 つの場面で回す。
 #
 # 1 回の起動では 1 つの場面しか見られないので、同じ置き場で起動を重ねる。
 #   first     Electron 版の残りを置いた最初の起動。案内のシートを出し、「変更点を見る」で閉じる
 #   second    first に続く起動。案内は出さず、Caches の残りも消す
 #   new       Electron 版の残りのない置き場（新しい利用者）。Caches に同じ名前があっても消さない
 #   deferral  Electron 版の残りを置いた最初の起動。シートを開いたまま、Sparkle を遅らせる上限を過ぎる
+#   relaunch  Electron 版の残りを置いた最初の起動。シートを開いたまま、Sparkle の再起動の直前の知らせを
+#             受け、シートを閉じて、終了の Apple Event で終わる
+#
+# どの場面も、台本の合格に加えて、時間の上限の前に終了コード 0 で終わることを求める。
 #
 # 使い方: scripts/bench/welcome.sh [実行ファイル]
 #   実行ファイルは feature e2e-driver 入りの release ビルド（省略時は target/release/SnipDiff）。
@@ -35,6 +39,7 @@ run() {
   echo "$name: exit=$rc ${result:-WELCOME_SCENARIO なし}"
   grep -E '^WELCOME_[A-Z_]+=0\.0$|^WELCOME_[A-Z_]+: ' "$work/$name.log" || true
   [ "$result" = "WELCOME_SCENARIO=1.0" ] || failed=1
+  [ "$rc" -eq 0 ] || failed=1
 }
 
 migrated=$work/migrated
@@ -52,6 +57,11 @@ deferred=$work/deferred
 plant_user_files "$deferred"
 plant_leftovers "$deferred"
 run deferral deferral "$deferred" SNIPDIFF_E2E_UPDATER_DEFERRAL_MS=3000
+
+relaunching=$work/relaunching
+plant_user_files "$relaunching"
+plant_leftovers "$relaunching"
+run relaunch relaunch "$relaunching"
 
 echo "置き場とログ: $work"
 exit "$failed"

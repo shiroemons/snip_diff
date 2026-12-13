@@ -7,8 +7,10 @@
 
 use objc2::rc::{Allocated, Retained};
 use objc2::runtime::{AnyClass, AnyObject, NSObject};
-use objc2::{MainThreadOnly, extern_class, extern_methods};
-use objc2_foundation::{MainThreadMarker, NSBundle, NSString};
+use objc2::{MainThreadOnly, define_class, extern_class, extern_methods, msg_send};
+use objc2_foundation::{MainThreadMarker, NSBundle, NSObjectProtocol, NSString};
+
+use super::guarded;
 
 extern_class!(
     /// Sparkle の更新の調整役。標準の更新 UI を持つ。
@@ -58,26 +60,77 @@ impl SPUUpdater {
     );
 }
 
+define_class!(
+    // SAFETY:
+    // - 親クラスの NSObject にサブクラス化の制約はない。
+    // - Drop を実装していない。
+    #[unsafe(super = NSObject)]
+    #[thread_kind = MainThreadOnly]
+    #[name = "SnipDiffUpdaterDelegate"]
+    #[derive(Debug)]
+    pub(crate) struct UpdaterDelegate;
+
+    // SAFETY: NSObjectProtocol に追加の要件はない。
+    unsafe impl NSObjectProtocol for UpdaterDelegate {}
+
+    // SPUUpdaterDelegate のうち、使うメソッドだけを置く。Sparkle は respondsToSelector: で、呼ぶかを決める。
+    impl UpdaterDelegate {
+        // SAFETY: SPUUpdaterDelegate.h の `updaterWillRelaunchApplication:` と一致する（引数は
+        // SPUUpdater 1 つで戻り値はない）。Sparkle 2.10 は、利用者の「インストールして再起動」の操作か
+        // インストーラーからの知らせを受けたメインスレッドで呼び、その後にアプリへ終了を求める。
+        #[unsafe(method(updaterWillRelaunchApplication:))]
+        fn updater_will_relaunch_application(&self, _updater: Option<&AnyObject>) {
+            guarded("updaterWillRelaunchApplication:", crate::migration::close_welcome_for_relaunch);
+        }
+    }
+);
+
+impl UpdaterDelegate {
+    pub(crate) fn new(mtm: MainThreadMarker) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(());
+        // SAFETY: NSObject の init は引数なしで自身を返す。
+        unsafe { msg_send![super(this), init] }
+    }
+}
+
+/// Sparkle が再起動の直前にするのと同じく、デリゲートが `updaterWillRelaunchApplication:` に応答するかを
+/// 確かめてから送る（台本用）。応答しなければ `false`。
+#[cfg(feature = "e2e-driver")]
+pub(crate) fn send_will_relaunch(mtm: MainThreadMarker) -> bool {
+    let delegate = UpdaterDelegate::new(mtm);
+    let selector = objc2::sel!(updaterWillRelaunchApplication:);
+    if !delegate.respondsToSelector(selector) {
+        return false;
+    }
+    // SAFETY: 上の define_class! で宣言したメソッドで、引数は nullable な id 1 つ、戻り値はない。
+    let () = unsafe { msg_send![&*delegate, updaterWillRelaunchApplication: None::<&AnyObject>] };
+    true
+}
+
 /// 動いている Sparkle の更新機能。アプリの終了まで持ち続ける。
 ///
 /// 更新のスケジュールとウィンドウはコントローラーが持つので、drop すると更新が止まる。
-/// 持ち主を型で決めておくことで、うっかり手放すことを防ぐ。
+/// 持ち主を型で決めておくことで、うっかり手放すことを防ぐ。デリゲートは、コントローラーが弱い参照で
+/// 持つだけなので、ここで持ち続ける。
 #[derive(Debug)]
-pub(crate) struct Updater(Retained<SPUStandardUpdaterController>);
+pub(crate) struct Updater {
+    controller: Retained<SPUStandardUpdaterController>,
+    _delegate: Retained<UpdaterDelegate>,
+}
 
 impl Updater {
     /// SnipDiff > 更新を確認…。Sparkle の標準の画面で、今すぐ確認する。
     pub(crate) fn check_now(&self) {
         // SAFETY: checkForUpdates: は SPUStandardUpdaterController.h の IBAction と一致し（引数は
         // nullable な id 1 つ）、メインスレッドで呼ぶ（MainThreadOnly の型が保証する）。
-        unsafe { self.0.check_for_updates(None) };
+        unsafe { self.controller.check_for_updates(None) };
     }
 
     /// 今すぐの確認を始められるか（確認の途中や、更新の画面を出している間は始められない）。
     pub(crate) fn can_check(&self) -> bool {
         // SAFETY: updater の型は SPUStandardUpdaterController.h の宣言と一致し、コントローラーが
         // 生きている間有効。
-        let updater = unsafe { self.0.updater() };
+        let updater = unsafe { self.controller.updater() };
         // SAFETY: canCheckForUpdates の型は SPUUpdater.h の宣言（読み取り専用の BOOL）と一致する。
         unsafe { updater.can_check_for_updates() }
     }
@@ -86,7 +139,7 @@ impl Updater {
     pub(crate) fn set_automatically_checks(&self, on: bool) {
         // SAFETY: updater の型は SPUStandardUpdaterController.h の宣言と一致し、コントローラーが
         // 生きている間有効。
-        let updater = unsafe { self.0.updater() };
+        let updater = unsafe { self.controller.updater() };
         // SAFETY: setAutomaticallyChecksForUpdates: の型は SPUUpdater.h と一致し、
         // 呼び出しはメインスレッド（MainThreadOnly の型が保証する）。
         unsafe { updater.set_automatically_checks_for_updates(on) };
@@ -128,13 +181,15 @@ pub(crate) fn load_and_start(
         return Err("SPUUpdater に canCheckForUpdates がない".to_owned());
     }
 
+    let delegate = UpdaterDelegate::new(mtm);
     // SAFETY: 宣言したセレクタの型は Sparkle 2.10 のヘッダ（SPUStandardUpdaterController.h）と
-    // 一致する。delegate は nullable なので nil を渡してよい。メインスレッドで呼ぶ（mtm が証明する）。
+    // 一致する。delegate は nullable で、ユーザードライバーのものは nil を渡す。更新のデリゲートは
+    // Updater が持ち続ける。メインスレッドで呼ぶ（mtm が証明する）。
     let controller = unsafe {
         SPUStandardUpdaterController::init_with_starting_updater(
             SPUStandardUpdaterController::alloc(mtm),
             false,
-            None,
+            Some(delegate.as_ref()),
             None,
         )
     };
@@ -146,5 +201,8 @@ pub(crate) fn load_and_start(
     unsafe { updater.set_automatically_checks_for_updates(automatically_checks) };
     // SAFETY: startUpdater は SPUStandardUpdaterController.h の宣言と一致し、メインスレッドで呼ぶ。
     unsafe { controller.start_updater() };
-    Ok(Updater(controller))
+    Ok(Updater {
+        controller,
+        _delegate: delegate,
+    })
 }
