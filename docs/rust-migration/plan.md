@@ -232,6 +232,8 @@ environment `release` は、手順書（release-operations.md）のとおりに�
   - 最新のリリースは Electron 版の v2026.10.1 のままで、latest-mac.yml も変わっていない。
   - v2026.10.1 に足した appcast.xml は、ベータの zip を指し、本番の鍵で署名されている。足した資産は release-operations.md の記録に写した。
   - 最初に起動した実行は、ランナーが割り当てられないまま 28 分止まった。何も動く前だったので取り消し、起動し直して通った。
+  - 公開の後、Electron 版 v2026.10.1 で更新を確かめると「最新」と出て、ベータは届かなかった（依頼者が確かめた）。electron-updater は appcast.xml を読まないという設計書 13 章の推測が、本番で確かめられた。
+  - ベータの DMG を Electron 版の上に入れて起動した。Electron 版からの移行と判定して案内のシートを出し、設定（config.json）を書き換えずに引き継いだ。Electron 版のキャッシュ類も消した。
 
 段階 4 の残りは次のとおり。
 
