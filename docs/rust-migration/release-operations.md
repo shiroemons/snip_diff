@@ -172,4 +172,4 @@ gh release delete "v$version" -R shiroemons/snip_diff --yes
 
 | 日時（UTC） | 足した先 | 指す版 | sha256 |
 |---|---|---|---|
-| まだない | - | - | - |
+| 2026-12-13T10:38:35Z | v2026.10.1 | v2026.12.0（プレリリース） | 23ade12cbabb50a76b49e7ef38bc4254e61b0f0628100be2cf8844472e6ef31d |
