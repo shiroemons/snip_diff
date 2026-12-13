@@ -507,7 +507,7 @@ session のコマンドが改行コードと文字の大きさをどう変える
 - 段階 0 の試験の条件:
   - 検証用の Electron ビルドと配布版の 2026.10.1 で、designated requirement・Info.plist・entitlements・Hardened Runtime のフラグが同じことを `codesign -d -r-` と `codesign -d --entitlements -` で比べる（Squirrel が使うのは旧アプリの DR なので、ここがずれると段階 0 が通っても本番で落ちる）。
   - Sparkle は本番と同じ形式の鍵（同じ生成手順と sign_update）で試す。ただし鍵そのものは検証用に別に作り、本番の鍵と混ぜない。検証が終わったら、検証用リポジトリのリリースと資産を消すか、リポジトリを非公開に戻す。
-  - 試験は新しい macOS のユーザーか VM で行う（両方のアプリが実物の Application Support と UserDefaults を使い、後始末で書き換わるため）。毎回、config.json、UserDefaults、~/Library/Caches/snipdiff-updater、ShipIt のキャッシュを消してから始める（古いキャッシュで偽の成功にならないように）。macOS 13 の動作もこの VM で確かめる。
+  - 試験は新しい macOS のユーザーか VM で行う（両方のアプリが実物の Application Support と UserDefaults を使い、後始末で書き換わるため）。毎回、config.json、UserDefaults、~/Library/Caches/snipdiff-updater、ShipIt のキャッシュを消してから始める（古いキャッシュで偽の成功にならないように）。
   - アプリは /Applications に置いて起動する（DMG から直接起動すると App Translocation で Squirrel の置き換えが失敗する）。
   - 検証用リポジトリは公開リポジトリにし、タグは `v<version>`、draft やプレリリースにしない。まず Rust 版の 1 つ目だけを公開して Squirrel を確かめ、次に 2 つ目と appcast を公開して Sparkle を確かめる（最初から 2 つ置くと Electron が新しい方へ飛ぶ）。試験用の版は本番に使う版より小さくする。
   - electron-updater は macOS では sha512 の照合だけで、署名は Squirrel が検証する。ダウンロードした zip には検疫属性が付かないので、公証の問題は段階 0 では見つからない。公証は verify-migration.sh の spctl と stapler で別に確かめる。
@@ -525,7 +525,7 @@ session のコマンドが改行コードと文字の大きさをどう変える
 
 ## 14. 配布・署名・CI
 - GitHub Actions の macOS ランナーで aarch64 / x86_64 をビルドし lipo で universal にする。`cargo build --locked -p snipdiff-mac --profile dist`（fat LTO は配布用の dist プロファイルだけ）。
-- MACOSX_DEPLOYMENT_TARGET=13.0 は `.cargo/config.toml` の `[env]` に書き、両方のスライスの最小 OS を `vtool -show-build` で CI が検査する。macOS 14 以降の API は `available!` で分岐する。macOS 13 のランナーは廃止済みなので、13 での動作は段階の終わりに VM で確かめる。
+- MACOSX_DEPLOYMENT_TARGET=13.0 は `.cargo/config.toml` の `[env]` に書き、両方のスライスの最小 OS を `vtool -show-build` で CI が検査する。macOS 14 以降の API は `available!` で分岐する。macOS 13 のランナーは廃止済みで、13 の実機での動作は依頼者の判断で確かめない。
 - x86_64 のスライスも CI でテストを動かす（macos-15-intel のランナー。2027 年 8 月まで使える）。
 - ランナー（macos-latest でなく版を指定）と Xcode の版を固定する。SDK の版で AppKit の見た目と挙動が変わるため（SDK 26 以降で Liquid Glass の見た目になるなど）。上げるときは描画命令のテストと手動確認をやり直す。
 - 署名は内側から外側へ個別に（Sparkle.framework の Autoupdate → Updater.app → Sparkle.framework → 本体。XPCServices は署名の前に取り除く）。`codesign -f -o runtime --timestamp`、entitlements なし。`--deep` は使わない（Sparkle の公式ドキュメントも禁止している）。
