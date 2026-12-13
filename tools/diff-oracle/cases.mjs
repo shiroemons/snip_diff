@@ -319,8 +319,9 @@ export const cases = [
   {
     name: 'lone-surrogates',
     description: '孤立したサロゲートを含む行（フィクスチャでは数の配列で書く）',
-    original: ['a\u{D800}b', '\u{DC00}x', 'ok \u{1F600}'],
-    modified: ['a\u{D801}b', 'x', 'ok \u{D83D}'],
+    // 孤立したサロゲートは \u{D800} の形では Biome が読めないので、コード単位から作る。
+    original: [`a${String.fromCharCode(0xd800)}b`, `${String.fromCharCode(0xdc00)}x`, 'ok \u{1F600}'],
+    modified: [`a${String.fromCharCode(0xd801)}b`, 'x', `ok ${String.fromCharCode(0xd83d)}`],
   },
   {
     name: 'large-replace',

@@ -325,7 +325,7 @@ function buildTablesRs(ucd, monaco) {
   for (const cp of named) {
     const name = ucd.names.get(cp);
     // 名前は NAMES の 1 行に書き、Rust の文字列の行の継続（\ と改行）でつなぐので、前後の空白と \ を含まないこと。
-    if (!/^[A-Z0-9][A-Z0-9 ()\-]*[A-Z0-9)]$/.test(name)) {
+    if (!/^[A-Z0-9][A-Z0-9 ()-]*[A-Z0-9)]$/.test(name)) {
       throw new Error(`U+${cp.toString(16)} の名前に想定外の文字がある: ${name}`);
     }
     nameEnd += name.length;
@@ -749,7 +749,7 @@ const ESCAPE_RE =
 function jsonString(s) {
   const escaped = JSON.stringify(s).replace(ESCAPE_RE, escapeUnits);
   // ASCII と取り違えやすい文字（U+3000 より前のもの。全角の記号は日本語の文で読めるよう残す）もエスケープする。
-  return escaped.replace(/[^\x00-\x7F]/gu, (ch) => (ambiguousJa.has(ch.codePointAt(0)) && ch.codePointAt(0) < 0x3000 ? escapeUnits(ch) : ch));
+  return escaped.replace(/[\u{80}-\u{10FFFF}]/gu, (ch) => (ambiguousJa.has(ch.codePointAt(0)) && ch.codePointAt(0) < 0x3000 ? escapeUnits(ch) : ch));
 }
 
 function escapeUnits(ch) {

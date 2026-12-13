@@ -549,9 +549,11 @@ function buildJsMathFixture() {
 // ---- JSON の書き出し ----
 
 // 見えない文字・紛らわしい文字・結合文字は \u でエスケープして、フィクスチャを読んで確かめやすくする。
-// ソースにも生の文字を書かないよう、範囲は \u{...} で書く。
+// ソースにも生の文字を書かないよう、範囲は \u{...} で書く。結合文字（U+034F・U+17B4・U+17B5・U+180B〜U+180D・
+// U+180F・U+FE00〜U+FE0F など）は \p{M} に入るので、個別には並べない（並べると Biome が、文字と結合文字を
+// 1 つのクラスに入れたと指摘する）。
 const ESCAPE_RE =
-  /[\u{7F}-\u{A0}\u{AD}\u{34F}\u{61C}\u{115F}\u{1160}\u{17B4}\u{17B5}\u{180B}-\u{180F}\u{2000}-\u{200F}\u{2028}-\u{202F}\u{205F}-\u{206F}\u{3000}\u{3164}\u{FE00}-\u{FE0F}\u{FEFF}\u{FFA0}\u{FFF0}-\u{FFFF}\p{M}]/gu;
+  /[\u{7F}-\u{A0}\u{AD}\u{61C}\u{115F}\u{1160}\u{180E}\u{2000}-\u{200F}\u{2028}-\u{202F}\u{205F}-\u{206F}\u{3000}\u{3164}\u{FEFF}\u{FFA0}\u{FFF0}-\u{FFFF}\p{M}]/gu;
 
 function jsonString(s) {
   return JSON.stringify(s).replace(ESCAPE_RE, (ch) =>
