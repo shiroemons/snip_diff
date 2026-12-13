@@ -372,26 +372,28 @@ fn finish(passed: bool) {
 
 /// 入力ペインがドロップで受け付ける型が文字列だけで、ファイルのドラッグを断ること（設計書 6 章の 6）。
 /// ドラッグそのものは台本から作れないので、ビューに登録された型と、断るときの判定を確かめる。
+/// 受け付ける型は、`NSTextView` が読める型と同じ名前でないとドロップを型で断り、選んだ文字列のドラッグでの
+/// 移動もできなくなるので、それも確かめる。
 fn check_drop(controller: &WindowController) -> bool {
-    let expected = ffi::pasteboard::droppable_types();
-    let registered = [Side::Original, Side::Modified].map(|side| {
-        controller
-            .input_pane(side)
-            .pane
-            .view
-            .registeredDraggedTypes()
-    });
+    let droppable = ffi::pasteboard::droppable_types();
+    let views =
+        [Side::Original, Side::Modified].map(|side| controller.input_pane(side).pane.view.clone());
+    let registered = views.each_ref().map(|view| view.registeredDraggedTypes());
     let types_ok = registered
         .iter()
-        .all(|types| types.isEqualToArray(&expected));
+        .all(|types| !types.is_empty() && types.iter().all(|kind| droppable.containsObject(&kind)));
     if !types_ok {
         crate::diag::log!("入力ペインのドロップの型が文字列だけでない: {registered:?}");
+    }
+    let readable_ok = views.iter().all(|view| ffi::pasteboard::droppable_by(view));
+    if !readable_ok {
+        crate::diag::log!("入力ペインのドロップの型が、テキストビューの読める型と一致しない");
     }
     let files_ok = ffi::pasteboard::detects_file_drags();
     if !files_ok {
         crate::diag::log!("ファイルのドラッグをファイルと判定できなかった");
     }
-    types_ok && files_ok
+    types_ok && readable_ok && files_ok
 }
 
 /// メインスレッドのウィンドウから値を読む。

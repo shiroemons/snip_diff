@@ -228,6 +228,8 @@ session のコマンドが改行コードと文字の大きさをどう変える
    - 台本は上限を 16 バイトに下げ、答えを決めて回す（NSAlert は台本から押せない）。ダイアログの見た目は手動確認にする。
 6. ドラッグ＆ドロップは文字列だけを受け付け、ファイルは受け付けない（テキストビューの受け入れ型を文字列だけにする）。現行もファイルを開かせないために D&D を止めている。選択した文字列のドラッグはできる。
    - Finder のファイルのドラッグは、ファイル名の文字列も持つ。受け入れ型を絞るだけでは名前が入るので、dragOperationForDraggingInfo:type: でファイルの URL があれば断る。台本 commands の COMMANDS_DROP_ONLY_TEXT で確かめる。
+   - テキストビューは、受け入れ型のうち、読める型にもある型でドロップを受ける。読める型は、文字列の型を古い名前の NSStringPboardType で持つ。受け入れ型は、この名前と新しい名前の NSPasteboardTypeString の両方にする。
+   - 新しい名前だけにすると型が一致せず、ドロップを断る。選択した文字列のドラッグでの移動もできない。手動確認で見つかったので、台本 commands で、受け入れ型が読める型と一致することも確かめる。
 7. 改行: 入力（貼り付け・ドロップ・IME の確定を含む）に含まれる CRLF と CR は、テキストビューに入る前に LF にする。貼り付けボタンで全文を置き換えるときは、貼り付けた文字列の多い方の改行コードをその側の改行コードにする（改行がなければ変えない）。現行の setValue と同じ結果になる。改行コードの「混在」の表示は廃止する（内部は常に LF なので、混在の状態がなくなる）。
    - 置き換え方: NSTextViewDelegate の複数形の textView:shouldChangeTextInRanges:replacementStrings: で CR を含む文字列を見つけたら false を返し、自分で書き直す（複数形を実装すると、AppKit は単数形の代わりにこちらを呼ぶため、書き直しもここに置く）。範囲は後ろから置き換え、shouldChangeTextInRanges と didChangeText は 1 回ずつにまとめる。NSTextStorage の replaceCharactersInRange で置き換え、insertText は打鍵扱いで前後の入力とまとめられるので使わない。前後で breakUndoCoalescing を呼び、取り消しの操作名（ペースト）を付け直す。自分で置き換えると選択が挿入した文字列の後ろに移らないので、setSelectedRange で末尾に置いて scrollRangeToVisible する。変換中（hasMarkedText）と、置き換え文字列がないときは触らない。挿入する文字列の末尾が CR で、直後の文字が LF なら、改行 1 つにまとめる（Monaco と同じ）。
    - 改行コードの設定を変えるのは貼り付けボタン（とメニューの「貼り付けて置換」）だけ。⌘V とドロップは CR を LF に直すだけで、設定は変えない。session のテストに入れる。「多い方」の判定は手で規則を書かず、tools/diff-oracle で Monaco の setValue の後の getEOL() を出してフィクスチャにし、それに合わせる（CR だけ、CRLF と LF が同数、CR と CRLF の混在などのケース）。

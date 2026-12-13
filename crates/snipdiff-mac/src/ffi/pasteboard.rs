@@ -11,10 +11,31 @@ use objc2_foundation::{NSArray, NSUTF8StringEncoding};
 use super::appkit;
 
 /// 入力ペインがドロップで受け付ける型（文字列だけ。設計書 6 章の 6）。
+///
+/// `NSTextView` は、受け付ける型のうち、自分が読める型（`readablePasteboardTypes`）にもある型でドロップを
+/// 受ける。読める型は、文字列の型を今も古い名前の `NSStringPboardType` で持つ。新しい名前の
+/// `NSPasteboardTypeString` だけを受け付けると型が一致せず、選んだ文字列のドラッグでの移動もできない。
+/// 読める型が新しい名前に変わっても受けられるよう、両方の名前を入れる。
 pub(crate) fn droppable_types() -> Retained<NSArray<NSPasteboardType>> {
     // SAFETY: 読み取るだけの extern static で、AppKit の読み込み後は常に有効。
     let string_type = unsafe { NSPasteboardTypeString };
-    NSArray::from_slice(&[string_type])
+    #[expect(
+        deprecated,
+        reason = "NSTextView の読める型が古い名前で文字列の型を持つので、同じ名前で照らし合わせる"
+    )]
+    // SAFETY: 同上。
+    let legacy_string_type = unsafe { objc2_app_kit::NSStringPboardType };
+    NSArray::from_slice(&[legacy_string_type, string_type])
+}
+
+/// 入力ペインの受け付ける型に、`NSTextView` が読める型と同じ名前の型があるか。ないと、ドロップを型で断り、
+/// 選んだ文字列のドラッグでの移動もできない（計測の台本用）。
+#[cfg(feature = "e2e-driver")]
+pub(crate) fn droppable_by(view: &objc2_app_kit::NSTextView) -> bool {
+    let readable = view.readablePasteboardTypes();
+    droppable_types()
+        .iter()
+        .any(|kind| readable.containsObject(&kind))
 }
 
 /// ペーストボードにファイルの URL があるか。Finder からファイルをドラッグすると、ファイル名の文字列の
