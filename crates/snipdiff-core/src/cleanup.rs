@@ -17,9 +17,10 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-/// `~/Library/Application Support/SnipDiff` の直下の、Electron 版（Chromium）の残り。`config.json` と
-/// ほかのファイルには触らない。
-pub const APP_SUPPORT_LEFTOVERS: [&str; 25] = [
+/// `~/Library/Application Support/SnipDiff` の直下の、Electron 版（Chromium と electron-updater）の残り。
+/// `config.json` とほかのファイルには触らない。`.updaterId` は electron-updater が置く利用者の識別子で、
+/// Rust 版は使わない。
+pub const APP_SUPPORT_LEFTOVERS: [&str; 26] = [
     "Cache",
     "Code Cache",
     "GPUCache",
@@ -45,6 +46,7 @@ pub const APP_SUPPORT_LEFTOVERS: [&str; 25] = [
     "declarative_performance_observer.db",
     "declarative_performance_observer.db-journal",
     "DevToolsActivePort",
+    ".updaterId",
 ];
 
 /// `~/Library/Caches` の直下の、Electron 版の更新（electron-updater と Squirrel）の残り。2 回目以降の起動で
