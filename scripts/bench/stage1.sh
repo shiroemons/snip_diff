@@ -12,8 +12,10 @@
 #
 # 透明なウィンドウのモード（HIDDEN=1）: ピークのメモリを測る。Rust 版の台本を SNIPDIFF_E2E_HIDDEN=1 で
 # 走らせるので、画面を奪わず、利用者が使っている間にも回せる。前面のウィンドウに乗る描画用のメモリ
-# （owned unmapped (graphics)）がほとんどの回で乗らないので、アプリのデータの量に近い値で判定できる
-# （設計書 16 章）。時間は前面より遅く出るので判定に使わない。
+# （owned unmapped (graphics)）が乗らないので、アプリのデータの量に近い値で判定できる（設計書 16 章）。
+# ただし乗らないのは、ウィンドウが表示中でない操作スペースに置かれたときだけである。計測の間は、主
+# ディスプレイにフルスクリーンのアプリを表示しておく（デスクトップを表示していると、透明でも毎回乗り、
+# どの回も測り直しになる）。時間は前面より遅く出るので判定に使わない。
 # Electron 版、起動とアイドルの計測（measure.sh）、.app の大きさは測らない。
 #
 # 外れたケース（ほかのプロセスの負荷が上がった、前面から外れた、透明なウィンドウに描画用のメモリが
@@ -297,7 +299,7 @@ step() {
       [ -n "$produced" ] && grep -qs '^WINDOW_ON_MAIN_DISPLAY=0' $produced && reason=otherdisplay
       screen_locked && reason=locked
     else
-      # 透明なウィンドウでも、まれに描画用のメモリが乗る（26 ケース中 3 ケースで約 118 MiB）。
+      # 透明なウィンドウでも、表示中の操作スペースにあると描画用のメモリが乗る（77〜121 MiB）。
       # ピークは描画用のメモリを除いて判定するので、最後の vmmap に乗っていた回は測り直す
       # shellcheck disable=SC2086
       [ -n "$produced" ] && awk '/^owned unmapped \(graphics\)/ && $6 != "0K" { found = 1 } END { exit !found }' $produced && reason=graphics
