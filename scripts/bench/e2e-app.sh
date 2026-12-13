@@ -42,7 +42,8 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$exe" "$inner"
 cp "$repo/resources/icon.icns" "$app/Contents/Resources/icon.icns"
-# 版は製品と同じ値を入れる。アプリについてのパネルに版が出ることを、手動確認で見るため。
+# 版と言語（日本語）は製品と同じにする。アプリについてのパネルや、システムが足すメニューの項目を、
+# 製品と同じ見え方で手動確認するため。
 # shellcheck source=scripts/config.sh
 . "$repo/scripts/config.sh"
 sparkle_keys=""
@@ -70,6 +71,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+  <key>CFBundleDevelopmentRegion</key><string>ja</string>
+  <key>CFBundleLocalizations</key><array><string>ja</string></array>
   <key>CFBundleExecutable</key><string>SnipDiff</string>
   <key>CFBundleIconFile</key><string>icon</string>
   <key>CFBundleIdentifier</key><string>$identifier</string>
