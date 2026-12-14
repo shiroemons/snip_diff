@@ -4,492 +4,291 @@
 
 <div align="center">
 
-![Version](https://img.shields.io/badge/version-2026.10.1-blue.svg)
-![Platform](https://img.shields.io/badge/platform-macOS-lightgrey.svg)
+![Version](https://img.shields.io/github/v/release/shiroemons/snip_diff?label=version)
+![Platform](https://img.shields.io/badge/platform-macOS%2013%2B-lightgrey.svg)
 ![License](https://img.shields.io/badge/license-MIT-green.svg)
 
 </div>
 
 ## 概要
 
-**SnipDiff**は、保存していないテキスト同士の差分を、GitHubのdiffに近いUIで高速・安全・オフラインに確認できるmacOSデスクトップアプリケーションです。
+SnipDiff は、保存していないテキスト同士の差分を、GitHub の diff に近い表示で確かめる macOS のアプリです。コードレビュー、文書の比較、設定ファイルの見比べなど、ファイルに保存する前に差分を見たいときに使います。更新の確認を除き、ネットワークにはつなぎません。
 
-コードレビュー、ドキュメント比較、設定ファイルの差分確認など、ファイルとして保存する前にテキストの差分を素早く確認したいシーンで活躍します。
+v2026.12.2 から、Rust と AppKit で作り直した版になりました。Electron 版から更新した場合は、[Electron 版からの移行](#electron-版からの移行)を読んでください。
+
+作り直した版は、Electron 版より速く、使うメモリも少なくなりました。値は、同じ Mac で同じ回に測った中央値です（[計測の記録](docs/rust-migration/research/stage3-measurement.md)）。
+
+| 項目 | Rust 版 | Electron 版 |
+| --- | --- | --- |
+| 起動からウィンドウの表示まで | 265ms | 355ms |
+| 2 万行の貼り付けから差分の表示まで | 60ms | 287ms |
+| 打鍵から差分の更新まで（p50） | 23.6ms | 246ms |
+| アイドル時のメモリ（footprint） | 41.8 MiB | 237.2 MiB |
+| 2 万行を読み込んだ後のメモリ | 112.5 MiB | 354.8 MiB |
+| .app の大きさ | 約 11 MiB | 約 408 MiB |
 
 ## 主な機能
 
-### ✨ コア機能
+### 差分の表示
 
-- **リアルタイム差分表示**: 2つのテキストを左右のエディタに入力し、即座に差分を確認
-- **2つの表示モード**:
-  - **Unified**: GitHubスタイルの一体型表示
-  - **Side-by-side**: 左右並列の詳細表示
-- **Compactモード**: 文字レベルの細かい差分を正確にハイライト表示（変更された文字だけを強調）
-- **Monaco Editor搭載**: VS Codeと同じエディタエンジンで快適な編集体験
-- **オフライン動作**: ネットワーク接続不要、完全にローカルで動作
-- **高速起動**: アプリ起動から差分表示まで1秒未満
-- **自動更新**: GitHub Releasesから最新バージョンを自動チェック
-  - デフォルトで有効（設定で無効化可能）
-  - 更新通知とダウンロード進捗表示
-  - アプリ終了時の自動インストール
-  - メニューから手動更新チェック可能
+- 左の Before と右の After にテキストを入れると、下の差分パネルに差分を出します。入力を変えるたびに計算し直します。
+- 表示の方式は Unified（1 列）と Side by Side（左右に並べる）です。差分パネルの幅が 900pt 以下のときは、Side by Side を選んでいても Unified で表示します。
+- Compact は、行の背景色を消し、変わった文字だけを強調します。
+- 差分の計算は、Monaco Editor（VS Code）の差分のアルゴリズムを Rust に移したものです。Electron 版と同じ結果を出します。
+- 変更のない範囲は「⋯ N 行を非表示」に折りたたみます。表示メニューで展開できます。
+- 次の変更・前の変更へ順に移れます（F7 / ⇧F7）。VoiceOver は「変更 2/5: 削除 2 行、追加 3 行」のように読み上げます。
+- 追加行・削除行・hunk の数を、git と同じ数え方で出します。
+- 通常の表示では、行番号の横に + と − の印を出します。色の区別が難しい場合も、変更の向きが分かります。
 
-### 🎨 カスタマイズ機能
+### 入力と編集
 
-- **テーマ**: ライトテーマ / ダークテーマ / システムテーマ
-- **アクセントカラー**: 青色ベース（デフォルト） / 緑色ベース
-  - ボタン、チェックボックスなどのUIパーツの色を統一
-  - 設定モーダルでリアルタイムプレビュー可能
-- **シンタックスハイライト**: 23言語をサポート
-  - JavaScript, TypeScript, Python, Java, C#, C++, C, Go, Rust, PHP, Ruby, Swift, Kotlin
-  - HTML, CSS, SCSS, JSON, XML, YAML, Markdown, SQL, Shell, Plain Text
-- **改行コード指定**: 左右それぞれでLF/CRLF/Autoを選択可能
-- **差分オプション**:
-  - 空白無視
-  - 折り返し表示
-- **空白文字の可視化**: スペースやタブを記号で表示
-  - 可視化しない / 単語境界のみ可視化 / 選択時のみ可視化 / 行末のみ可視化 / すべて可視化
-- **設定の永続化**: すべての設定が自動保存され、アプリ再起動後も維持
-  - テーマ、フォントサイズ、比較モード
-  - インデント方式、改行コード、言語モード
-  - 空白文字の表示設定
-  - 自動更新の有効/無効
+- シンタックスハイライトは 22 言語と Plain Text に対応します。
+  - JavaScript、TypeScript、Python、Java、C#、C++、C、Go、Rust、PHP、Ruby、Swift、Kotlin
+  - HTML、CSS、SCSS、JSON、XML、YAML、Markdown、SQL、Shell
+- 改行コードは、左右それぞれ LF / CRLF / Auto から選びます。入力の中は LF にそろえ、コピーのときに選んだ改行コードにします。
+- 貼り付けて置換（⌃⌘V）、クリア（⌘K）、左右の入れ替え（⇧⌘K）は、1 回の取り消しで戻せます。
+- Tab と ⇧Tab で複数行の字下げを変えられます。Enter では、前の行の字下げを引き継ぎます。
+- 検索（⌘F）は、入力と差分の両方で使えます。正規表現には対応しません。
+- ツールバーで、空白の違いの無視と、入力側の折り返しを切り替えられます。
 
-### 📊 統計情報
+### 文字の確認
 
-- 追加行数 / 削除行数
-- Hunks数
-- 各エディタの総行数
+- 空白文字の表示は、表示しない / 単語間の 1 個以外 / 選択範囲だけ / 行末だけ / すべて から選びます。
+- NUL や BEL などの制御文字は、記号で示します。
+- 見えない文字（ゼロ幅スペースや双方向の制御文字など）と、紛らわしい文字（ラテン文字に似たキリル文字など）は、枠で囲みます。
+- 枠の文字にマウスを置くと、日本語の説明を出します。キーボードでは、表示メニューの「カーソル位置の文字の説明を表示」で同じ説明を出せます。
 
-### 🎯 ユーザビリティ
+### 外観と設定
 
-- **リサイズ可能な比較パネル**: ドラッグで高さ調整
-- **最小化/全画面表示**: 作業領域を柔軟に調整
-- **左右スワップ**: ワンクリックでBefore/Afterを入れ替え
-- **キーボードショートカット**: 主要操作をキーボードで素早く実行
+- テーマは、ライト / ダーク / システム から選びます。
+- 文字の大きさは 10〜36pt です（⌘+ / ⌘- / ⌘0）。
+- 設定は、変えるとすぐに反映します。保存のボタンはありません。
+- 設定は `~/Library/Application Support/SnipDiff/config.json` に保存します。Electron 版と同じファイルで、キーも同じです。
+
+### 自動更新
+
+- 新しい版を 12 時間ごとに確かめ、見つかったら macOS の標準の画面で知らせます。ダウンロードとインストールは、知らせた画面から始めます。
+- **SnipDiff > 更新を確認…** で、いつでも確かめられます。
+- 自動の確認は、設定の「一般」の「新しいバージョンを自動で確認」で止められます。
 
 ## スクリーンショット
 
 <div align="center">
 
-| Side-by-sideモード | Unifiedモード | Compactモード |
-|:---:|:---:|:---:|
-| <img src=".github/images/main.png" alt="SnipDiff メイン画面" width="300"><br>*左右並列での差分表示* | <img src=".github/images/unified.png" alt="SnipDiff Unifiedモード" width="300"><br>*統合形式での差分表示* | <img src=".github/images/compact.png" alt="Compactモード" width="300"><br>*変更された文字だけを正確にハイライト* |
-
-| 一般 | デフォルト設定（エディタ） |
-|:---:|:---:|
-| <img src=".github/images/settings1.png" alt="設定モーダル - 一般" height="400"><br>*テーマ、アクセントカラー、自動更新* | <img src=".github/images/settings2.png" alt="設定モーダル - デフォルト設定（エディタ）" height="400"><br>*フォントサイズ、空白文字の表示* |
-| **デフォルト設定（エディタ）** | **デフォルト設定（差分）** |
-| <img src=".github/images/settings3.png" alt="設定モーダル - デフォルト設定（エディタ）" height="400"><br>*インデント方式、インデントサイズ、デフォルト改行コード、デフォルト言語モード* | <img src=".github/images/settings4.png" alt="設定モーダル - デフォルト設定（差分）" height="400"><br>*比較の方式、Compactモード* |
+| Side by Side | Unified | Compact |
+| :---: | :---: | :---: |
+| <img src=".github/images/main.png" alt="Side by Side で差分を表示した画面" width="300"><br>*左右に並べた差分* | <img src=".github/images/unified.png" alt="Unified で差分を表示した画面" width="300"><br>*1 列にまとめた差分* | <img src=".github/images/compact.png" alt="Compact で差分を表示した画面" width="300"><br>*変わった文字だけを強調* |
 
 </div>
 
 ## インストール
 
-### Homebrew経由 (推奨)
+動作環境は macOS 13 以上です。Apple Silicon と Intel の両方で動きます（universal）。
+
+### Homebrew（推奨）
 
 ```bash
-# 1コマンドでインストール
 brew install shiroemons/tap/snip-diff
-
-# または、tapを追加してからインストール
-brew tap shiroemons/tap
-brew install snip-diff
 ```
 
-### 初回起動時の注意
+### DMG から
 
-このアプリはApple Developer Programに登録され、コード署名とNotarizationが完了しています。公式リリース（GitHub ReleasesまたはHomebrew）からダウンロードした場合、通常は警告なしで起動できます。
+1. [Releases](../../releases) から、最新の `SnipDiff-<版>-universal.dmg` を取ります。
+2. DMG を開き、`SnipDiff.app` を Applications のフォルダにドラッグします。
+3. SnipDiff を起動します。
 
-ただし、以下の場合は警告が表示されることがあります：
-- 開発ビルドやソースからビルドした場合
-- ダウンロード後にファイルの検証が完了していない場合
-
-警告が表示された場合：
-1. `システム設定 > プライバシーとセキュリティ` を開く
-2. 「"SnipDiff"は開発元を確認できないため、使用がブロックされました」の横にある **「このまま開く」** をクリック
-3. 確認ダイアログで **「開く」** をクリック
-
-### 配布パッケージから
-
-1. [Releases](../../releases) ページから最新の `.dmg` ファイルをダウンロード
-2. `.dmg` を開き、`SnipDiff.app` を Applications フォルダにドラッグ&ドロップ
-3. アプリケーションを起動
-
-### ソースからビルド
-
-```bash
-# リポジトリをクローン
-git clone https://github.com/shiroemons/snip_diff.git
-cd snip_diff
-
-# 依存関係をインストール
-npm install
-
-# ビルド & パッケージング
-npm run dist:mac
-
-# release/SnipDiff-[YYYY.MM.PATCH]-universal.dmg が生成されます
-```
+公式のリリース（GitHub Releases と Homebrew）は、Developer ID で署名し、Apple の公証を通しています。通常は警告なしで開けます。開けないときは、**システム設定 > プライバシーとセキュリティ** の下に出る「このまま開く」を押してください。
 
 ## アップデート
 
-### 自動更新（推奨）
+自動更新を使っていれば、手で上げる必要はありません。
 
-SnipDiffは自動更新機能を搭載しており、新しいバージョンがリリースされると自動的に通知されます：
-- **デフォルトで有効**（設定で無効化可能）
-- **メニューバー** > **SnipDiff** > **更新を確認...** から手動チェック可能
-- 更新のダウンロードとインストールを簡単に実行
-- アプリ終了時に自動的にインストール
-
-### 手動更新
-
-#### Homebrew経由でインストールした場合
+### Homebrew で入れた場合
 
 ```bash
-brew update && brew upgrade shiroemons/tap/snip-diff
+brew upgrade shiroemons/tap/snip-diff
 ```
 
-#### 配布パッケージからインストールした場合
+cask に `auto_updates true` を付けているため、名前を付けない `brew upgrade` では SnipDiff を上げません。
 
-1. [Releases](../../releases) ページから最新の `.dmg` ファイルをダウンロード
-2. 既存の `SnipDiff.app` を削除
-3. 新しい `.dmg` を開き、`SnipDiff.app` を Applications フォルダにドラッグ&ドロップ
+### DMG で入れた場合
+
+1. [Releases](../../releases) から、最新の DMG を取ります。
+2. 今の `SnipDiff.app` を終了し、新しい `SnipDiff.app` で置き換えます。
+
+## Electron 版からの移行
+
+Electron 版を使っていた場合は、Electron 版の自動更新（**SnipDiff > 更新を確認…**）で Rust 版に上がります。Electron 版の最後の版 v2026.10.1 から上がれることは、確かめてあります。
+
+- 設定は、そのまま引き継ぎます。
+- 最初の起動で、「新しい SnipDiff になりました」の案内を 1 回だけ出します。
+- 2 回目の起動で、Electron 版が残したキャッシュなどを消します。`config.json` は消しません。
+- 変わったことの一覧は、**ヘルプ > このバージョンの変更点** にあります。
+
+次の機能はなくなりました。
+
+- ミニマップ、単語補完、入力側のコードの折りたたみ
+- 括弧の対応の強調と自動で閉じる機能、同じ語の強調、現在行の強調
+- 複数カーソル、行の移動・複製・削除
+- 括弧の後の Enter で字下げを深くする機能
+- 検索の正規表現
+- Unicode の文字の説明の「この文字を除外 / 無効化」
+- アクセントカラーの設定（システムのアクセントカラーに従います）
+- 構文の色つきのコピー
 
 ## 使い方
 
-### 基本的なワークフロー
+### 基本の流れ
 
-1. **テキスト入力**: 左側のエディタに「Before」、右側に「After」のテキストを入力
-2. **差分表示**: テキストを入力すると自動的に下部の比較パネルに差分が表示されます
-3. **モード切替**:
-   - `⌘1` (Unified) / `⌘2` (Side-by-side) で表示を切り替え
-   - `⌘3` で Compactモードをオン/オフ（文字レベルの細かい差分表示）
+1. 左の Before と右の After に、比べるテキストを貼ります。
+2. 下の差分パネルに差分が出ます。
+3. ⌘1 で Unified、⌘2 で Side by Side に切り替えます。⌘3 で Compact を切り替えます。
+4. F7 で次の変更、⇧F7 で前の変更に移ります。
 
-### オプション設定
+### 今の比較と次からの初期値
 
-アプリケーションは、UI の配置に応じて4つの領域で設定を管理しています。
-
-#### 1. ヘッダーのコントロール
-
-- **テーマ切り替えメニュー**: ライトテーマ / ダークテーマ / システムテーマから選択
-- **空白無視**: 空白文字の差異を無視して比較
-- **折り返し**: 長い行を折り返して表示
-- **左右入れ替え**: Before/After のテキストを入れ替え
-- **クリア**: 両側のエディタをクリア
-
-#### 2. 比較パネルのコントロール
-
-- **ビューモード切替**: Unified（統合表示） / Side-by-side（左右並列表示）から選択
-  - Unified: ⌘1
-  - Side-by-side: ⌘2
-- **Compact モード**: 文字レベルの細かい差分のみをハイライト表示（⌘3）
-  - オフ: 行全体に背景色が適用され、変更された文字は濃い色でハイライト
-  - オン: 変更された文字だけが正確にハイライト表示（共通部分は通常表示）
-- **パネル操作**: 最小化 / 全画面表示
-
-#### 3. フッターの設定（現在のセッション）
-
-フッターでは、**現在の比較セッション**の設定を変更できます。
-
-- **統計情報**: 追加/削除行数、hunks 数を表示
-- **フォントサイズ**: 10〜36px の範囲で選択（デフォルト: 14px）
-- **空白文字の表示**: スペース・タブの可視化方法を選択
-  - 可視化しない / 単語境界のみ / 選択時のみ / 行末のみ / すべて可視化（デフォルト）
-- **インデント方式**: スペース / タブから選択（デフォルト: スペース）
-- **インデントサイズ**: 2 / 4 / 8 スペースから選択（デフォルト: 4）
-- **改行コード**: Before/After それぞれに LF / CRLF / Auto を指定
-- **言語モード**: シンタックスハイライトの言語を選択（23言語対応）
-
-#### 4. デフォルト設定（設定モーダル）
-
-フッターの ⚙ ボタンから設定モーダルを開くと、**次回起動時や新しい比較開始時の初期値**を設定できます。
-
-**モーダルの構成:**
-- **2カラムレイアウト**: ChatGPT風の洗練されたUIデザイン
-  - **左サイドバー**: カテゴリナビゲーション（アイコン付き）
-  - **右コンテンツエリア**: 選択したカテゴリの設定項目
-
-**設定カテゴリ:**
-
-##### 一般
-- **テーマ**: ライトテーマ / ダークテーマ / システムテーマ
-- **アクセントカラー**: 青（デフォルト値） / 緑
-  - ボタン、チェックボックスなどのUIパーツの色を統一
-  - 変更すると即座にプレビュー表示
-- **自動更新チェック**: アプリ起動時の自動更新チェックを有効化
-  - 手動で「今すぐ更新を確認」ボタンからチェック可能
-  - 最終確認日時を表示
-- **空白文字の表示**: 可視化しない / 単語境界のみ / 選択時のみ / 行末のみ / すべて可視化
-
-##### デフォルト設定
-**エディタ設定:**
-- **フォントサイズ**: 10〜36px（2px刻み）
-- **インデント方式**: スペース / タブ
-- **インデントサイズ**: 2 / 4 / 8
-- **デフォルト改行コード**: LF / CRLF / Auto
-- **デフォルト言語モード**: 23言語から選択
-
-**差分設定:**
-- **比較の方式**: Unified / Side-by-side
-- **Compact モード**: オン / オフ
-
-##### 開発者向け（開発環境のみ）
-- **開発者モード**: 開発者向けの追加機能を有効化
-
-**設定のリセット:**
-- **デフォルトにリセット**ボタンをクリックすると、すべての設定を初期値に戻せます
-- リセット後も「保存」ボタンをクリックするまで永続化されないため、安全にプレビューできます
-
-> **使い分けのポイント**:
-> - **今の比較をカスタマイズしたい** → フッターで設定を変更
-> - **次回からのデフォルトを変えたい** → 設定モーダル（⚙）で保存
-> - **設定を初期状態に戻したい** → 設定モーダルの「デフォルトにリセット」ボタン
+- ステータスバーで変えた文字の大きさ・空白文字の表示・インデントは、今の比較だけに効きます。設定ファイルには書きません。
+- 次からの初期値は、設定ウィンドウ（⌘,）で変えます。変えた値は、今の比較にもすぐ反映します。
+- 設定ウィンドウのタブは次の 2 つです。開発中のビルドだけ、「開発者向け」のタブも出ます。
+  - 一般: テーマ、更新の自動確認
+  - デフォルト: 文字の大きさ、空白文字の表示、インデント、改行コード、言語、比較の方式、Compact
+- 各タブの「デフォルトに戻す…」で、そのタブの項目を最初の値に戻せます。
 
 ### キーボードショートカット
 
-| ショートカット | 機能 |
-|--------------|------|
-| `⌘,` | 環境設定を開く |
-| `⌘K` | 両側のエディタをクリア |
-| `⌘⇧K` | 左右のテキストを入れ替え |
-| `⌘1` | Unifiedモードに切り替え |
-| `⌘2` | Side-by-sideモードに切り替え |
-| `⌘3` | Compactモードの切り替え |
+| キー | 操作 |
+| --- | --- |
+| `⌘,` | 設定を開く |
+| `⌘K` | 両方の入力をクリア |
+| `⇧⌘K` | 左右を入れ替え |
+| `⌃⌘V` | フォーカス中の入力を、クリップボードの内容で置き換え |
+| `⌘1` | Unified に切り替え |
+| `⌘2` | Side by Side に切り替え |
+| `⌘3` | Compact の切り替え |
+| `F7` / `⌥⌘↓` | 次の変更 |
+| `⇧F7` / `⌥⌘↑` | 前の変更 |
+| `⌘+` | 文字を大きく |
+| `⌘-` | 文字を小さく |
+| `⌘0` | 文字を標準の大きさに |
+| `⌥⌘1` | Before へ移動 |
+| `⌥⌘2` | After へ移動 |
+| `⌥⌘3` | 差分へ移動 |
+| `⌘F` | 検索 |
+
+すべての一覧は、**ヘルプ > キーボードショートカット一覧** にあります。
 
 ## 開発
 
-### 必要要件
+### 必要なもの
 
-- **Node.js**: 22.23.4以降の22系、24.22.1以降の24系、または26.12.1以上（開発・CIは`.node-version`に合わせる）
-- **macOS**: 13以上、Apple Silicon / Intel 両対応
-- **npm**: 8以上
+- macOS と Xcode の Command Line Tools
+- Rust（rustup で入れます）。版（1.100.1）と、universal のビルドに要る 2 つのターゲットは、`rust-toolchain.toml` で指定しています。
+- cargo-deny（検査のスクリプトが使います）: `cargo install --locked cargo-deny`
+- Node.js は、差分などの正解データ（`tests/fixtures/`）を `tools/diff-oracle/` で作り直すときだけ要ります。
 
-HTTP2Shell（CVE-2026-111497）への対応として、[修正済みNode.js 24.22.1](https://nodejs.org/en/blog/release/v24.22.1)を内蔵する[Electron 46.0.0-alpha.1](https://releases.electronjs.org/release/v46.0.0-alpha.1)を固定しています。安定版に修正が取り込まれたら移行してください。
-
-### セットアップ
-
-```bash
-# 依存関係をインストール
-npm install
-
-# 開発モードで起動 (Hot Reload有効)
-npm run dev
-```
-
-> **Note:** `npm install` を実行すると、Git Hooksが自動的にセットアップされます。
-> これにより、`git commit` や `git push` 前に自動的に型チェック、lint、テストが実行され、問題がある場合はブロックされます。
-
-#### Git Hooks
-
-このプロジェクトでは [simple-git-hooks](https://github.com/toplenboren/simple-git-hooks) を使用して、コード品質を保証しています。
-
-**自動実行される処理:**
-- `git commit` 実行時に以下が自動実行されます：
-  1. `npm run type-check` - TypeScript型チェック（全プロセス）
-  2. `npm run lint` - Biomeによるコードチェック
-  3. `npm run test -- --run` - 全テストの実行
-- `git push` 実行時にも同様のチェックが実行されます
-
-**エラーが発生した場合:**
-- 型エラー、Lintエラー、またはテストの失敗がある場合、commitまたはpushは中止されます
-- エラーを修正してから再度実行してください
-
-**フックをスキップする方法:**
-（緊急時のみ使用してください）
-```bash
-# 環境変数を設定してフックをスキップ
-SKIP_SIMPLE_GIT_HOOKS=1 git push origin main
-```
-
-### 開発コマンド
+### 起動とビルド
 
 ```bash
-# 開発モード起動 (Vite dev server + Electron)
-npm run dev
+# 開発中の起動。Sparkle を含まないので、更新機能は使えない
+cargo run -p snipdiff-mac
 
-# ビルド (全プロセス)
-npm run build
+# .app を組み立てる（target/package/SnipDiff.app。署名はしない）
+scripts/build-app.sh
 
-# 個別ビルド
-npm run build:renderer  # React アプリ (Vite)
-npm run build:main      # メインプロセス (TypeScript)
-npm run build:preload   # プリロードスクリプト (TypeScript)
+# 動作確認用に ad-hoc で署名する（CODESIGN_IDENTITY を指定すると、その ID で署名する）
+scripts/sign-notarize.sh app
 
-# 配布パッケージ作成
-npm run dist:mac        # .dmg (Universal Binary)
-
-# 型チェック
-npm run type-check      # 全 tsconfig の型チェック
-
-# リント & フォーマット
-npm run lint            # Biome でリント
-npm run lint:fix        # 自動修正
-npm run format          # フォーマット
-npm run check           # リント + フォーマット一括実行
-
-# テスト
-npm run test            # Vitest 実行
+# DMG を作る
+scripts/make-dmg.sh
 ```
 
-### プロジェクト構造
+### 検査
 
+```bash
+# 整形・lint・テスト・ドキュメント・依存の検査（CI と同じ）
+scripts/check-rust.sh
+
+# 画面の台本（E2E）。台本ごとにアプリが起動し、Dock にアイコンが出る
+scripts/bench/scenarios.sh
 ```
-app/
-├── main/           # Electron メインプロセス (Node.js 環境)
-│   └── main.ts     # アプリケーションエントリーポイント、IPC ハンドラ
-├── preload/        # IPC ブリッジ (contextIsolation 対応)
-│   └── preload.ts  # レンダラーとメインプロセス間の安全な通信
-├── renderer/       # React アプリケーション (ブラウザ環境)
-│   ├── components/ # 再利用可能な UI コンポーネント
-│   ├── features/   # 機能別コンポーネント (DiffEditor など)
-│   ├── stores/     # Zustand 状態管理
-│   └── App.tsx     # ルートコンポーネント
-└── shared/         # 型定義・ユーティリティ (全プロセス共有)
-    └── types/      # TypeScript 型定義
+
+Rust のコードの書き方は [docs/rust-style.md](docs/rust-style.md)、性能の計測は [scripts/bench/README.md](scripts/bench/README.md) にあります。
+
+### 構成
+
+```text
+crates/
+  snipdiff-core/     GUI に依存しないロジック（差分・表示モデル・ハイライト・Unicode・設定）
+  snipdiff-mac/      AppKit のアプリ本体（実行ファイルは SnipDiff）
+packaging/           Info.plist のひな形と entitlements
+scripts/             ビルド・署名・DMG・appcast などの配布のスクリプト
+scripts/bench/       性能の計測と画面の台本
+tests/fixtures/      差分・Compact・Unicode の正解データ
+tools/diff-oracle/   正解データを作る Node のツール
+docs/rust-migration/ 設計書・移行の計画・リリースの手順
 ```
+
+`app/` などに残っている Electron 版のコードは、製品には含みません。後で消します。
 
 ### 技術スタック
 
-| カテゴリ | 技術 |
-|---------|------|
-| **フレームワーク** | Electron 46.0.0-alpha.1 |
-| **UI** | React 19 |
-| **言語** | TypeScript 5 |
-| **ビルドツール** | Vite 7 |
-| **エディタ** | Monaco Editor (VS Code engine) |
-| **状態管理** | Zustand 5 |
-| **自動更新** | electron-updater |
-| **設定永続化** | electron-store |
-| **アイコン** | Lucide React |
-| **リント/フォーマット** | Biome |
-| **テスト** | Vitest |
-| **パッケージング** | electron-builder |
-
-### アーキテクチャ
-
-#### セキュリティ重視の設計
-
-- `contextIsolation: true` - レンダラーとメインプロセスの完全分離
-- `sandbox: true` - サンドボックス環境で実行
-- `nodeIntegration: false` - Node.js API への直接アクセスを禁止
-- `contextBridge` - 安全な IPC 通信のみを公開
-
-#### ビルド出力
-
-- **開発時**: `dist/` にコンパイル結果 + Vite dev server (port 5173)
-- **本番時**: `dist/` にバンドル + `app.getAppPath()` でパス解決
-
-#### IPC 通信
-
-主要なチャネル:
-
-- `clipboard:*` - クリップボード読み書き、履歴管理
-- `file:*` - ファイル保存/開くダイアログ
-- `settings:*` - 設定の読み書き
-- `window:*` - ウィンドウ制御 (最小化/最大化/閉じる)
-- `theme:*` - システムテーマ取得、変更監視
-
-### 新機能の追加
-
-IPC ハンドラを追加する場合:
-
-1. `app/shared/types/index.ts` にチャネル名を定義
-2. `app/preload/preload.ts` で `contextBridge` 経由の API を追加
-3. `app/main/main.ts` で `ipcMain.handle` を実装
-4. `app/renderer/types/global.d.ts` の `Window.electron` 型を更新
-
-### デバッグ
-
-- **メインプロセス**: ターミナルに出力されるログを確認
-- **レンダラープロセス**: 開発モードで自動的に開く DevTools を使用
-- **ビルドエラー**: 個別ビルドコマンドで原因を特定
+| 分類 | 技術 |
+| --- | --- |
+| 言語 | Rust 1.100（edition 2024） |
+| UI | AppKit（objc2・objc2-app-kit）、NSTextView |
+| 差分 | Monaco Editor の差分のアルゴリズムの移植 |
+| Compact の差分 | jsdiff の diffChars の移植 |
+| シンタックスハイライト | syntect、two-face |
+| 自動更新 | Sparkle 2 |
+| lint・整形 | clippy、rustfmt、cargo-deny |
+| パッケージング | シェルのスクリプト（`scripts/`） |
 
 ## トラブルシューティング
 
-### アプリが起動しない
+### 起動しない
 
-- 初回起動時: [初回起動時の注意](#初回起動時の注意) セクションを参照してください
-- それ以外の場合: アプリを再インストールするか、[Issues](../../issues) で報告してください
+- 初めて開くときは、[DMG から](#dmg-から)の最後の段落を読んでください。
+- 直らないときは、アプリを入れ直すか、[Issues](../../issues) で知らせてください。
 
-### 差分が表示されない
+### 設定が初期値に戻った
 
-- 両方のエディタにテキストが入力されているか確認
-- 比較ボタンをクリックして手動で比較を実行
+`config.json` を読めなかったときは、`config.json.bak` に退避してから初期値で起動します。退避したファイルは `~/Library/Application Support/SnipDiff/` にあります。
 
-### Monaco Editor が表示されない
+### 「更新を確認…」が選べない
 
-- 開発者ツールのコンソールでエラーを確認
-- `npm run build` を実行して再ビルド
+更新機能を読み込めなかった起動では選べません。設定の「一般」に「この起動では更新機能が使えません」と出ます。`cargo run` で起動した場合は、Sparkle を含まないため常に選べません。
 
 ## リリース
 
-### バージョンアップ手順
+リリースは、GitHub Actions の `release.yml` を手で起動して出します。タグの push では動きません。
 
-**バージョン番号の形式**: `YYYY.MM.PATCH`
-- `YYYY`: 年（例: 2025）
-- `MM`: 月（例: 10）
-- `PATCH`: パッチ番号（例: 0, 1, 2...）
-- 例: `2025.10.0`, `2025.10.1`, `2025.10.2`
+- 版番号は、0 埋めなしの CalVer（年.月.その月の連番。例: `2026.12.3`）です。
+- 版を空にすると、日本時間の今日の年と月から作ります。
+- 本番に出すには、environment `release` の承認が要ります。
+- 正式版を出すと、Homebrew の cask も更新します。
 
-新しいバージョンをリリースする際は、以下の手順に従ってください：
-
-1. **package.json と package-lock.json のバージョンを更新**
-   ```bash
-   npm version {VERSION} --no-git-tag-version
-   # 例: npm version 2025.10.2 --no-git-tag-version
-   ```
-   このコマンドで `package.json` と `package-lock.json` の両方が自動更新されます
-
-2. **README.md、CHANGELOG.md、app/main/main.ts のバージョンを更新**
-   - `README.md` のバージョンバッジ (例: `version-2025.10.2`)
-   - `CHANGELOG.md` に新バージョンのエントリを追加（主要な変更点をハイライト形式で記載）
-   - `app/main/main.ts` の `app.setAboutPanelOptions` 内の `applicationVersion` と `version`
-
-3. **変更をコミット**
-   ```bash
-   git add package.json package-lock.json README.md CHANGELOG.md app/main/main.ts
-   git commit -m "chore: bump version to {VERSION}"
-   # 例: git commit -m "chore: bump version to 2025.10.2"
-   ```
-
-4. **変更をプッシュ**
-   ```bash
-   git push origin main
-   ```
-
-5. **タグを作成してプッシュ**
-   ```bash
-   git tag v{VERSION}
-   git push origin main --tags
-   # 例: git tag v2025.10.2
-   ```
-
-6. **GitHub Actionsによる自動リリース**
-   - タグがプッシュされると自動的にビルド・リリースが実行されます
-   - `.dmg` ファイルの作成とGitHubリリースへのアップロード
-   - Homebrewへの自動配信
+手順は [Rust 版のリリースの運用手順](docs/rust-migration/release-operations.md)にあります。
 
 ## コントリビューション
 
-バグ報告や機能提案は [Issues](../../issues) でお願いします。
+バグの報告と機能の提案は、[Issues](../../issues) にお願いします。保守者は [shiroemons](https://github.com/shiroemons) です。
 
-プルリクエストも歓迎します:
+プルリクエストも歓迎します。
 
-1. このリポジトリをフォーク
-2. フィーチャーブランチを作成 (`git checkout -b feature/amazing-feature`)
-3. 変更をコミット (`git commit -m 'feat: add amazing feature'`)
-4. ブランチにプッシュ (`git push origin feature/amazing-feature`)
-5. プルリクエストを作成
+1. このリポジトリをフォークします。
+2. 作業用のブランチを作ります（`git checkout -b feature/amazing-feature`）。
+3. 変更をコミットします（`git commit -m 'feat: add amazing feature'`）。
+4. ブランチを push します（`git push origin feature/amazing-feature`）。
+5. プルリクエストを作ります。
 
 ### コミット規約
 
-[Conventional Commits](https://www.conventionalcommits.org/) を使用:
+[Conventional Commits](https://www.conventionalcommits.org/) を使います。
 
 - `feat:` 新機能
 - `fix:` バグ修正
 - `refactor:` リファクタリング
-- `chore:` ビルド・設定変更
+- `chore:` ビルド・設定の変更
 - `docs:` ドキュメント
 - `test:` テスト
 
@@ -499,7 +298,10 @@ IPC ハンドラを追加する場合:
 
 ## 関連リンク
 
-- [仕様書 (spec.md)](./spec.md)
+- [設計書](docs/rust-migration/design.md)
+- [移行の計画](docs/rust-migration/plan.md)
+- [リリースの運用手順](docs/rust-migration/release-operations.md)
+- [手動確認の手順](docs/rust-migration/manual-checks.md)
 
 ---
 
